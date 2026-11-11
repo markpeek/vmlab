@@ -1,0 +1,13 @@
+/bin/
+/.tools/
+/.cache/
+/coverage/
+*.pid
+*.sock
+*.raw
+*.xz
+*.ko
+*.ko.full
+
+/benchmarks/
+/examples/device-driver/export_syms

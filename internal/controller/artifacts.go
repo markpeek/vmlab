@@ -1,0 +1,277 @@
+package controller
+
+import (
+	"fmt"
+	"os"
+	"path/filepath"
+	"regexp"
+	"slices"
+	"strings"
+	"unicode"
+
+	"bhyve-automation-go/internal/model"
+	"bhyve-automation-go/internal/store"
+)
+
+type collectionRecord struct {
+	model.Record
+	DumpSnapshot string `json:"dump_snapshot"`
+	SavecoreOK   bool   `json:"savecore_ok"`
+	Verified     bool   `json:"verified"`
+	ClearOK      bool   `json:"clear_ok"`
+	CollectedAt  uint64 `json:"collected_at"`
+}
+
+func (c *Controller) collect(name string) (string, error) {
+	v, e := c.status(name)
+	if e != nil {
+		return "", e
+	}
+	if v.Phase == model.Running {
+		return "", fmt.Errorf("stop VM before collecting a dump")
+	}
+	stamp := c.now()
+	output := filepath.Join(c.Config.ArtifactRoot, fmt.Sprintf("%s-%d", name, stamp))
+	if e = os.Mkdir(output, 0770); e != nil {
+		return "", e
+	}
+	snapshot := fmt.Sprintf("%s@collect-%d", v.DumpDataset, stamp)
+	if e = c.datasetChild(v.DumpDataset); e != nil {
+		return "", e
+	}
+	if _, e = c.run(zfs, "snapshot", snapshot); e != nil {
+		return "", e
+	}
+	_, extractErr := c.run(savecore, "-k", output, v.DumpDevice)
+	for _, file := range []string{"serial.log", "bhyve.log", "bhyve-argv.json"} {
+		src := filepath.Join(c.runtime(name), file)
+		if exists(src) {
+			if e = copyFile(src, filepath.Join(output, file)); e != nil {
+				return "", e
+			}
+		}
+	}
+	var symbols model.SymbolSet
+	if e = store.Read(c.path("symbols", v.Symbols), &symbols); e != nil {
+		return "", e
+	}
+	if e = store.Write(filepath.Join(output, "vm.json"), v); e != nil {
+		return "", e
+	}
+	if e = store.Write(filepath.Join(output, "symbols.json"), symbols); e != nil {
+		return "", e
+	}
+	verifyErr := fmt.Errorf("savecore failed before verification")
+	if extractErr == nil {
+		verifyErr = verifyCore(output)
+	}
+	clearErr := fmt.Errorf("dump header retained because collection was not verified")
+	if extractErr == nil && verifyErr == nil {
+		_, clearErr = c.run(savecore, "-c", v.DumpDevice)
+	}
+	record := collectionRecord{Record: model.NewRecord(), DumpSnapshot: snapshot, SavecoreOK: extractErr == nil, Verified: verifyErr == nil, ClearOK: clearErr == nil, CollectedAt: stamp}
+	if e = store.Write(filepath.Join(output, "collection.json"), record); e != nil {
+		return "", e
+	}
+	if _, e = c.run("/bin/chmod", "-R", "g+rX,o-rwx", output); e != nil {
+		return "", e
+	}
+	for _, e = range []error{extractErr, verifyErr, clearErr} {
+		if e != nil {
+			return "", e
+		}
+	}
+	v.Phase = model.Collected
+	return output, c.save(v)
+}
+func firstMatching(dir, prefix string) (string, error) {
+	entries, e := os.ReadDir(dir)
+	if e != nil {
+		return "", e
+	}
+	for _, item := range entries {
+		if strings.HasPrefix(item.Name(), prefix) {
+			return filepath.Join(dir, item.Name()), nil
+		}
+	}
+	return "", fmt.Errorf("missing %s* in %s", prefix, dir)
+}
+func verifyCore(dir string) error {
+	for _, prefix := range []string{"vmcore.", "info."} {
+		p, e := firstMatching(dir, prefix)
+		if e != nil {
+			return e
+		}
+		s, e := os.Lstat(p)
+		if e != nil || !s.Mode().IsRegular() || s.Size() == 0 {
+			return fmt.Errorf("%s is missing, empty, or not regular", p)
+		}
+	}
+	return nil
+}
+func latestRun(root, name string) (string, error) {
+	entries, e := os.ReadDir(root)
+	if e != nil {
+		return "", e
+	}
+	dirs := []string{}
+	for _, item := range entries {
+		if item.IsDir() && strings.HasPrefix(item.Name(), name+"-") {
+			dirs = append(dirs, item.Name())
+		}
+	}
+	slices.Sort(dirs)
+	if len(dirs) == 0 {
+		return "", fmt.Errorf("no collected run for %s", name)
+	}
+	return filepath.Join(root, dirs[len(dirs)-1]), nil
+}
+
+var artifactName = regexp.MustCompile(`^[A-Za-z0-9._-]{1,255}$`)
+
+func (c *Controller) snapshotModule(dir, path string) (model.AnalysisModule, error) {
+	var m model.AnalysisModule
+	// Reject symlinked modules, including the debug sibling, before resolving imports.
+	for _, p := range []string{path, path + ".debug"} {
+		s, e := os.Lstat(p)
+		if e != nil {
+			return m, e
+		}
+		if !s.Mode().IsRegular() {
+			return m, fmt.Errorf("analysis module must be regular: %s", p)
+		}
+	}
+	source, e := c.allowedImport(path)
+	if e != nil {
+		return m, e
+	}
+	if filepath.Ext(source) != ".ko" || !artifactName.MatchString(filepath.Base(source)) {
+		return m, fmt.Errorf("unsafe analysis module name")
+	}
+	debug, e := c.allowedImport(path + ".debug")
+	if e != nil {
+		return m, e
+	}
+	mh, e := hashFile(source)
+	if e != nil {
+		return m, e
+	}
+	dh, e := hashFile(debug)
+	if e != nil {
+		return m, e
+	}
+	dest := filepath.Join(dir, "modules", mh[:16]+"-"+dh[:16])
+	m = model.AnalysisModule{Source: source, DebugSource: debug, Module: filepath.Join(dest, filepath.Base(source)), Debug: filepath.Join(dest, filepath.Base(source)+".debug"), ModuleSHA256: mh, DebugSHA256: dh}
+	if e = copyFile(source, m.Module); e != nil {
+		return m, e
+	}
+	if e = copyFile(debug, m.Debug); e != nil {
+		return m, e
+	}
+
+	// Confirm the content-addressed copies still match the hashes if an import
+	// source changed while it was being read.
+	for path, want := range map[string]string{m.Module: mh, m.Debug: dh} {
+		got, e := hashFile(path)
+		if e != nil {
+			return m, e
+		}
+		if got != want {
+			return m, fmt.Errorf("analysis module changed during snapshot")
+		}
+	}
+	return m, nil
+}
+func kgdbCommands(modules []model.AnalysisModule) (string, error) {
+	s := "set pagination off\n"
+	for _, m := range modules {
+		if strings.ContainsAny(m.Module, "\"'\\;") || strings.IndexFunc(m.Module, func(r rune) bool { return unicode.IsSpace(r) || unicode.IsControl(r) }) >= 0 {
+			return "", fmt.Errorf("unsafe kgdb module path")
+		}
+		s += "add-kld " + m.Module + "\n"
+	}
+	return s + "printf \"\\n=== panic ===\\n\"\np panicstr\ninfo threads\nthread apply all bt full\nquit\n", nil
+}
+func (c *Controller) analyze(name string, paths []string) (string, error) {
+	v, e := c.load(name)
+	if e != nil {
+		return "", e
+	}
+	dir, e := latestRun(c.Config.ArtifactRoot, name)
+	if e != nil {
+		return "", e
+	}
+	var collection collectionRecord
+	if e = store.Read(filepath.Join(dir, "collection.json"), &collection); e != nil {
+		return "", e
+	}
+	if !collection.Verified || !collection.ClearOK || !collection.SavecoreOK {
+		return "", fmt.Errorf("collection was not completed")
+	}
+	var symbols model.SymbolSet
+	if e = store.Read(filepath.Join(dir, "symbols.json"), &symbols); e != nil {
+		return "", e
+	}
+
+	if symbols.StoredAt != filepath.Join(c.Config.StateRoot, "symbol-files", symbols.Name) {
+		return "", fmt.Errorf("invalid recorded symbol storage")
+	}
+	kernel := ""
+	for _, f := range symbols.Files {
+		if !filepath.IsLocal(f.Path) {
+			return "", fmt.Errorf("unsafe symbol path")
+		}
+		if filepath.Base(f.Path) == "kernel.debug" {
+			kernel = filepath.Join(symbols.StoredAt, f.Path)
+			hash, e := hashFile(kernel)
+			if e != nil {
+				return "", e
+			}
+			if hash != f.SHA256 {
+				return "", fmt.Errorf("kernel checksum mismatch")
+			}
+			break
+		}
+	}
+	if kernel == "" {
+		return "", fmt.Errorf("symbol manifest has no kernel.debug")
+	}
+	core, e := firstMatching(dir, "vmcore.")
+	if e != nil {
+		return "", e
+	}
+	modules := []model.AnalysisModule{}
+	for _, p := range paths {
+		m, e := c.snapshotModule(dir, p)
+		if e != nil {
+			return "", e
+		}
+		modules = append(modules, m)
+	}
+	commands, e := kgdbCommands(modules)
+	if e != nil {
+		return "", e
+	}
+	out, e := c.Runner.Run(c.ctx, kgdb, []string{"-q", kernel, core}, []byte(commands))
+	if e != nil {
+		return "", e
+	}
+	report := filepath.Join(dir, "kgdb.txt")
+	if e = os.WriteFile(report, append(out.Stdout, out.Stderr...), 0660); e != nil {
+		return "", e
+	}
+	record := struct {
+		model.Record
+		VM         string                 `json:"vm"`
+		Kernel     string                 `json:"kernel"`
+		Core       string                 `json:"core"`
+		Report     string                 `json:"report"`
+		Modules    []model.AnalysisModule `json:"modules"`
+		AnalyzedAt uint64                 `json:"analyzed_at"`
+	}{model.NewRecord(), v.Name, kernel, core, report, modules, c.now()}
+	if e = store.Write(filepath.Join(dir, "analysis.json"), record); e != nil {
+		return "", e
+	}
+	_, e = c.run("/bin/chmod", "-R", "a-w,g+rX,o-rwx", dir)
+	return report, e
+}

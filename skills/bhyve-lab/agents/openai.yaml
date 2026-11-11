@@ -1,0 +1,4 @@
+interface:
+  display_name: "bhyve Lab"
+  short_description: "Operate disposable bhyve kernel-debugging labs"
+  default_prompt: "Use $bhyve-lab to run a safe bhyve crash-capture workflow."

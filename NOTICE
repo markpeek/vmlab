@@ -1,0 +1,7 @@
+This project includes work derived from bhyve-lab in ../bhyve-automation,
+available under the BSD-2-Clause license. Source baseline:
+2a4ed627ed46cdd5f9a46c65854112683c196826 (Add 9p filesystem support).
+
+The architecture, operational documentation, Codex skill, rc script, and
+source driver example derive from that repository. Third-party Go modules retain
+their respective licenses in their upstream distributions.

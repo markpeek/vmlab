@@ -1,0 +1,8 @@
+/.depend
+/*.ko
+/*.ko.debug
+/*.o
+/*.symbols
+/machine
+/x86
+/opt_*.h

@@ -1,0 +1,580 @@
+package controller
+
+import (
+	"context"
+	"fmt"
+	"os"
+	"path/filepath"
+	"reflect"
+	"slices"
+	"strings"
+	"testing"
+	"time"
+
+	"bhyve-automation-go/internal/config"
+	"bhyve-automation-go/internal/model"
+	"bhyve-automation-go/internal/protocol"
+	"bhyve-automation-go/internal/runner"
+	"bhyve-automation-go/internal/store"
+)
+
+func writeTest(t *testing.T, path, body string) {
+	t.Helper()
+	if e := os.MkdirAll(filepath.Dir(path), 0700); e != nil {
+		t.Fatal(e)
+	}
+	if e := os.WriteFile(path, []byte(body), 0600); e != nil {
+		t.Fatal(e)
+	}
+}
+func testController(t *testing.T) (string, *runner.Real, *Controller) {
+	t.Helper()
+	dir := t.TempDir()
+	cfg := config.Default()
+	cfg.SocketPath = filepath.Join(dir, "run/control.sock")
+	cfg.StateRoot = filepath.Join(dir, "state")
+	cfg.ArtifactRoot = filepath.Join(dir, "artifacts")
+	cfg.ZFSRoot = "tank/bhyve-lab"
+	cfg.DryRun = true
+	cfg.Firmware = filepath.Join(dir, "firmware")
+	cfg.AllowedImportRoots = []string{dir}
+	writeTest(t, cfg.Firmware, "firmware")
+	r := &runner.Real{DryRun: true}
+	c, e := New(cfg, r)
+	if e != nil {
+		t.Fatal(e)
+	}
+	return dir, r, c
+}
+func seed(t *testing.T, c *Controller, dir string) {
+	t.Helper()
+	writeTest(t, filepath.Join(dir, "base.raw"), "disk")
+	if _, e := c.importTemplate(protocol.Request{Name: "base", Source: filepath.Join(dir, "base.raw")}); e != nil {
+		t.Fatal(e)
+	}
+	writeTest(t, filepath.Join(dir, "symbols/kernel"), "kernel")
+	writeTest(t, filepath.Join(dir, "symbols/kernel.debug"), "debug")
+	if _, e := c.registerSymbols(protocol.Request{Name: "debug", Source: filepath.Join(dir, "symbols"), Kind: "bundle"}); e != nil {
+		t.Fatal(e)
+	}
+}
+func createTest(t *testing.T, c *Controller, name string, share, disposable bool) model.VM {
+	t.Helper()
+	v, e := c.create(protocol.Request{Name: name, Template: "base", Symbols: "debug", Share9P: share, Disposable: disposable})
+	if e != nil {
+		t.Fatal(e)
+	}
+	return v
+}
+func TestCreatesDisposableVMWithExactResources(t *testing.T) {
+	dir, r, c := testController(t)
+	seed(t, c, dir)
+	v := createTest(t, c, "case-one", false, true)
+	if v.Dataset != "tank/bhyve-lab/vms/case-one" || v.Disk != "/dev/zvol/"+v.Dataset+"/disk" || v.DumpDataset != v.Dataset+"/dump" || v.ConsoleUnit != 0 || v.Address != "192.0.2.10" {
+		t.Fatalf("%+v", v)
+	}
+	for _, args := range [][]string{{"create", "-p", "-o", "canmount=off", "-o", "mountpoint=none", v.Dataset}, {"clone", "-p", "tank/bhyve-lab/templates/base@ready", v.Dataset + "/disk"}} {
+		found := false
+		for _, record := range r.Records() {
+			found = found || reflect.DeepEqual(args, record.Args)
+		}
+		if !found {
+			t.Fatalf("missing command %v", args)
+		}
+	}
+	second := createTest(t, c, "case-two", false, true)
+	if second.ConsoleUnit != 1 || second.Tap != "tap1" || second.Address != "192.0.2.11" {
+		t.Fatal(second)
+	}
+}
+func TestNinePShareIsConfinedToVMState(t *testing.T) {
+	dir, _, c := testController(t)
+	seed(t, c, dir)
+	v := createTest(t, c, "shared", true, true)
+	share := c.share(v.Name)
+	info, e := os.Stat(share)
+	if e != nil || info.Mode().Perm() != 0700 {
+		t.Fatal(info, e)
+	}
+	if !slices.Contains(c.bhyveArgs(v), "30,virtio-9p,labshare="+share) {
+		t.Fatal(c.bhyveArgs(v))
+	}
+	writeTest(t, filepath.Join(share, "guest-dir/nested-file"), "data")
+	if e = c.destroy(v.Name, false); e != nil {
+		t.Fatal(e)
+	}
+	if exists(share) {
+		t.Fatal("share remains")
+	}
+}
+func TestRejectsPassthroughOutsideAllowlist(t *testing.T) {
+	dir, _, c := testController(t)
+	seed(t, c, dir)
+	if _, e := c.create(protocol.Request{Name: "case", Template: "base", Symbols: "debug", Passthrough: []string{"0/1/0"}}); e == nil {
+		t.Fatal("accepted passthrough")
+	}
+}
+func TestNonDisposableDestroyNeedsConfirmation(t *testing.T) {
+	dir, _, c := testController(t)
+	seed(t, c, dir)
+	createTest(t, c, "keeper", false, false)
+	if c.destroy("keeper", false) == nil {
+		t.Fatal("destroyed without confirmation")
+	}
+	if e := c.destroy("keeper", true); e != nil {
+		t.Fatal(e)
+	}
+}
+func TestBhyveDebugServerIsLoopbackOnly(t *testing.T) {
+	dir, _, c := testController(t)
+	seed(t, c, dir)
+	port := uint16(2345)
+	v, e := c.create(protocol.Request{Name: "debugger", Template: "base", Symbols: "debug", GDBPort: &port})
+	if e != nil {
+		t.Fatal(e)
+	}
+	args := c.bhyveArgs(v)
+	if !slices.Contains(args, "127.0.0.1:2345") {
+		t.Fatal(args)
+	}
+	port = 22
+	if _, e = c.create(protocol.Request{Name: "bad", Template: "base", Symbols: "debug", GDBPort: &port}); e == nil {
+		t.Fatal("accepted privileged GDB port")
+	}
+}
+func TestMountedGuestGetsKernelNetworkAndDumpSettings(t *testing.T) {
+	dir, _, c := testController(t)
+	seed(t, c, dir)
+	v := createTest(t, c, "prepared", false, true)
+	var symbols model.SymbolSet
+	if e := store.Read(c.path("symbols", "debug"), &symbols); e != nil {
+		t.Fatal(e)
+	}
+	root := filepath.Join(dir, "guest")
+	for _, p := range []string{"etc", "boot", "etc/ssh", "root"} {
+		if e := os.MkdirAll(filepath.Join(root, p), 0700); e != nil {
+			t.Fatal(e)
+		}
+	}
+	writeTest(t, filepath.Join(root, "etc/ssh/sshd_config"), "PermitRootLogin no\n")
+	c.Config.SSHAuthorizedKey = filepath.Join(dir, "key.pub")
+	writeTest(t, c.Config.SSHAuthorizedKey, "ssh-ed25519 AAAA lab\n")
+	if e := c.configureGuest(v, symbols, root); e != nil {
+		t.Fatal(e)
+	}
+	rc, e := os.ReadFile(filepath.Join(root, "etc/rc.conf"))
+	if e != nil || !strings.Contains(string(rc), `ifconfig_vtnet0="inet 192.0.2.10/24"`) || !strings.Contains(string(rc), `dumpdev="/dev/vtbd1"`) {
+		t.Fatalf("%s %v", rc, e)
+	}
+	b, e := os.ReadFile(filepath.Join(root, "boot/kernel/kernel"))
+	if e != nil || string(b) != "kernel" {
+		t.Fatal(string(b), e)
+	}
+	ssh, e := os.ReadFile(filepath.Join(root, "etc/ssh/sshd_config"))
+	if e != nil || !strings.HasPrefix(string(ssh), managedStart) {
+		t.Fatal(string(ssh), e)
+	}
+	outside := filepath.Join(dir, "outside")
+	writeTest(t, outside, "original")
+	if e = os.Remove(filepath.Join(root, "etc/rc.conf")); e != nil {
+		t.Fatal(e)
+	}
+	if e = os.Symlink(outside, filepath.Join(root, "etc/rc.conf")); e != nil {
+		t.Fatal(e)
+	}
+	if c.configureGuest(v, symbols, root) == nil {
+		t.Fatal("guest symlink escaped mount")
+	}
+	b, e = os.ReadFile(outside)
+	if e != nil || string(b) != "original" {
+		t.Fatal("outside changed")
+	}
+}
+func TestSymbolImportSymlinks(t *testing.T) {
+	dir, _, c := testController(t)
+	seed(t, c, dir)
+	source := filepath.Join(dir, "symbols")
+	if e := os.Symlink("kernel", filepath.Join(source, "alias.ko")); e != nil {
+		t.Fatal(e)
+	}
+	if _, e := c.registerSymbols(protocol.Request{Name: "unsafe", Source: source, Kind: "bundle"}); e == nil {
+		t.Fatal("accepted symbol symlink")
+	}
+	if e := os.Remove(filepath.Join(source, "alias.ko")); e != nil {
+		t.Fatal(e)
+	}
+	if e := os.Symlink(source, filepath.Join(source, "machine")); e != nil {
+		t.Fatal(e)
+	}
+	s, e := c.registerSymbols(protocol.Request{Name: "compat", Source: source, Kind: "host-build"})
+	if e != nil || len(s.Files) != 2 {
+		t.Fatal(s, e)
+	}
+}
+func TestManagedSettings(t *testing.T) {
+	first := managedBlock("zfs_enable=\"YES\"\n", "hostname=\"one\"", false)
+	second := managedBlock(first, "hostname=\"two\"", false)
+	if !strings.Contains(second, `zfs_enable="YES"`) || strings.Contains(second, `hostname="one"`) || strings.Count(second, managedStart) != 1 {
+		t.Fatal(second)
+	}
+	first = managedBlock("PermitRootLogin no\n", "PermitRootLogin prohibit-password", true)
+	second = managedBlock(first, "PermitRootLogin prohibit-password", true)
+	if !strings.HasPrefix(second, managedStart) || strings.Count(second, managedStart) != 1 || !strings.HasSuffix(second, "PermitRootLogin no\n") {
+		t.Fatal(second)
+	}
+}
+func TestKernelPartitionIdentityAndBridgeParsing(t *testing.T) {
+	modules := "1 kernel\n Contains modules:\n390 if_tap\n16 vmm.ko (/boot/kernel/vmm.ko)\n541 vmm\n"
+	if !kernelRegistered(modules, []string{"if_tuntap", "if_tap"}) || !kernelRegistered(modules, []string{"vmm"}) || kernelRegistered(modules, []string{"nmdm"}) {
+		t.Fatal("module parser")
+	}
+	provider := "zvol/tank/bhyve-lab/vms/case-one/disk"
+	text := "40 1024 " + provider + "p1 freebsd-boot\n1064 42 " + provider + "p2 freebsd-ufs\n"
+	if guestPartition(text, provider) != provider+"p2" || guestPartition(text, provider+"other") != "" {
+		t.Fatal("partition parser")
+	}
+	for _, line := range []string{"12 bhyve-lab-supervise 1501501 " + supervisorProgram, "12 bhyve-lab-supervise 1501501 -"} {
+		if !identityMatches("PID COMM OSREL PATH\n"+line+"\n", supervisorProgram) {
+			t.Fatal(line)
+		}
+	}
+	if identityMatches("PID COMM OSREL PATH\n12 unrelated 1501501 -\n", supervisorProgram) {
+		t.Fatal("unrelated process accepted")
+	}
+	if !bridgeMember("bridge99: flags\n member: tap0 flags=143\n", "tap0") || bridgeMember("member: tap0 flags\n", "tap1") {
+		t.Fatal("bridge parser")
+	}
+}
+func TestCoreVerification(t *testing.T) {
+	dir := t.TempDir()
+	writeTest(t, filepath.Join(dir, "vmcore.0"), "core")
+	writeTest(t, filepath.Join(dir, "info.0"), "info")
+	if e := verifyCore(dir); e != nil {
+		t.Fatal(e)
+	}
+	writeTest(t, filepath.Join(dir, "info.0"), "")
+	if verifyCore(dir) == nil {
+		t.Fatal("empty info accepted")
+	}
+}
+func TestAnalysisModulesAndKgdbOrdering(t *testing.T) {
+	dir, _, c := testController(t)
+	source := filepath.Join(dir, "driver.ko")
+	writeTest(t, source, "module")
+	writeTest(t, source+".debug", "debug")
+	run := filepath.Join(dir, "analysis-run")
+	m, e := c.snapshotModule(run, source)
+	if e != nil {
+		t.Fatal(e)
+	}
+	b, e := os.ReadFile(m.Module)
+	if e != nil || string(b) != "module" {
+		t.Fatal(string(b), e)
+	}
+	h, e := hashFile(source)
+	if e != nil || h != m.ModuleSHA256 {
+		t.Fatal(m, e)
+	}
+	commands, e := kgdbCommands([]model.AnalysisModule{m})
+	if e != nil || strings.Index(commands, "add-kld") > strings.Index(commands, "p panicstr") {
+		t.Fatal(commands, e)
+	}
+	m.Module = "/tmp/a b/driver.ko"
+	if _, e = kgdbCommands([]model.AnalysisModule{m}); e == nil {
+		t.Fatal("accepted whitespace")
+	}
+	if e = os.Remove(source + ".debug"); e != nil {
+		t.Fatal(e)
+	}
+	if _, e = c.snapshotModule(run, source); e == nil {
+		t.Fatal("accepted missing debug")
+	}
+	outside := filepath.Join(t.TempDir(), "outside.ko")
+	writeTest(t, outside, "module")
+	writeTest(t, outside+".debug", "debug")
+	if _, e = c.snapshotModule(run, outside); e == nil {
+		t.Fatal("accepted outside module")
+	}
+}
+func TestImportConfinement(t *testing.T) {
+	dir, _, c := testController(t)
+	outside := filepath.Join(t.TempDir(), "outside.raw")
+	writeTest(t, outside, "data")
+	link := filepath.Join(dir, "link.raw")
+	if e := os.Symlink(outside, link); e != nil {
+		t.Fatal(e)
+	}
+	if _, e := c.allowedImport(link); e == nil {
+		t.Fatal("symlink escaped import root")
+	}
+	for _, ds := range []string{"tank/bhyve-lab-other/vms/x", "tank/bhyve-lab/vms/../x", "tank/bhyve-lab/vms/x@snap"} {
+		if c.datasetChild(ds) == nil {
+			t.Fatal(ds)
+		}
+	}
+}
+func TestDryRunLifecycle(t *testing.T) {
+	dir, r, c := testController(t)
+	seed(t, c, dir)
+	response := c.Handle(context.Background(), protocol.Request{Version: 1, Operation: "run_start", Name: "case", Template: "base", Symbols: "debug"})
+	if !response.OK {
+		t.Fatal(response.Message)
+	}
+	for _, op := range []string{"run_status", "vm_reset", "vm_console", "vm_logs", "vm_stop", "run_clean"} {
+		response = c.Handle(context.Background(), protocol.Request{Version: 1, Operation: op, Name: "case", Lines: 200})
+		if !response.OK {
+			t.Fatal(op, response.Message)
+		}
+	}
+	if len(r.Records()) == 0 {
+		t.Fatal("no host commands")
+	}
+}
+
+type fakeClock struct{}
+
+func (fakeClock) Now() time.Time      { return time.Unix(12345, 0) }
+func (fakeClock) Sleep(time.Duration) {}
+
+type fakeProcesses struct {
+	owned, live bool
+	signaled    []uint32
+}
+
+func (p *fakeProcesses) Owned(context.Context, uint32, string, string) bool { return p.owned }
+func (p *fakeProcesses) Live(uint32) bool                                   { return p.live }
+func (p *fakeProcesses) Signal(pid uint32) error {
+	p.signaled = append(p.signaled, pid)
+	p.live = false
+	p.owned = false
+	return nil
+}
+func TestRestartRecoveryAndPIDReuse(t *testing.T) {
+	dir, _, c := testController(t)
+	seed(t, c, dir)
+	v := createTest(t, c, "case", false, true)
+	c.Config.DryRun = false
+	c.Clock = fakeClock{}
+	p := &fakeProcesses{owned: true, live: true}
+	c.Processes = p
+	writeTest(t, filepath.Join(c.runtime(v.Name), "bhyve.pid"), "42\n")
+	v, e := c.status(v.Name)
+	if e != nil || v.Phase != model.Running || v.PID == nil || *v.PID != 42 {
+		t.Fatal(v, e)
+	}
+	p.owned = false
+	v, e = c.status(v.Name)
+	if e != nil || v.Phase != model.Stopped || len(p.signaled) != 0 {
+		t.Fatal(v, e)
+	}
+	p.owned = true
+	p.live = true
+	v, e = c.stop(v.Name, false)
+	if e != nil || v.Phase != model.Stopped || !slices.Equal(p.signaled, []uint32{42}) {
+		t.Fatal(v, e, p.signaled)
+	}
+}
+
+type failingRunner struct {
+	records []runner.Command
+	fail    string
+	extract bool
+}
+
+func (r *failingRunner) Run(_ context.Context, p string, args []string, input []byte) (runner.Output, error) {
+	r.records = append(r.records, runner.Command{Program: p, Args: append([]string{}, args...)})
+	joined := p + " " + strings.Join(args, " ")
+	if r.fail != "" && strings.Contains(joined, r.fail) {
+		return runner.Output{}, fmt.Errorf("injected failure")
+	}
+	if p == savecore && args[0] == "-k" && r.extract {
+		if e := os.WriteFile(filepath.Join(args[1], "vmcore.0"), []byte("core"), 0600); e != nil {
+			return runner.Output{}, e
+		}
+		if e := os.WriteFile(filepath.Join(args[1], "info.0"), []byte("info"), 0600); e != nil {
+			return runner.Output{}, e
+		}
+	}
+	return runner.Output{Stdout: []byte("report")}, nil
+}
+func TestCollectionFailuresPreserveEvidence(t *testing.T) {
+	for _, scenario := range []struct {
+		name, fail       string
+		extract, success bool
+	}{{"snapshot", "snapshot", true, false}, {"extract", "-k", true, false}, {"verify", "", false, false}, {"clear", "-c", true, false}, {"complete", "", true, true}} {
+		t.Run(scenario.name, func(t *testing.T) {
+			dir, _, c := testController(t)
+			seed(t, c, dir)
+			createTest(t, c, "case", false, true)
+			c.Clock = fakeClock{}
+			r := &failingRunner{fail: scenario.fail, extract: scenario.extract}
+			c.Runner = r
+			out, e := c.collect("case")
+			if (e == nil) != scenario.success {
+				t.Fatal(out, e)
+			}
+			v, e := c.load("case")
+			if e != nil {
+				t.Fatal(e)
+			}
+			if (v.Phase == model.Collected) != scenario.success {
+				t.Fatal(v.Phase)
+			}
+			clear := false
+			for _, record := range r.records {
+				if record.Program == savecore && record.Args[0] == "-c" {
+					clear = true
+				}
+			}
+			if clear && (!scenario.extract || scenario.fail == "-k" || scenario.fail == "snapshot") {
+				t.Fatal("cleared unverified dump")
+			}
+			if scenario.fail != "snapshot" {
+				if !exists(filepath.Join(c.Config.ArtifactRoot, "case-12345", "collection.json")) {
+					t.Fatal("collection metadata missing")
+				}
+			}
+			if scenario.success {
+				if report, e := c.analyze("case", nil); e != nil || !exists(report) {
+					t.Fatal(report, e)
+				}
+				found := false
+				for _, cmd := range r.records {
+					if cmd.Program == kgdb {
+						found = true
+						if len(cmd.Args) != 3 || cmd.Args[0] != "-q" {
+							t.Fatal("unsupported native kgdb arguments", cmd.Args)
+						}
+					}
+				}
+				if !found {
+					t.Fatal("kgdb did not execute")
+				}
+			}
+		})
+	}
+}
+func TestCreateRollback(t *testing.T) {
+	dir, _, c := testController(t)
+	seed(t, c, dir)
+	r := &failingRunner{fail: "clone"}
+	c.Runner = r
+	if _, e := c.create(protocol.Request{Name: "failed", Template: "base", Symbols: "debug"}); e == nil {
+		t.Fatal("failure ignored")
+	}
+	if exists(c.path("vms", "failed")) {
+		t.Fatal("saved failed VM")
+	}
+	last := r.records[len(r.records)-1]
+	if !slices.Equal(last.Args, []string{"destroy", "-r", c.Config.VMDataset("failed")}) {
+		t.Fatal(last)
+	}
+}
+func FuzzGuestPartition(f *testing.F) {
+	f.Add("40 10 zvol/tank/lab/diskp2 freebsd-ufs", "zvol/tank/lab/disk")
+	f.Fuzz(func(t *testing.T, text, provider string) {
+		p := guestPartition(text, provider)
+		if p != "" && !strings.HasPrefix(p, provider+"p") {
+			t.Fatal("partition escaped provider")
+		}
+	})
+}
+
+func TestHostInitIsScopedAndRequiresConfirmation(t *testing.T) {
+	_, _, c := testController(t)
+	r := &failingRunner{fail: "list"}
+	c.Runner = r
+	if response := c.Handle(context.Background(), protocol.Request{Version: 1, Operation: "host_init"}); response.OK {
+		t.Fatal("unconfirmed initialization succeeded")
+	}
+	if len(r.records) != 0 {
+		t.Fatal("unconfirmed initialization ran commands")
+	}
+	if response := c.Handle(context.Background(), protocol.Request{Version: 1, Operation: "host_init", Confirm: true}); !response.OK {
+		t.Fatal(response.Message)
+	}
+	last := r.records[len(r.records)-1]
+	if last.Program != zfs || !slices.Equal(last.Args, []string{"create", "-p", "-o", "canmount=off", "-o", "mountpoint=none", c.Config.ZFSRoot}) {
+		t.Fatal(last)
+	}
+	r.fail = ""
+	before := len(r.records)
+	if e := c.initHost(true); e != nil {
+		t.Fatal(e)
+	}
+	if len(r.records) != before+1 {
+		t.Fatal("existing root recreated")
+	}
+	c.Config.ZFSRoot = "tank"
+	if e := c.initHost(true); e == nil {
+		t.Fatal("pool-only namespace accepted")
+	}
+}
+
+func TestDestroyReleasesKernelVMBeforeDisksAndRetainsStateOnFailure(t *testing.T) {
+	for _, fail := range []bool{false, true} {
+		t.Run(fmt.Sprint(fail), func(t *testing.T) {
+			dir, _, c := testController(t)
+			seed(t, c, dir)
+			createTest(t, c, "reset-case", false, true)
+			r := &failingRunner{}
+			if fail {
+				r.fail = "--destroy"
+			}
+			c.Runner = r
+			e := c.destroy("reset-case", false)
+			if (e != nil) != fail {
+				t.Fatal(e)
+			}
+			if r.records[0].Program != bhyvectl || !slices.Equal(r.records[0].Args, []string{"--vm=reset-case", "--destroy"}) {
+				t.Fatal(r.records)
+			}
+			if fail {
+				if len(r.records) != 1 || !exists(c.path("vms", "reset-case")) {
+					t.Fatal("failed kernel cleanup lost ownership")
+				}
+			} else {
+				if r.records[1].Program != zfs || r.records[1].Args[0] != "destroy" {
+					t.Fatal(r.records)
+				}
+				if exists(c.path("vms", "reset-case")) {
+					t.Fatal("VM state remains")
+				}
+			}
+		})
+	}
+}
+
+type functionRunner func(context.Context, string, []string, []byte) (runner.Output, error)
+
+func (f functionRunner) Run(ctx context.Context, p string, args []string, input []byte) (runner.Output, error) {
+	return f(ctx, p, args, input)
+}
+func TestGuestPreparationKeepsConsoleParentAccessibleToLabGroup(t *testing.T) {
+	dir, _, c := testController(t)
+	seed(t, c, dir)
+	v := createTest(t, c, "prepared-access", false, true)
+	c.Config.DryRun = false
+	c.Runner = functionRunner(func(_ context.Context, p string, _ []string, _ []byte) (runner.Output, error) {
+		if p == "/sbin/gpart" {
+			return runner.Output{Stdout: []byte("40 100 " + strings.TrimPrefix(v.Disk, "/dev/") + "p2 freebsd-ufs\n")}, nil
+		}
+		return runner.Output{}, nil
+	})
+	// The fake mount contains no guest root, so preparation fails after creating
+	// the directories. Their permissions must still preserve console traversal.
+	if _, e := c.start(v.Name); e == nil {
+		t.Fatal("empty mounted root accepted")
+	}
+	info, e := os.Stat(c.runtime(v.Name))
+	if e != nil {
+		t.Fatal(e)
+	}
+	if info.Mode().Perm() != 0770 {
+		t.Fatal("console parent is not accessible to the lab group", info.Mode())
+	}
+	info, e = os.Stat(filepath.Join(c.runtime(v.Name), "mount"))
+	if e != nil || info.Mode().Perm() != 0700 {
+		t.Fatal("mount directory is not private", e)
+	}
+}

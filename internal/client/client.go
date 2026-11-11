@@ -1,0 +1,261 @@
+// Package client implements unprivileged control and SSH/console conveniences.
+package client
+
+import (
+	"bufio"
+	"context"
+	"encoding/json"
+	"fmt"
+	"io"
+	"net"
+	"os"
+	"os/exec"
+	"syscall"
+	"time"
+
+	"bhyve-automation-go/internal/config"
+	"bhyve-automation-go/internal/model"
+	"bhyve-automation-go/internal/protocol"
+
+	"github.com/spf13/cobra"
+)
+
+type ExitError struct {
+	Code int
+	Err  error
+}
+
+func (e *ExitError) Error() string { return e.Err.Error() }
+func RPC(ctx context.Context, socket string, r protocol.Request) (protocol.Response, error) {
+	var response protocol.Response
+	conn, e := (&net.Dialer{Timeout: 10 * time.Second}).DialContext(ctx, "unix", socket)
+	if e != nil {
+		return response, e
+	}
+	defer func() { _ = conn.Close() }()
+	if e = json.NewEncoder(conn).Encode(r); e != nil {
+		return response, e
+	}
+	stop := context.AfterFunc(ctx, func() { _ = conn.Close() })
+	defer stop()
+	b, e := bufio.NewReader(io.LimitReader(conn, 64*1024*1024)).ReadBytes('\n')
+	if e != nil {
+		return response, e
+	}
+	if e = json.Unmarshal(b, &response); e != nil {
+		return response, e
+	}
+	if response.Version != protocol.Version {
+		return response, fmt.Errorf("unsupported response version %d", response.Version)
+	}
+	return response, nil
+}
+func Command() *cobra.Command {
+	var socket string
+	var jsonOutput bool
+	root := &cobra.Command{Use: "bhyve-lab", Short: "Constrained FreeBSD bhyve debugging labs", Version: "0.1.0", SilenceUsage: true, SilenceErrors: true}
+	root.PersistentFlags().StringVar(&socket, "socket", config.DefaultSocket, "Controller socket")
+	root.PersistentFlags().BoolVar(&jsonOutput, "json", false, "Print complete JSON response")
+	groups := map[string]*cobra.Command{}
+	for _, g := range []string{"host", "template", "symbols", "vm", "run"} {
+		cmd := &cobra.Command{Use: g}
+		root.AddCommand(cmd)
+		groups[g] = cmd
+	}
+	add := func(group, use, operation string, n int) *cobra.Command {
+		r := protocol.Request{Version: protocol.Version, Operation: operation}
+		var size, memory string
+		var cpus, gdb uint16
+		cmd := &cobra.Command{Use: use, Args: cobra.ExactArgs(n)}
+		cmd.RunE = func(cmd *cobra.Command, args []string) error {
+			if n > 0 {
+				r.Name = args[0]
+			}
+			if n > 1 {
+				r.Source = args[1]
+			}
+			if cmd.Flags().Changed("size") {
+				r.Size = &size
+			}
+			if cmd.Flags().Changed("memory") {
+				r.Memory = &memory
+			}
+			if cmd.Flags().Changed("cpus") {
+				r.CPUs = &cpus
+			}
+			if cmd.Flags().Changed("gdb-port") {
+				r.GDBPort = &gdb
+			}
+			response, e := RPC(cmd.Context(), socket, r)
+			if e != nil {
+				return e
+			}
+			if e = render(cmd.OutOrStdout(), jsonOutput, operation == "host_doctor", response); e != nil {
+				return e
+			}
+			if !response.OK {
+				return &ExitError{2, fmt.Errorf("%s", response.Message)}
+			}
+			return nil
+		}
+		f := cmd.Flags()
+		switch operation {
+		case "template_import":
+			f.StringVar(&size, "size", "", "Template volume size")
+		case "host_init", "template_remove", "vm_destroy":
+			f.BoolVar(&r.Confirm, "confirm", false, "Confirm destruction")
+		case "symbols_register":
+			f.StringVar(&r.Kind, "kind", "host-build", "host-build or bundle")
+		case "vm_create", "run_start":
+			f.StringVar(&r.Template, "template", "", "Template name")
+			f.StringVar(&r.Symbols, "symbols", "", "Symbol set")
+			_ = cmd.MarkFlagRequired("template")
+			_ = cmd.MarkFlagRequired("symbols")
+			if operation == "vm_create" {
+				f.StringVar(&memory, "memory", "", "Guest memory")
+				f.Uint16Var(&cpus, "cpus", 0, "vCPU count")
+				f.StringArrayVar(&r.Passthrough, "passthrough", nil, "Allowlisted PCI selector")
+				f.BoolVar(&r.Share9P, "share-9p", false, "Private disposable 9P share")
+				f.Uint16Var(&gdb, "gdb-port", 0, "Loopback GDB port")
+				f.BoolVar(&r.Disposable, "disposable", false, "Allow cleanup without confirmation")
+			}
+		case "vm_stop":
+			f.BoolVar(&r.Force, "force", false, "Force poweroff")
+		case "vm_logs":
+			f.Uint64Var(&r.Lines, "lines", 200, "Number of lines")
+		case "run_analyze":
+			f.StringArrayVar(&r.Modules, "module", nil, "Module with sibling .ko.debug")
+		}
+		groups[group].AddCommand(cmd)
+		return cmd
+	}
+	add("host", "init", "host_init", 0)
+	add("host", "doctor", "host_doctor", 0)
+	add("template", "import NAME SOURCE", "template_import", 2)
+	add("template", "list", "template_list", 0)
+	add("template", "remove NAME", "template_remove", 1)
+	add("symbols", "register NAME SOURCE", "symbols_register", 2)
+	add("symbols", "list", "symbols_list", 0)
+	for _, verb := range []string{"create", "start", "status", "stats", "stop", "reset", "destroy", "logs"} {
+		add("vm", verb+" NAME", "vm_"+verb, 1)
+	}
+	for _, verb := range []string{"start", "status", "collect", "analyze", "clean"} {
+		add("run", verb+" NAME", "run_"+verb, 1)
+	}
+	for _, verb := range []string{"console", "ssh", "push", "pull"} {
+		var identity string
+		var recursive bool
+		v := verb
+		cmd := &cobra.Command{Use: v + " NAME", Args: cobra.MinimumNArgs(1)}
+		if v == "console" {
+			cmd.Args = cobra.ExactArgs(1)
+		}
+		if v == "push" || v == "pull" {
+			cmd.Use += " SOURCE DESTINATION"
+			cmd.Args = cobra.ExactArgs(3)
+		}
+		if v == "ssh" {
+			cmd.Use += " [-- COMMAND...]"
+		}
+		if v != "console" {
+			cmd.Flags().StringVarP(&identity, "identity", "i", "", "Client SSH private key")
+		}
+		if v == "push" || v == "pull" {
+			cmd.Flags().BoolVarP(&recursive, "recursive", "r", false, "Copy directories recursively")
+		}
+		cmd.RunE = func(cmd *cobra.Command, args []string) error {
+			op := "vm_status"
+			if v == "console" {
+				op = "vm_console"
+			}
+			response, e := RPC(cmd.Context(), socket, protocol.Request{Version: protocol.Version, Operation: op, Name: args[0]})
+			if e != nil {
+				return e
+			}
+			if jsonOutput || !response.OK {
+				if e = render(cmd.OutOrStdout(), jsonOutput, false, response); e != nil {
+					return e
+				}
+				if !response.OK {
+					return &ExitError{2, fmt.Errorf("%s", response.Message)}
+				}
+				return nil
+			}
+			if v == "console" {
+				var path string
+				if e = json.Unmarshal(response.Data, &path); e != nil {
+					return e
+				}
+				return Attach(cmd.Context(), path, os.Stdin, os.Stdout)
+			}
+			var vm model.VM
+			if e = json.Unmarshal(response.Data, &vm); e != nil {
+				return e
+			}
+			if vm.Phase != model.Running {
+				return fmt.Errorf("VM is not running")
+			}
+			program, argv, e := RemoteArgs(v, vm, identity, recursive, args[1:])
+			if e != nil {
+				return e
+			}
+			child := exec.CommandContext(cmd.Context(), program, argv...)
+			child.Stdin = os.Stdin
+			child.Stdout = cmd.OutOrStdout()
+			child.Stderr = cmd.ErrOrStderr()
+			if e = child.Run(); e != nil {
+				if exit, ok := e.(*exec.ExitError); ok {
+					code := exit.ExitCode()
+					if code < 0 {
+						code = 128 + int(exit.Sys().(syscall.WaitStatus).Signal())
+					}
+					return &ExitError{code, e}
+				}
+				return e
+			}
+			return nil
+		}
+		groups["vm"].AddCommand(cmd)
+	}
+	return root
+}
+func render(w io.Writer, jsonOutput, doctor bool, r protocol.Response) error {
+	if jsonOutput {
+		e := json.NewEncoder(w)
+		e.SetIndent("", "  ")
+		return e.Encode(r)
+	}
+	if doctor {
+		var checks []protocol.DoctorCheck
+		if e := json.Unmarshal(r.Data, &checks); e != nil {
+			return e
+		}
+		if _, e := fmt.Fprintf(w, "%-48s %-6s DETAIL\n", "CHECK", "STATUS"); e != nil {
+			return e
+		}
+		for _, c := range checks {
+			status := "FAIL"
+			if c.OK {
+				status = "PASS"
+			}
+			if _, e := fmt.Fprintf(w, "%-48s %-6s %s\n", c.Name, status, c.Detail); e != nil {
+				return e
+			}
+		}
+		_, e := fmt.Fprintln(w, "Result:", r.Message)
+		return e
+	}
+	if _, e := fmt.Fprintln(w, r.Message); e != nil {
+		return e
+	}
+	if len(r.Data) > 0 {
+		var value any
+		if e := json.Unmarshal(r.Data, &value); e != nil {
+			return e
+		}
+		enc := json.NewEncoder(w)
+		enc.SetIndent("", "  ")
+		return enc.Encode(value)
+	}
+	return nil
+}

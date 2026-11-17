@@ -1,46 +1,63 @@
 # Testing and native acceptance
 
 Use local checks for build and regression verification. Native acceptance
-exercises real VMs on a dedicated, prepared FreeBSD host.
+exercises real VMs on a dedicated, prepared FreeBSD/bhyve or Linux/QEMU-KVM
+host.
 
 ## Capability checklist
 
 All application capabilities below are implemented. Unit, fake-host and
-unprivileged subprocess tests run in `make ci`. Real hypervisor acceptance is a
-separate gate; implementation does not imply that native acceptance has passed.
+unprivileged subprocess tests run in `make ci` on either host OS; pure argument
+builders and parsers for both hypervisors are tested on both. Real hypervisor
+acceptance is a separate gate; implementation does not imply that native
+acceptance has passed.
 
 | Capability | Automated coverage |
 |---|---|
-| Host doctor and default/config validation | configuration, controller and CLI/daemon tests |
+| Host doctor, capabilities and default/config validation | configuration, controller and CLI/daemon tests for both hypervisors |
 | Template import/list/removal and confirmations | controller resource and subprocess tests |
-| Symbol registration/listing, hashing and symlink handling | controller and subprocess tests |
+| Symbol registration/listing, hashing and symlink handling | controller and subprocess tests; Linux build trees and bundles |
+| Template/symbol guest OS matching, dump-method and kernel-argument validation | controller tests |
 | VM creation, allocation and rollback | controller exact-resource and injected-failure tests |
 | Start/status/stop/reset/destroy and run lifecycle | controller dry-run, restart/PID and subprocess tests |
-| Guest kernel/network/dump/SSH preparation | confined mounted-directory tests |
-| Serial capture, single writer, slow reader detachment | console broker tests |
-| Console raw mode, restoration and Ctrl-] | real FreeBSD PTY detach, EOF and cancellation tests |
-| Supervisor restrictions, signals and durable exit | supervisor and real bhyve-help subprocess tests |
+| bhyve and QEMU argument arrays | exact-argv tests, including QEMU option escaping |
+| Guest kernel/network/dump/SSH preparation (mount) | confined mounted-directory tests |
+| Seed and payload disks (cloud-init, FreeBSD hook, Linux guest script) | generated-content tests; FAT32 images read back by mtools when installed |
+| QMP client | fake-socket command, event and error tests |
+| Linux network, image attachment and `/proc` identity | recorded iproute2/losetup/findmnt commands and parser tests |
+| Serial capture, single writer, slow reader detachment | console broker tests, nmdm device and QEMU serial socket |
+| Console raw mode, restoration and Ctrl-] | real PTY detach, EOF and cancellation tests |
+| Helper self-detach and pidfiles | detach subprocess tests |
+| Supervisor restrictions, signals, exit reasons and durable exit | supervisor, QMP reason and real bhyve-help subprocess tests |
 | SSH/SCP client and private-key boundary | argument construction; native transfers in test-lab |
 | Optional 9P and loopback GDB | controller arguments and share lifecycle tests |
-| Per-vCPU libvmmapi counters | native build, JSON precision and invalid-input tests; live sampling in test-lab |
-| File storage on UFS, isolation, allocation and confined cleanup | real file copies plus injected md/mount/extraction failures |
+| Per-vCPU counters | libvmmapi native build, JSON precision and invalid-input tests; QMP `query-stats` mapping; live sampling in test-lab |
+| File storage, isolation, allocation and confined cleanup | real file copies plus injected md/mount/extraction failures |
 | Hardening with file storage | pinned imports, orphan preservation, root aliases, external-root permission repair, mountpoint symlinks and exact retry selection |
 | Collection snapshot/copy/extract/verify/clear ordering | injected failures at each stage, retry evidence preservation |
-| Analysis, module/debug snapshots and kgdb script | controller hash, allowlist and ordering tests |
+| FreeBSD dumps without savecore | kerneldump extract/verify/clear and corrupt-dump tests, fuzz seeds |
+| Guest-memory dumps and flattened kdump reassembly | collection and flatdump tests |
+| Analysis, module/debug snapshots, kgdb and crash scripts | controller hash, allowlist, ordering and conclusiveness tests |
 | Protocol framing, optional values and version rejection | protocol and socket tests, fuzz seeds |
-| Atomic durable storage and legacy rejection | concurrent replacement and failure tests |
+| Atomic durable storage, v1 reading and unknown-version rejection | concurrent replacement, upgrade and failure tests |
 | Installation, custom prefix and config preservation | repeated staged install test |
 
 ## Interface contracts
 
-- Socket requests/responses require `version: 1`.
-- Durable JSON objects require `schema_version: 1`. The argv record is an object
-  with an `args` array. Missing/unsupported schemas are rejected without rewrite.
+- Socket requests/responses require `version: 2`.
+- Durable JSON objects are written with `schema_version: 2`. Version 1 records
+  are read as FreeBSD guests on bhyve with mount provisioning and the
+  `dump-disk` method, and are rewritten as version 2 when next saved. Missing
+  or unsupported versions are rejected without rewrite. The argv record is an
+  object with `program` and an `args` array.
 - Default state/runtime/ZFS roots use `vmlab`.
 - `helper_root` supports a staged installation and defaults to `/usr/local/libexec`.
+- `hypervisor` defaults to the host's native hypervisor; `firmware`,
+  `firmware_vars`, `qemu_binary`, `kgdb` and `crash` default per hypervisor.
 - Omitted artifact roots are derived from the configured state root.
-- Guest filesystem writes are confined with `os.Root`. Slow console clients are
-  detached rather than allowed to stall serial evidence capture.
+- Guest filesystem writes and kdump copies are confined with `os.Root`. Slow
+  console clients are detached rather than allowed to stall serial evidence
+  capture.
 - CLI response failures exit 2, local errors exit 1, and SSH/SCP propagate their
   child exit codes. Supervisor setup failures exit 125.
 
@@ -53,6 +70,7 @@ import, copying, offline kernel/config preparation, remounting, detach, and
 storage cleanup. Set `TMPDIR` to an existing UFS directory to choose the backing
 filesystem. Failures retain the printed `vmlab-storage-native-*` evidence directory;
 reconcile any reported mount/device cleanup failure before removing that evidence.
+There is no Linux loop-device variant yet.
 
 The test is excluded from ordinary `make test` and `make ci`. Compile it without
 running privileged operations with:
@@ -61,20 +79,45 @@ running privileged operations with:
 go test -tags=lab ./internal/controller -run '^$'
 ```
 
+## QEMU smoke test
+
+`make test-qemu-smoke` boots a real Linux kernel under KVM through the
+controller, console broker and supervisor on a Linux host. It needs read access
+to a `bzImage` and `/dev/kvm`, but not root: iproute2 is faked and the tap
+netdev is replaced with QEMU user networking. The guest has an empty disk, so
+the kernel panics for lack of a root filesystem; the test checks the panic on
+serial, collects guest memory over QMP, verifies the kdump core and destroys
+the VM.
+
+```sh
+VMLAB_QEMU_KERNEL=/boot/vmlinuz-$(uname -r) make test-qemu-smoke
+```
+
+It skips when the variable is unset or `/dev/kvm` is not accessible, and is
+excluded from `make test` and `make ci`.
+
 ## Native acceptance
 
-Use a dedicated FreeBSD/amd64 host with no existing VMs or independent controller.
-Separate durable roots alone do not coordinate global tap/nmdm allocation.
-Configure a dedicated dataset ending in `/vmlab-test` with no existing
-acceptance resources, or select file storage using a new directory as below.
-The test uses `host init --confirm` to create that namespace
-before doctor runs. This operation can only create the daemon-configured root.
-Use a private `bridge98` network at `192.0.3.0/24` without other users.
+Use a dedicated FreeBSD/amd64 (bhyve) or Linux/amd64 (QEMU/KVM) host with no
+existing VMs or independent controller. Separate durable roots alone do not
+coordinate global tap/nmdm allocation. Configure a dedicated dataset ending in
+`/vmlab-test` with no existing acceptance resources, or select file storage
+using a new directory as below. The test uses `host init --confirm` to create
+that namespace before doctor runs. This operation can only create the
+daemon-configured root. Use a private `bridge98` network at `192.0.3.0/24`
+without other users.
 
-Prerequisites: root access, vmm/nmdm/bridge/tuntap facilities, firmware, kgdb,
-a GPT/UFS FreeBSD raw image, matching kernel/kernel.debug files and modules,
-and a dedicated SSH key pair. Only the public key enters daemon configuration.
-No passthrough is used. Set the following variables explicitly:
+Prerequisites: root access, the host's hypervisor facilities and firmware (see
+the [user guide](03-user-guide.md#2-host-prerequisites)), the analyzer for the
+guest (kgdb or crash) when testing panics, a guest image with matching
+kernel/debug files and modules, and a dedicated SSH key pair. Only the public
+key enters daemon configuration. No passthrough is used.
+
+`VMLAB_TEST_GUEST_OS` selects the guest: `freebsd` (the default) needs a
+GPT/UFS FreeBSD raw image (seed-ready on Linux hosts) and a FreeBSD kernel
+build; `linux` needs a cloud-init Linux raw image, a Linux kernel build tree or
+bundle, and `VMLAB_TEST_ROOT_DEVICE` (for example `/dev/vda1`). Set the
+following variables explicitly:
 
 ```sh
 sudo env VMLAB_ENABLE=1 \
@@ -86,24 +129,26 @@ sudo env VMLAB_ENABLE=1 \
   make test-lab
 ```
 
-For a UFS-only host, replace the ZFS-root variable with the file backend and a
-new absolute directory on UFS. The directory must not already exist:
+For a host without ZFS, replace the ZFS-root variable with the file backend and
+a new absolute directory. The directory must not already exist:
 
 ```sh
 sudo env VMLAB_ENABLE=1 \
+  VMLAB_TEST_GUEST_OS=linux \
+  VMLAB_TEST_ROOT_DEVICE=/dev/vda1 \
   VMLAB_TEST_STORAGE_BACKEND=file \
   VMLAB_TEST_STORAGE_ROOT=/var/tmp/vmlab-test \
-  VMLAB_TEST_IMAGE=/approved/base.raw \
-  VMLAB_TEST_SYMBOLS=/approved/matching-kernel \
+  VMLAB_TEST_IMAGE=/approved/cloud.raw \
+  VMLAB_TEST_SYMBOLS=/approved/linux-build \
   VMLAB_TEST_IDENTITY=/path/to/private-key \
   VMLAB_TEST_PUBLIC_KEY=/path/to/private-key.pub \
   make test-lab
 ```
 
-Both backend runs exercise the same boot, transfer, reset, persistence, and
-cleanup behavior. Add the panic opt-in below to verify real dump collection and
-kgdb for each backend. A completed file-backend collection also retains a full
-raw dump copy in the returned artifact directory.
+Every host, guest and backend combination exercises the same boot, transfer,
+reset, persistence, and cleanup behavior. Add the panic opt-in below to verify
+real dump collection and analysis. A completed file-backend collection from a
+dump disk also retains a full raw dump copy in the returned artifact directory.
 
 The test runs a staged daemon/helper set (or installed binaries when
 `VMLAB_TEST_INSTALLED=1`), initializes its configured namespace, requires
@@ -114,17 +159,38 @@ rerun or delete evidence. Logs and artifacts remain in the printed `/tmp/vmlab-n
 directory. The fixture symbol registration remains there for inspection.
 
 Add `VMLAB_PANIC=1` only to explicitly select an intentional guest panic,
-completed dump, collection and kgdb analysis. Ordinary acceptance never panics a
-guest. The panic case configures automatic dumping, rather than entering DDB.
+completed dump, collection and analysis. Ordinary acceptance never panics a
+guest. A FreeBSD guest is configured for automatic dumping rather than entering
+DDB; a Linux guest is crashed with `sysrq-trigger` and collected with the
+VM's default dump method (`guest-memory` on QEMU, `kdump` on bhyve).
 The raw-terminal detach/restoration paths are also covered by ordinary tests
-using real FreeBSD PTYs; an operator may additionally inspect the live console.
+using real PTYs; an operator may additionally inspect the live console.
+
+## Verification status
+
+Verified on real systems so far:
+
+- a real Linux kernel boots under KVM through the controller, broker and
+  supervisor, and its memory is collected after a panic
+  (`make test-qemu-smoke`);
+- the QMP client against QEMU 10;
+- generated FAT32 seed and payload images, read back with mtools.
+
+The FreeBSD guest on bhyve path is unchanged behind the host interface; its
+exact-argv and recorded-command tests still pass.
+
+Not yet verified on real hardware: tap and bridge networking on Linux (needs
+root), the FreeBSD guest seed hook on QEMU, the Linux kdump path, and Linux
+guests on bhyve. Treat these as implemented but unproven until a native
+acceptance run passes for that pairing.
 
 ## Local checks
 
 Run `make test` for unit and unprivileged subprocess tests. Run `make ci`
 for formatting, module tidiness and checksum verification, vet, lint, race
-and coverage tests, vulnerability checks, and production builds. The complete
-checks require FreeBSD/amd64 and the development tools listed in the
+and coverage tests, vulnerability checks, and production builds. It runs on
+FreeBSD/amd64 or Linux/amd64, and also vets and builds the other OS with
+cgo disabled. The complete checks require the development tools listed in the
 [README](../README.md#build-and-development).
 
 `make ci` does not install services or start VMs. Native acceptance is a

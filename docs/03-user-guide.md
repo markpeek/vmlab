@@ -2,35 +2,61 @@
 
 ## 1. Scope
 
-This guide installs and operates `vmlab` on a FreeBSD host for disposable
-FreeBSD kernel and device-driver testing. It covers the default local,
-host-only configuration.
+This guide installs and operates `vmlab` for disposable FreeBSD and Linux
+kernel and device-driver testing, on a FreeBSD host with bhyve or a Linux host
+with QEMU and KVM. It covers the default local, host-only configuration. Where
+the hosts differ, the steps are given for each; the lab commands are the same.
 
 Commands that modify the host require administrator access. Day-to-day lab
 commands run as a trusted member of the `vmlab` group.
 
 ## 2. Host prerequisites
 
-You need:
+On either host you need:
 
-- An amd64 FreeBSD host with hardware virtualization enabled.
-- Free space on UFS (file storage), or a ZFS pool.
+- An amd64 host with hardware virtualization enabled.
+- Free space on a local filesystem (file storage), or a ZFS pool.
+- Go 1.27.3 to build this repository.
+- The analyzer for each guest OS you will debug: `kgdb` suitable for the
+  FreeBSD guest kernel, or `crash` for Linux guests. A host without one can
+  still collect dumps for offline analysis.
+
+A FreeBSD host additionally needs:
+
 - bhyve and the vmm, nmdm, bridge, and tuntap kernel facilities.
 - UEFI firmware for bhyve, such as the `edk2-bhyve` package.
-- `kgdb` suitable for the guest kernel version.
-- Go 1.27.3, a C compiler, FreeBSD headers, and libvmmapi to build this repository.
+- A C compiler, FreeBSD headers, and libvmmapi for the build.
 
-The current guest importer supports raw FreeBSD UEFI images containing GPT
-and a UFS root filesystem.
+A Linux host additionally needs:
+
+- KVM (`/dev/kvm`) and `/dev/net/tun`.
+- QEMU 7.2 or later (`qemu-system-x86_64`, for example Debian's
+  `qemu-system-x86`).
+- OVMF UEFI firmware (Debian's `ovmf`, providing
+  `/usr/share/OVMF/OVMF_CODE_4M.fd` and `OVMF_VARS_4M.fd`).
+- iproute2 and util-linux (`losetup`, `findmnt`, `mount`).
+- `zfsutils-linux` only for ZFS storage.
+
+Guest images are raw amd64 UEFI disks: FreeBSD with GPT and a UFS root
+filesystem, or a Linux cloud-init image. See section 6 for template
+requirements.
 
 ## 3. Build and install
 
-From the repository root:
+From the repository root, on FreeBSD:
 
 ```text
 make
 sudo pw groupadd vmlab
 sudo pw groupmod vmlab -m USER
+```
+
+On Linux:
+
+```text
+make
+sudo groupadd vmlab
+sudo usermod -aG vmlab USER
 ```
 
 If the group already exists, omit `groupadd`.
@@ -43,19 +69,27 @@ is insufficient. Confirm it before continuing:
 id -Gn
 ```
 
-Install the binaries and create the default host resources:
+Install the binaries and create the import directory:
 
 ```text
 sudo make install
 sudo install -d -o root -g vmlab -m 2770 \
   /var/tmp/vmlab-imports
-sudo sysrc kld_list+="vmm nmdm if_bridge"
-sudo sysrc vmlabd_enable=YES
 ```
 
+`make install` installs the binaries, the configuration sample, the guest
+template hooks under `/usr/local/share/vmlab/guest`, and the service: the rc
+script on FreeBSD, or `/usr/local/lib/systemd/system/vmlabd.service` on Linux.
 `install -d` creates the import directory if absent, assigns it to the trusted
 `vmlab` group, and sets mode `2770`. The set-group-ID bit makes staged
 module directories inherit that group. It does not copy an image.
+
+On FreeBSD, load the kernel facilities and enable the service:
+
+```text
+sudo sysrc kld_list+="vmm nmdm if_bridge"
+sudo sysrc vmlabd_enable=YES
+```
 
 FreeBSD GENERIC includes tuntap. For a custom kernel that provides it only as
 a module, add the modern module name:
@@ -66,6 +100,17 @@ sudo sysrc kld_list+="if_tuntap"
 
 Do not add the obsolete `if_tap` name.
 
+On Linux, make systemd read the new unit and enable it:
+
+```text
+sudo systemctl daemon-reload
+sudo systemctl enable vmlabd
+```
+
+The unit stops only the daemon on restart, so running guests and their
+console sockets survive `systemctl restart vmlabd`. The bridge module loads
+when the controller creates the lab bridge.
+
 ## 4. Configure the controller
 
 Edit `/usr/local/etc/vmlab.toml`. The installed example contains:
@@ -75,11 +120,16 @@ helper_root = "/usr/local/libexec"
 socket_path = "/var/run/vmlab/control.sock"
 state_root = "/var/db/vmlab"
 artifact_root = "/var/db/vmlab/artifacts"
+# hypervisor = "bhyve"
 storage_backend = "zfs"
 zfs_root = "zroot/vmlab"
 bridge = "bridge99"
 lab_cidr = "192.0.2.0/24"
-firmware = "/usr/local/share/edk2-bhyve/BHYVE_UEFI_CODE.fd"
+# firmware = "/usr/share/OVMF/OVMF_CODE_4M.fd"
+# firmware_vars = "/usr/share/OVMF/OVMF_VARS_4M.fd"
+# qemu_binary = "/usr/bin/qemu-system-x86_64"
+# kgdb = "/usr/local/bin/kgdb"
+# crash = "/usr/bin/crash"
 dump_size = "4G"
 default_memory = "2G"
 default_cpus = 2
@@ -90,9 +140,26 @@ allowed_uplinks = []
 dry_run = false
 ```
 
-### Storage on an existing UFS filesystem
+The installed sample also contains explanatory comments. Settings left
+unset default from `hypervisor`, which itself defaults to `bhyve` on FreeBSD
+and `qemu` on Linux:
 
-To use this host's existing UFS disk, set:
+| Setting | bhyve | qemu |
+|---|---|---|
+| `firmware` | `/usr/local/share/edk2-bhyve/BHYVE_UEFI_CODE.fd` | `/usr/share/OVMF/OVMF_CODE_4M.fd` |
+| `firmware_vars` | not allowed | `/usr/share/OVMF/OVMF_VARS_4M.fd`, copied per VM |
+| `qemu_binary` | not allowed | `/usr/bin/qemu-system-x86_64` |
+| `kgdb` | `/usr/local/bin/kgdb` | `/usr/local/bin/kgdb` |
+| `crash` | `/usr/bin/crash` | `/usr/bin/crash` |
+
+`qemu_binary` must be `/usr/bin/qemu-system-x86_64`,
+`/usr/local/bin/qemu-system-x86_64` or `/usr/libexec/qemu-kvm`.
+`allowed_passthrough` holds bhyve `B/S/F` selectors or, for QEMU, vfio-pci
+addresses such as `0000:03:00.0`.
+
+### Storage on an existing filesystem
+
+To use this host's existing UFS, ext4 or xfs disk instead of ZFS, set:
 
 ```toml
 storage_backend = "file"
@@ -115,17 +182,21 @@ if allocation cannot finish. Collection additionally needs space for a full dump
 copy plus extracted artifacts. Neither backend grows the guest filesystem when
 an imported disk is padded to a larger size.
 
-`mdconfig` temporarily exposes images as block devices for guest preparation
-and collection. These devices are detached before bhyve opens the raw files.
-Interrupted preparation is recovered using the actual backing-file mapping;
-a foreign mount or failed unmount/detach blocks reuse instead of forcing it.
-GENERIC provides md support; `mdconfig` can load `geom_md` when needed.
-No persistent `mdconfig_*` entries in `/etc/rc.conf` are required.
+`mdconfig` (FreeBSD) or `losetup` (Linux) temporarily exposes images as
+block devices for guest preparation and collection. These devices are detached
+before the hypervisor opens the raw files. Interrupted preparation is recovered
+using the actual backing-file mapping; a foreign mount or failed
+unmount/detach blocks reuse instead of forcing it. GENERIC provides md
+support; `mdconfig` can load `geom_md` when needed. No persistent
+`mdconfig_*` entries in `/etc/rc.conf` or loop-device setup are required.
 
 Keep the host module/service settings from section 3. The controller creates its
 host-only bridge and tap interfaces, so no `cloned_interfaces`, static bridge/tap,
-forwarding, or NAT settings are needed in `/etc/rc.conf` for this configuration.
-Enabling the service starts the controller; VMs are still started explicitly.
+forwarding, or NAT settings are needed in `/etc/rc.conf`, and no bridge
+configuration is needed in systemd-networkd, NetworkManager or
+`/etc/network/interfaces`. Keep network managers from claiming the lab bridge
+and `tap*` interfaces. Enabling the service starts the controller; VMs are
+still started explicitly.
 
 The default backend remains ZFS. Existing records without a backend field mean
 ZFS, and changing the configured backend does not migrate them. Use separate
@@ -150,18 +221,22 @@ ssh_authorized_key = "/home/USER/.ssh/vmlab.pub"
 The daemon injects only this public key. The client uses the private key
 directly and does not send it through the privileged controller.
 
-Start or restart the service:
+Start the service and initialize the storage namespace. On FreeBSD:
 
 ```text
 sudo service vmlabd start
 vmlab host init --confirm
 ```
 
-After later configuration changes, use:
+On Linux:
 
 ```text
-sudo service vmlabd restart
+sudo systemctl start vmlabd
+vmlab host init --confirm
 ```
+
+After later configuration changes, use `sudo service vmlabd restart` or
+`sudo systemctl restart vmlabd`.
 
 ## 5. Verify the host
 
@@ -177,8 +252,23 @@ For automation:
 vmlab --json host doctor
 ```
 
-Every check must pass before starting a run. `host doctor` recognizes kernel
-facilities that are either built in or dynamically loaded.
+Every check must pass before starting a run. On FreeBSD, `host doctor`
+recognizes kernel facilities that are either built in or dynamically loaded.
+On Linux it checks `/dev/kvm`, `/dev/net/tun`, the QEMU version, the OVMF
+variable template, and that each allowlisted passthrough device is bound to
+vfio-pci. It reports, without changing, `ip_forward` and
+`bridge-nf-call-iptables`: keep the lab subnet unrouted, and note that
+firewall rules apply to bridged lab traffic when the latter is 1. Missing
+analyzers are listed but do not fail the host.
+
+The JSON report also has a `capabilities` block:
+
+```json
+{"hypervisor": "qemu", "host_os": "linux", "storage": "file",
+ "guest_os": ["freebsd", "linux"],
+ "dump_methods": ["dump-disk", "guest-memory", "kdump"],
+ "analyzers": ["crash"], "gdb_stub": true}
+```
 
 If the client reports `Permission denied`, confirm:
 
@@ -187,7 +277,15 @@ If the client reports `Permission denied`, confirm:
 - the service is running;
 - `/var/run/vmlab/control.sock` belongs to the configured group.
 
-## 6. Prepare a FreeBSD template
+## 6. Prepare a template
+
+### FreeBSD templates
+
+On a FreeBSD host, any amd64 UEFI GPT/UFS image works: the controller edits
+its root directly before each start. On a Linux host, the image must contain
+the `vmlab` rc.d hook from `/usr/local/share/vmlab/guest/freebsd` (see its
+README); the hook applies the seed disk and installs a delivered kernel.
+
 
 Place a raw image below an allowed import root. For example:
 
@@ -216,6 +314,22 @@ Remove a template only when no required runs depend on it:
 vmlab template remove freebsd-15-ufs --confirm
 ```
 
+### Linux templates
+
+Use a distribution "generic cloud" image with cloud-init's NoCloud data
+source and `openssh-server`, converted to raw. Record the root filesystem
+as the kernel's `root=` argument:
+
+```text
+vmlab template import debian-13 \
+  /var/tmp/vmlab-imports/debian-13-genericcloud-amd64.raw \
+  --guest-os linux --root-device /dev/vda1
+```
+
+Install `kdump-tools` or `kexec-tools` in the image beforehand when using the
+`kdump` dump method, and `kexec-tools` for guests on bhyve; lab guests have
+no Internet access. See `/usr/local/share/vmlab/guest/linux/README.md`.
+
 ## 7. Register a matching kernel build
 
 Register a FreeBSD kernel build under an allowed root such as `/usr/obj`:
@@ -228,6 +342,25 @@ vmlab symbols register generic-15 \
 
 For a prepared imported bundle, use `--kind bundle`. The source must contain
 `kernel`, `kernel.debug`, and required `.ko`/`.ko.debug` artifacts.
+
+Register a Linux kernel build tree after installing its modules into it:
+
+```text
+make -j"$(nproc)" bzImage modules
+make modules_install INSTALL_MOD_PATH="$PWD"
+vmlab symbols register linux-dev "$PWD" \
+  --guest-os linux --kind host-build
+```
+
+The tree needs `arch/x86/boot/bzImage` and `vmlinux` with debug info;
+`System.map`, `.config` and `lib/modules/RELEASE` are copied when present.
+A Linux `--kind bundle` holds `bzImage` (or `vmlinuz`) and `vmlinux` at its
+top level, with optional `System.map`, `config`, `initrd`, `release` and
+`lib/modules`. For QEMU direct boot without an initrd, build the root disk's
+drivers into the kernel (`CONFIG_VIRTIO_BLK=y`, `CONFIG_EXT4_FS=y`) and
+include `CONFIG_PVPANIC=y` and `CONFIG_PVPANIC_MMIO=y`.
+
+A VM's template and symbol set must have the same guest OS.
 
 List registered symbol sets:
 
@@ -252,22 +385,36 @@ vmlab vm status test-1
 vmlab --json vm stats test-1
 ```
 
-`vm stats` reads cumulative, per-vCPU kernel counters through libvmmapi for
-an owned, running VM. Each counter includes its index, kernel description, and
+`vm stats` reads cumulative, per-vCPU counters for an owned, running VM:
+kernel counters through libvmmapi on bhyve, or KVM statistics through QMP
+`query-stats` on QEMU. Each counter includes its index, description, and
 value. Take snapshots before and after a workload and subtract values with
 matching vCPU IDs and indices to isolate that workload's activity.
 
-Optional create settings include `--memory`, `--cpus`, `--gdb-port`, and an
-administrator-allowlisted `--passthrough` selector.
+Optional create settings include `--memory`, `--cpus`, `--gdb-port`,
+`--share-9p`, an administrator-allowlisted `--passthrough` selector, and
+`--dump-method`. Linux guests also accept `--kernel-args`, space-separated
+words of letters, digits and `_.,:=/+@-` appended to the kernel command line,
+such as `"oops=panic nokaslr"`.
+
+The dump method is fixed when the VM is created:
+
+| Guest | bhyve | QEMU |
+|---|---|---|
+| FreeBSD | `dump-disk` | `dump-disk` |
+| Linux | `kdump` | `guest-memory` (default) or `kdump` |
+
+A VM is tied to the hypervisor it was created for; `vm start` refuses it on
+a host running the other one.
 
 ### 8.1 What persists through the lifecycle
 
 | Action | What happens to the VM's files |
 | --- | --- |
 | `vm create` | Creates a writable template copy (file backend) or ZFS clone and a separate dump disk. With `--share-9p`, also creates a private host directory under `state_root/shares/NAME`. The template and registered symbol set remain separate. |
-| `vm start` | Mounts the stopped guest's UFS root on the host, updates managed network, SSH, and dump settings, and copies **every file in the registered symbol set** into guest `/boot/kernel` by filename. Existing files with those names are overwritten on **every start**. It then launches bhyve. Other guest disk changes and 9P share contents persist. |
-| Guest shutdown or `vm stop` | Ends the running VM. The system disk, dump disk, and 9P share remain for the next start. `vm status` also records a VM that exited on its own as stopped. |
-| `vm destroy` | Requires a stopped VM. Removes its owned file-storage directory or ZFS dataset, including system and dump disks; removes its runtime logs and metadata; and, if enabled, recursively removes the private 9P share **and all its contents**. The template, registered symbol set, and separately collected artifacts remain. |
+| `vm start` | FreeBSD guest on bhyve: mounts the stopped guest's UFS root on the host, updates managed network, SSH, and dump settings, and copies **every file in the registered symbol set** into guest `/boot/kernel` by filename. Every other pairing: regenerates the seed and payload disks under `state_root/seeds/NAME`, which the guest applies at boot; a FreeBSD guest copies the payload kernel and modules into `/boot/kernel` and a Linux guest installs `lib/modules/RELEASE`. Either way, existing files with those names are overwritten on **every start**. On QEMU, the first start also creates the UEFI variable store `state_root/nvram/NAME.fd`. It then launches the hypervisor. Other guest disk changes, UEFI variables, and 9P share contents persist. |
+| Guest shutdown, reboot, or `vm stop` | Ends the running VM. The system disk, dump disk, seed disks, UEFI variables, and 9P share remain for the next start. `vm status` also records a VM that exited on its own as stopped, with its `exit_reason`. |
+| `vm destroy` | Requires a stopped VM. Removes its owned file-storage directory or ZFS dataset, including system and dump disks; its seed disks and UEFI variable store; its runtime logs and metadata; and, if enabled, recursively removes the private 9P share **and all its contents**. The template, registered symbol set, and separately collected artifacts remain. |
 
 `--disposable` allows `vm destroy` without `--confirm`; it does not schedule
 automatic cleanup. A non-disposable VM needs `vm destroy NAME --confirm`.
@@ -277,11 +424,19 @@ the same destruction behavior for a disposable VM created with `run start`.
 
 The kernel and module copies come from the stored symbol set created by
 `symbols register`, not from a live build directory. A kernel or module placed
-only in guest `/boot/kernel` under a filename present in that set will be
-replaced at the next `vm start`. To make such a change persistent, register
-the desired build as a new symbol set and create a VM with it, or install an
-experimental module under a separate path such as `/boot/modules` and load it
-explicitly. `vm start` does not reset the entire guest disk to the template.
+only in guest `/boot/kernel` (or `/lib/modules/RELEASE`) under a filename
+present in that set will be replaced at the next `vm start`. To make such a
+change persistent, register the desired build as a new symbol set and create
+a VM with it, or install an experimental module under a separate path such as
+`/boot/modules` and load it explicitly. `vm start` does not reset the entire
+guest disk to the template.
+
+How the kernel boots depends on the pairing. A Linux guest on QEMU boots the
+symbol set's `bzImage` directly with `root=DEVICE ro console=ttyS0,115200
+panic=10` plus any `--kernel-args`. A Linux guest on bhyve boots its own
+kernel, then kexecs into the delivered one. A FreeBSD guest on QEMU reboots
+once, the first time a symbol set is used, to install the delivered kernel;
+the serial log shows two boots and `vm status` stays `running`.
 
 ### 8.2 Stop and remove a VM
 
@@ -293,9 +448,10 @@ vmlab vm ssh test-1 -- shutdown -p now
 vmlab vm status test-1
 ```
 
-`vm stop` sends SIGTERM to the bhyve supervisor, which forwards it to bhyve.
-It does not request an orderly guest shutdown. Use it when an immediate stop
-is acceptable:
+`vm stop` asks for an ACPI poweroff: SIGTERM to the bhyve supervisor, which
+forwards it to bhyve as a power-button press, or QMP `system_powerdown` on
+QEMU. It waits up to 10 seconds. Request a shutdown inside the guest when
+preserving guest data matters:
 
 ```text
 vmlab vm stop test-1
@@ -306,6 +462,14 @@ If the guest is hung and the test requires forced poweroff:
 ```text
 vmlab vm stop test-1 --force
 ```
+
+On QEMU, forcing a stop of a panicked `guest-memory` VM discards its memory;
+collect first.
+
+`vm status` reports `exit_reason` after the VM stops: `poweroff`, `reboot`,
+`halt`, `crash` (bhyve triple fault), `panic` (QEMU pvpanic), `forced`,
+`signal`, `suspend` or `error`, with the raw `exit_status`. A guest reboot,
+including one after a panic, ends the VM on both hypervisors.
 
 Destroy a stopped disposable VM:
 
@@ -332,6 +496,8 @@ vmlab vm push test-1 ./if_example.ko /tmp/if_example.ko \
   -i /home/USER/.ssh/vmlab
 ```
 
+On a Linux guest, load a pushed module with `insmod` over `vm ssh`.
+
 Copy results back:
 
 ```text
@@ -348,7 +514,7 @@ process terminates after a guest panic instead of waiting indefinitely.
 
 ### 9.2 Serial for panic capture and recovery
 
-Read bounded serial, broker, and bhyve logs:
+Read bounded serial, broker, and hypervisor logs:
 
 ```text
 vmlab vm logs test-1 --lines 200
@@ -360,11 +526,13 @@ Attach interactively only when boot recovery or DDB input is needed:
 vmlab vm console test-1
 ```
 
-Press Ctrl-] to detach. Do not open `/dev/nmdm*` directly. The broker must
-remain the only nmdm reader so serial bytes are captured exactly once.
+Press Ctrl-] to detach. Do not open `/dev/nmdm*`, QEMU serial sockets or
+QMP sockets directly. The broker must remain the only serial reader so bytes
+are captured exactly once. A Linux guest's kernel console is `ttyS0`.
 
 ## 10. Run a controlled panic test
 
+This section uses a FreeBSD guest; section 10.1 gives the Linux differences.
 Create and start a disposable run in one operation:
 
 ```text
@@ -403,9 +571,39 @@ Depending on guest kernel policy, it may enter DDB or automatically reboot.
 If DDB appears, use its `dump` command to write the configured dump and
 `reset` or `reboot` only after the dump completes.
 
+### 10.1 Linux guests
+
+Start the run with a Linux template and symbol set:
+
+```text
+vmlab run start panic-2 \
+  --template debian-13 \
+  --symbols linux-dev
+```
+
+An oops is not a panic unless the guest runs with `oops=panic` (through
+`--kernel-args`) or `panic_on_oops=1`. Trigger a controlled crash with:
+
+```text
+vmlab vm ssh panic-2 -i /home/USER/.ssh/vmlab -- \
+  /bin/sh -c "'echo 1 > /proc/sys/kernel/sysrq; echo c > /proc/sysrq-trigger'"
+```
+
+Serial shows `Kernel panic`. What happens next depends on the dump method:
+
+- `guest-memory` (QEMU): pvpanic pauses the guest. The VM stays `running`
+  with `guest_state: "guest-panicked"`, and can still be inspected through
+  an already configured `--gdb-port`. Without a pvpanic driver in the guest,
+  `panic=10` reboots it and the VM stops; pass `--kernel-args panic=0` to
+  keep such a guest running for collection instead.
+- `kdump`: the capture kernel saves a vmcore to `/var/crash` on the dump
+  disk and reboots, which stops the VM.
+
 ## 11. Collect, reboot, and analyze
 
-Check status until the VM is stopped:
+For `dump-disk` and `kdump`, check status until the VM is stopped. For
+`guest-memory`, collect while the panicked VM is still running; collection
+saves its memory and then stops it.
 
 ```text
 vmlab run status panic-1
@@ -419,9 +617,18 @@ vmlab run collect panic-1
 
 The command returns an artifact directory. Confirm that `collection.json`
 contains `"savecore_ok": true`, `"verified": true`, and `"clear_ok": true`.
-The controller verifies nonempty `vmcore.*` and `info.*` files before clearing
-the dump header. Its pre-`savecore` ZFS snapshot or file-backend
-`raw/dump.raw` copy remains preserved. `collection.json` records the
+`savecore_ok` reports successful extraction by whichever method was used, and
+`method` names the dump method.
+
+- `dump-disk`: the controller extracts `vmcore.N` and `info.N` with savecore
+  on FreeBSD hosts or a built-in savecore-compatible reader on Linux hosts,
+  and verifies them before clearing the dump header.
+- `kdump`: it mounts the dump disk's ext4 filesystem read-only and copies the
+  newest `/var/crash` directory written since the VM started into `kdump/`.
+- `guest-memory`: it writes `vmcore.kdump` over QMP and verifies its header.
+
+For the dump-disk methods, the pre-extraction ZFS snapshot or file-backend
+`raw/dump.raw` copy remains preserved, and `collection.json` records the
 `dump_snapshot` or `dump_copy` location.
 
 Restart the VM and verify it is reachable:
@@ -449,7 +656,18 @@ The controller accepts the pair only from an allowed import root, hashes and
 copies it into the run artifact, and issues `add-kld` before requesting the
 panic string and backtraces.
 
-Review `kgdb.txt` in the returned artifact directory. Triage in this order:
+Linux guests are analyzed with `crash` and the symbol set's `vmlinux`, which
+writes `crash.txt` (`sys`, `bt`, `log`, `ps`, `bt -a`). It loads the symbol
+set's `lib/modules` unless `--module` files are given; for Linux a sibling
+`.ko.debug` is optional because modules can carry their own debug info.
+
+`analysis.json` records the `analyzer` and whether the report is
+`conclusive`. If the analyzer is not installed on this host, `run analyze`
+fails with a message naming the run directory, which is ready for offline
+analysis with the recorded symbols.
+
+Review `kgdb.txt` or `crash.txt` in the returned artifact directory. Triage in
+this order:
 
 1. Panic string.
 2. Current or faulting thread.
@@ -498,7 +716,8 @@ inspect the live panic state.
 
 The explicit `demo` command retains the old deploy-open-panic-recover loop and
 prompts immediately before the intentional crash. See the example README for
-commands, defaults, and evidence-retention behavior.
+commands, defaults, and evidence-retention behavior. `examples/linux-driver`
+shows the same loop for a Linux guest with an out-of-tree module.
 
 ## 12. JSON automation
 
@@ -532,7 +751,7 @@ human output rather than JSON transport of command streams.
 The default target runs `go build` for all four binaries under `bin/`. Go
 reuses cached build results when sources and dependencies are unchanged.
 `make install` depends on that build target, then installs the binaries and
-service files.
+service files for the host OS.
 
 ### `host doctor` still prints JSON
 
@@ -546,31 +765,41 @@ vmlab host doctor
 
 ### A kernel module does not appear loaded
 
-`host doctor` checks the module registry with `kldstat -v`, so a facility may
-pass even when no separate `.ko` is loaded because it is built into the
-kernel. For tuntap, use `if_tuntap` only on custom modular kernels.
+On FreeBSD, `host doctor` checks the module registry with `kldstat -v`, so
+a facility may pass even when no separate `.ko` is loaded because it is built
+into the kernel. For tuntap, use `if_tuntap` only on custom modular kernels.
+
+### `/dev/kvm` or QEMU checks fail
+
+Confirm virtualization is enabled in firmware and the `kvm_intel` or
+`kvm_amd` module is loaded. `qemu-version` requires QEMU 7.2 or later. The
+OVMF paths in `vmlab.toml` must match the installed firmware package.
 
 ### SSH says connection refused
 
-The guest may still be booting or generating first-boot host keys. Inspect:
+The guest may still be booting, generating first-boot host keys, or running
+cloud-init. Inspect:
 
 ```text
 vmlab vm logs VM --lines 100
 ```
 
-Retry after serial reports `Starting sshd`.
+Retry after serial reports that sshd started. If a seed-provisioned guest
+never configures its address, confirm the template has cloud-init's NoCloud
+source (Linux) or the `vmlab` rc.d hook enabled (FreeBSD).
 
 ### SSH says permission denied
 
 Confirm the daemon configuration points to the expected public key, restart
-the daemon, and restart the VM so offline preparation can inject the key and
+the daemon, and restart the VM so preparation can inject the key and
 key-only root SSH policy. Pass the matching private key with `-i`.
 
 ### Console output is garbled or duplicated
 
-Do not run `cu` or another reader against `/dev/nmdmNB`. Stop the VM and ensure
-only `vmlab` owns its console. The controller's broker configures nmdm in
-raw/no-echo mode and must be the exclusive endpoint owner.
+Do not run `cu` or another reader against `/dev/nmdmNB` or a QEMU serial
+socket. Stop the VM and ensure only `vmlab` owns its console. The
+controller's broker configures nmdm in raw/no-echo mode and must be the
+exclusive endpoint owner.
 
 ### VM restart reports existing bridge membership
 
@@ -582,27 +811,34 @@ an older installed binary, rebuild, run `sudo make install`, and restart
 
 Do not restart, clean, or reuse the dump device. Preserve `vm logs` output and
 the reported artifact directory. Collection preserves a ZFS snapshot or a full
-raw file copy before savecore. A failure while making the copy retains the
-original dump and does not clear it. Retrying creates a separate artifact
-directory, including when both attempts occur in the same second.
+raw file copy before extraction. A failure while making the copy retains the
+original dump and does not clear it. A `guest-memory` collection that fails
+still stops the guest, so retain the partial artifact directory. Retrying
+creates a separate artifact directory, including when both attempts occur in
+the same second.
 
-### kgdb reports missing symbols or an unreadable core
+### The analyzer reports missing symbols or an unreadable core
 
-Treat the analysis as inconclusive. Verify that the run's recorded symbol
-manifest belongs to the installed guest kernel and retain the raw artifacts.
+Treat the analysis as inconclusive, as `"conclusive": false` in
+`analysis.json` also indicates. Verify that the run's recorded symbol
+manifest (and, for Linux, `release`) belongs to the kernel the guest ran and
+retain the raw artifacts.
 
 ## 14. Operational boundaries
 
-The current release supports local amd64 UEFI FreeBSD GPT/UFS guests, file copies or ZFS
-clones, host-only networking, SSH/SCP, brokered nmdm serial, dedicated raw dump
-disks, and batch kgdb reports.
+The current release supports local amd64 UEFI FreeBSD GPT/UFS and Linux
+cloud-init guests on FreeBSD/bhyve and Linux/QEMU-KVM hosts, file copies or
+ZFS clones, host-only networking, SSH/SCP, brokered serial, dedicated raw dump
+disks, guest-memory dumps on QEMU, and batch kgdb or crash reports.
 
 It does not configure NAT, DHCP, remote controller access, installer ISOs,
 ZFS-root guests, or an MCP transport. PCI passthrough requires both an exact
-administrator allowlist entry and host boot-time `ppt` reservation.
+administrator allowlist entry and host boot-time `ppt` reservation (bhyve) or
+vfio-pci binding (QEMU).
 
 ## 15. Protocol and verification
 
-Socket messages use protocol version 1, and durable records use state schema
-version 1. Missing or unsupported versions are rejected. See the
+Socket messages use protocol version 2, and durable records use state schema
+version 2. Version 1 records are read as FreeBSD guests on bhyve. Missing or
+unsupported versions are rejected. See the
 [testing guide](testing.md) for local checks and native acceptance prerequisites.

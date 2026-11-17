@@ -25,7 +25,7 @@ func Write(path string, value any) error {
 		return fmt.Errorf("refusing unversioned state")
 	}
 	dir := filepath.Dir(path)
-	if e = os.MkdirAll(dir, 0770); e != nil {
+	if e = os.MkdirAll(dir, 0750); e != nil {
 		return e
 	}
 	f, e := os.CreateTemp(dir, ".state-*.tmp")

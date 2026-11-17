@@ -97,7 +97,9 @@ detach character.
 The root daemon:
 
 - loads and validates configuration;
-- creates state, artifact, and runtime directories with set-group-ID modes;
+- creates state, artifact, and runtime directories with set-group-ID mode
+  `2750`, so the lab group can read and traverse them but never plant or
+  rename entries that root-owned helpers later open;
 - binds the control socket with group read/write permission;
 - accepts one newline-terminated JSON request per connection;
 - serializes controller mutations behind an internal lock;

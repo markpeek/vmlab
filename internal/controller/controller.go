@@ -68,7 +68,7 @@ func New(cfg config.Config, r runner.Runner) (*Controller, error) {
 		return nil, e
 	}
 	for _, dir := range []string{cfg.ArtifactRoot, filepath.Join(cfg.RuntimeRoot(), "vms"), filepath.Join(cfg.StateRoot, "templates"), filepath.Join(cfg.StateRoot, "symbols"), filepath.Join(cfg.StateRoot, "vms")} {
-		if e := os.MkdirAll(dir, 0770); e != nil {
+		if e := os.MkdirAll(dir, 0750); e != nil {
 			return nil, e
 		}
 	}

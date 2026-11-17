@@ -36,6 +36,10 @@ func (c *Controller) prepareGuest(v model.VM) error {
 	if e = os.MkdirAll(mountpoint, 0700); e != nil {
 		return e
 	}
+	// MkdirAll accepts a symlink to a directory; mount would follow it.
+	if info, e := os.Lstat(mountpoint); e != nil || !info.IsDir() {
+		return fmt.Errorf("guest mount point %s is not a directory", mountpoint)
+	}
 	if _, e = c.run("/sbin/mount", "-t", "ufs", "/dev/"+partition, mountpoint); e != nil {
 		return e
 	}

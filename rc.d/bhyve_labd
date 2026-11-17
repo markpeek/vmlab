@@ -15,7 +15,7 @@ start_precmd="bhyve_labd_precmd"
 
 bhyve_labd_precmd()
 {
-	install -d -o root -g "${bhyve_labd_group:-bhyvelab}" -m 0770 \
+	install -d -o root -g "${bhyve_labd_group:-bhyvelab}" -m 2750 \
 	    /var/run/bhyve-lab-go
 }
 

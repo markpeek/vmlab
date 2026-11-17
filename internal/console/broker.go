@@ -44,7 +44,7 @@ func Run(ctx context.Context, device, socket, logPath string) error {
 		return e
 	}
 	defer func() { _ = term.Restore(fd, original) }()
-	log, e := os.OpenFile(logPath, os.O_CREATE|os.O_WRONLY|os.O_APPEND, 0660)
+	log, e := os.OpenFile(logPath, os.O_CREATE|os.O_WRONLY|os.O_APPEND|unix.O_NOFOLLOW, 0640)
 	if e != nil {
 		return e
 	}

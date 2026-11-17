@@ -135,16 +135,21 @@ func (c *Controller) start(name string) (model.VM, error) {
 	// Establish the group-accessible parent before the private mount directory
 	// is created during guest preparation. MkdirAll does not repair an existing
 	// parent mode, so creating the mount first would make console.sock unreachable
-	// to unprivileged members of the lab group.
+	// to unprivileged members of the lab group. Traversal is enough to connect to
+	// the socket; group write would let members plant symlinks where root-owned
+	// helpers open logs and mount the guest.
 	runtime := c.runtime(name)
-	if e = os.MkdirAll(runtime, 0770); e != nil {
+	if e = os.MkdirAll(runtime, 0750); e != nil {
 		return v, e
 	}
-	info, e := os.Stat(runtime)
+	info, e := os.Lstat(runtime)
 	if e != nil {
 		return v, e
 	}
-	if e = os.Chmod(runtime, 0770|(info.Mode()&os.ModeSetgid)); e != nil {
+	if !info.IsDir() {
+		return v, fmt.Errorf("runtime path %s is not a directory", runtime)
+	}
+	if e = os.Chmod(runtime, 0750|(info.Mode()&os.ModeSetgid)); e != nil {
 		return v, e
 	}
 	if e = c.prepareGuest(v); e != nil {

@@ -570,11 +570,35 @@ func TestGuestPreparationKeepsConsoleParentAccessibleToLabGroup(t *testing.T) {
 	if e != nil {
 		t.Fatal(e)
 	}
-	if info.Mode().Perm() != 0770 {
+	if info.Mode().Perm() != 0750 {
 		t.Fatal("console parent is not accessible to the lab group", info.Mode())
 	}
 	info, e = os.Stat(filepath.Join(c.runtime(v.Name), "mount"))
 	if e != nil || info.Mode().Perm() != 0700 {
 		t.Fatal("mount directory is not private", e)
+	}
+}
+func plantSymlink(t *testing.T) (dir, target, link string) {
+	t.Helper()
+	dir = t.TempDir()
+	target = filepath.Join(dir, "target")
+	writeTest(t, target, "original")
+	link = filepath.Join(dir, "link")
+	if e := os.Symlink(target, link); e != nil {
+		t.Fatal(e)
+	}
+	return dir, target, link
+}
+func TestCopyRefusesPlantedSymlinks(t *testing.T) {
+	dir, target, link := plantSymlink(t)
+	writeTest(t, filepath.Join(dir, "source"), "copied")
+	if e := copyFile(filepath.Join(dir, "source"), link); e == nil {
+		t.Fatal("copied through destination symlink")
+	}
+	if b, _ := os.ReadFile(target); string(b) != "original" {
+		t.Fatal("copy followed symlink:", string(b))
+	}
+	if e := copyFile(link, filepath.Join(dir, "out")); e == nil {
+		t.Fatal("copied from source symlink")
 	}
 }

@@ -11,6 +11,7 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
+	"syscall"
 
 	"bhyve-automation-go/internal/config"
 	"bhyve-automation-go/internal/model"
@@ -169,7 +170,7 @@ func (c *Controller) registerSymbols(r protocol.Request) (s model.SymbolSet, err
 	if exists(dest) {
 		return s, fmt.Errorf("symbol storage already exists")
 	}
-	if e = os.MkdirAll(dest, 0770); e != nil {
+	if e = os.MkdirAll(dest, 0750); e != nil {
 		return s, e
 	}
 	defer func() {
@@ -213,8 +214,11 @@ func hashFile(path string) (string, error) {
 	}
 	return hex.EncodeToString(h.Sum(nil)), nil
 }
+
+// copyFile refuses a final symlink on either side so a planted link cannot
+// redirect a root-owned copy.
 func copyFile(from, to string) error {
-	in, e := os.Open(from)
+	in, e := os.OpenFile(from, os.O_RDONLY|syscall.O_NOFOLLOW, 0)
 	if e != nil {
 		return e
 	}
@@ -226,10 +230,10 @@ func copyFile(from, to string) error {
 	if !info.Mode().IsRegular() {
 		return fmt.Errorf("not a regular file: %s", from)
 	}
-	if e = os.MkdirAll(filepath.Dir(to), 0770); e != nil {
+	if e = os.MkdirAll(filepath.Dir(to), 0750); e != nil {
 		return e
 	}
-	out, e := os.OpenFile(to, os.O_WRONLY|os.O_CREATE|os.O_TRUNC, 0660)
+	out, e := os.OpenFile(to, os.O_WRONLY|os.O_CREATE|os.O_TRUNC|syscall.O_NOFOLLOW, 0640)
 	if e != nil {
 		return e
 	}

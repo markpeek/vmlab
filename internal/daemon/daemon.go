@@ -64,13 +64,14 @@ func Run(ctx context.Context, cfg config.Config) error {
 		return e
 	}
 	for _, p := range []string{cfg.StateRoot, cfg.ArtifactRoot, cfg.RuntimeRoot()} {
-		if e = os.MkdirAll(p, 0770); e != nil {
+		if e = os.MkdirAll(p, 0750); e != nil {
 			return e
 		}
 		if e = os.Chown(p, -1, gid); e != nil {
 			return e
 		}
-		if e = os.Chmod(p, os.ModeSetgid|0770); e != nil {
+		// The group may read and traverse, never create or rename entries.
+		if e = os.Chmod(p, os.ModeSetgid|0750); e != nil {
 			return e
 		}
 	}

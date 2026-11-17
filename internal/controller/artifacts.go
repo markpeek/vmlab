@@ -32,7 +32,7 @@ func (c *Controller) collect(name string) (string, error) {
 	}
 	stamp := c.now()
 	output := filepath.Join(c.Config.ArtifactRoot, fmt.Sprintf("%s-%d", name, stamp))
-	if e = os.Mkdir(output, 0770); e != nil {
+	if e = os.Mkdir(output, 0750); e != nil {
 		return "", e
 	}
 	snapshot := fmt.Sprintf("%s@collect-%d", v.DumpDataset, stamp)

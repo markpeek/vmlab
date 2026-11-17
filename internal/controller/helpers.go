@@ -140,6 +140,34 @@ func identityMatches(text, program string) bool {
 	}
 	return false
 }
+
+// tapOwnerPrefix marks, in an interface description, the VM that owns a tap.
+const tapOwnerPrefix = "bhyve-lab:"
+
+func interfaceDescription(status string) string {
+	for _, line := range strings.Split(status, "\n") {
+		if d, ok := strings.CutPrefix(strings.TrimSpace(line), "description:"); ok {
+			return strings.TrimSpace(d)
+		}
+	}
+	return ""
+}
+
+// tapUnits returns the units of the tapN interfaces in ifconfig -l output.
+func tapUnits(list string) map[uint16]bool {
+	out := map[uint16]bool{}
+	for _, name := range strings.Fields(list) {
+		unit, ok := strings.CutPrefix(name, "tap")
+		if !ok {
+			continue
+		}
+		n, e := strconv.ParseUint(unit, 10, 16)
+		if e == nil && strconv.FormatUint(n, 10) == unit {
+			out[uint16(n)] = true
+		}
+	}
+	return out
+}
 func bridgeMember(text, iface string) bool {
 	for _, line := range strings.Split(text, "\n") {
 		rest, ok := strings.CutPrefix(strings.TrimSpace(line), "member:")

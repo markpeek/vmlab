@@ -833,3 +833,117 @@ func TestCreateKeepsLeftoverDataset(t *testing.T) {
 		})
 	}
 }
+func TestTapParsing(t *testing.T) {
+	units := tapUnits("igc0 lo0 bridge99 tap0 tailscale0 tap2 tap02 tapx tap")
+	if !reflect.DeepEqual(units, map[uint16]bool{0: true, 2: true}) {
+		t.Fatal(units)
+	}
+	status := "tap0: flags=8902<BROADCAST> metric 0 mtu 1500\n\tdescription: bhyve-lab:case\n\tgroups: tap\n"
+	if d := interfaceDescription(status); d != "bhyve-lab:case" {
+		t.Fatal(d)
+	}
+	if d := interfaceDescription("tap0: flags=8902<BROADCAST>\n\tgroups: tap\n"); d != "" {
+		t.Fatal(d)
+	}
+}
+
+// hostNetwork fakes ifconfig for a host with the given interfaces, tap
+// descriptions and lab bridge members, recording every call.
+type hostNetwork struct {
+	interfaces   []string
+	descriptions map[string]string
+	members      []string
+	calls        []string
+}
+
+func (h *hostNetwork) Run(_ context.Context, program string, args []string, _ []byte) (runner.Output, error) {
+	h.calls = append(h.calls, strings.Join(args, " "))
+	if program != ifconfig {
+		return runner.Output{}, nil
+	}
+	switch {
+	case len(args) == 1 && args[0] == "-l":
+		return runner.Output{Stdout: []byte(strings.Join(h.interfaces, " ") + "\n")}, nil
+	case len(args) == 1 && args[0] == "bridge99":
+		out := "bridge99: flags=8843<UP>\n"
+		for _, m := range h.members {
+			out += "\tmember: " + m + " flags=143<LEARNING>\n"
+		}
+		return runner.Output{Stdout: []byte(out)}, nil
+	case len(args) == 1:
+		if !slices.Contains(h.interfaces, args[0]) {
+			return runner.Output{}, fmt.Errorf("interface %s does not exist", args[0])
+		}
+		out := args[0] + ": flags=8902<BROADCAST>\n"
+		if d := h.descriptions[args[0]]; d != "" {
+			out += "\tdescription: " + d + "\n"
+		}
+		return runner.Output{Stdout: []byte(out)}, nil
+	}
+	return runner.Output{}, nil
+}
+func TestCreateSkipsHostTaps(t *testing.T) {
+	dir, _, c := testController(t)
+	seed(t, c, dir)
+	c.Config.DryRun = false
+	c.Runner = &hostNetwork{interfaces: []string{"igc0", "bridge99", "tap0", "tap2"}}
+	first, e := c.create(protocol.Request{Name: "first", Template: "base", Symbols: "debug"})
+	if e != nil || first.Tap != "tap1" || first.Address != "192.0.2.11" {
+		t.Fatal(first.Tap, first.Address, e)
+	}
+	second, e := c.create(protocol.Request{Name: "second", Template: "base", Symbols: "debug"})
+	if e != nil || second.Tap != "tap3" {
+		t.Fatal(second.Tap, e)
+	}
+}
+func TestTapOwnershipAtStartAndDestroy(t *testing.T) {
+	for _, scenario := range []struct {
+		name        string
+		exists      bool
+		description string
+		member      bool
+		owned       bool
+	}{
+		{"absent", false, "", false, true},
+		{"labelled for this VM", true, "bhyve-lab:case", true, true},
+		{"unlabelled lab bridge member", true, "", true, true},
+		{"labelled for another VM", true, "bhyve-lab:other", true, false},
+		{"another tool's tap", true, "", false, false},
+	} {
+		t.Run(scenario.name, func(t *testing.T) {
+			dir, _, c := testController(t)
+			seed(t, c, dir)
+			v := createTest(t, c, "case", false, true)
+			c.Config.DryRun = false
+			h := &hostNetwork{interfaces: []string{"bridge99"}, descriptions: map[string]string{v.Tap: scenario.description}}
+			if scenario.exists {
+				h.interfaces = append(h.interfaces, v.Tap)
+			}
+			if scenario.member {
+				h.members = []string{v.Tap}
+			}
+			c.Runner = h
+			_, e := c.network(v)
+			if (e == nil) != scenario.owned {
+				t.Fatal("network:", e)
+			}
+			labelled := slices.Contains(h.calls, v.Tap+" description bhyve-lab:case")
+			if labelled != scenario.owned {
+				t.Fatal("labelled:", labelled, h.calls)
+			}
+			if !scenario.exists {
+				return
+			}
+			h.calls = nil
+			if e = c.destroy(v.Name, false); e != nil {
+				t.Fatal(e)
+			}
+			if destroyed := slices.Contains(h.calls, v.Tap+" destroy"); destroyed != scenario.owned {
+				t.Fatal("destroyed:", destroyed, h.calls)
+			}
+			if exists(c.path("vms", v.Name)) {
+				t.Fatal("VM state kept")
+			}
+		})
+	}
+}

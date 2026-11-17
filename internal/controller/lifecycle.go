@@ -312,10 +312,15 @@ func (c *Controller) destroy(name string, confirm bool) error {
 	if _, e = c.run(zfs, "destroy", "-r", v.Dataset); e != nil {
 		return e
 	}
+	// Leave a tap owned by someone else in place; the VM's disks are already
+	// gone, so failing here would strand its state.
 	if !c.Config.DryRun {
-		if _, e = c.run(ifconfig, v.Tap); e == nil {
-			if _, e = c.run(ifconfig, v.Tap, "destroy"); e != nil {
-				return e
+		if tapStatus, e := c.run(ifconfig, v.Tap); e == nil {
+			bridgeStatus, _ := c.run(ifconfig, c.Config.Bridge)
+			if c.tapOwned(v, tapStatus, bridgeStatus) {
+				if _, e = c.run(ifconfig, v.Tap, "destroy"); e != nil {
+					return e
+				}
 			}
 		}
 	}
@@ -357,6 +362,19 @@ func (c *Controller) bhyveArgs(v model.VM) []string {
 	return append(args, v.Name)
 }
 
+// tapOwned reports whether an existing tap belongs to v: it carries v's owner
+// description, or it has no description because an earlier release created
+// it, and is already a member of the lab bridge, which only the lab populates.
+func (c *Controller) tapOwned(v model.VM, tapStatus, bridgeStatus string) bool {
+	switch interfaceDescription(tapStatus) {
+	case tapOwnerPrefix + v.Name:
+		return true
+	case "":
+		return bridgeMember(bridgeStatus, v.Tap)
+	}
+	return false
+}
+
 // network reports whether it created the tap, and destroys a tap it created
 // if a later step fails.
 func (c *Controller) network(v model.VM) (createdTap bool, err error) {
@@ -383,11 +401,17 @@ func (c *Controller) network(v model.VM) (createdTap bool, err error) {
 				return false, e
 			}
 		}
-		if _, e = c.run(ifconfig, v.Tap); e != nil {
+		tapStatus, e := c.run(ifconfig, v.Tap)
+		if e != nil {
 			if _, e = c.run(ifconfig, "tap", "create", "name", v.Tap); e != nil {
 				return false, e
 			}
 			createdTap = true
+		} else if !c.tapOwned(v, tapStatus, bridgeStatus) {
+			return false, fmt.Errorf("%s exists and is not owned by VM %s", v.Tap, v.Name)
+		}
+		if _, e = c.run(ifconfig, v.Tap, "description", tapOwnerPrefix+v.Name); e != nil {
+			return createdTap, e
 		}
 	}
 	if !bridgeMember(bridgeStatus, v.Tap) {

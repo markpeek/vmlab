@@ -196,7 +196,7 @@ VM names are validated lowercase identifiers. From existing durable VM state,
 the controller assigns the first free:
 
 - nmdm unit;
-- tap interface number;
+- tap interface number, skipping any tap that already exists on the host;
 - deterministic address beginning at host 10 in `lab_cidr`.
 
 The controller validates that derived datasets remain below `zfs_root`, that
@@ -227,7 +227,11 @@ Startup proceeds in this order:
 
 1. Confirm the VM is not already running.
 2. Prepare the guest offline.
-3. Create or reuse the private bridge and tap interface.
+3. Create or reuse the private bridge and tap interface. A tap the lab creates
+   carries the description `bhyve-lab:<vm>`. An existing tap is reused only
+   if it carries that VM's description, or has no description and is already
+   a member of the lab bridge, as taps from earlier releases are; otherwise
+   the start is refused. Destroy removes a tap only under the same rule.
 4. Add the tap to the bridge only if it is not already a member.
 5. Start the console broker and wait for its Unix socket.
 6. Start the detached bhyve supervisor.

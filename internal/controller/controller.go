@@ -350,6 +350,17 @@ func (c *Controller) create(r protocol.Request) (v model.VM, err error) {
 			taps[n] = true
 		}
 	}
+	// Skip taps that exist on the host but are not in lab state, so the lab
+	// never adopts, and later destroys, another tool's interface.
+	if !c.Config.DryRun {
+		list, e := c.run(ifconfig, "-l")
+		if e != nil {
+			return v, e
+		}
+		for n := range tapUnits(list) {
+			taps[n] = true
+		}
+	}
 	unit, e := firstFree(units)
 	if e != nil {
 		return v, e

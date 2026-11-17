@@ -13,9 +13,9 @@ import (
 	"syscall"
 	"time"
 
-	"bhyve-automation-go/internal/config"
-	"bhyve-automation-go/internal/model"
-	"bhyve-automation-go/internal/protocol"
+	"vmlab/internal/config"
+	"vmlab/internal/model"
+	"vmlab/internal/protocol"
 
 	"github.com/spf13/cobra"
 )
@@ -53,7 +53,7 @@ func RPC(ctx context.Context, socket string, r protocol.Request) (protocol.Respo
 func Command() *cobra.Command {
 	var socket string
 	var jsonOutput bool
-	root := &cobra.Command{Use: "bhyve-lab", Short: "Constrained FreeBSD bhyve debugging labs", Version: "0.1.0", SilenceUsage: true, SilenceErrors: true}
+	root := &cobra.Command{Use: "vmlab", Short: "Disposable kernel-debugging VM labs", Version: "0.1.0", SilenceUsage: true, SilenceErrors: true}
 	root.PersistentFlags().StringVar(&socket, "socket", config.DefaultSocket, "Controller socket")
 	root.PersistentFlags().BoolVar(&jsonOutput, "json", false, "Print complete JSON response")
 	groups := map[string]*cobra.Command{}

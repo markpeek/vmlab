@@ -6,7 +6,7 @@ import (
 	"path/filepath"
 	"slices"
 
-	"bhyve-automation-go/internal/config"
+	"vmlab/internal/config"
 
 	"golang.org/x/sys/unix"
 )

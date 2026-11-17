@@ -1,13 +1,13 @@
 package main
 
 import (
-	"bhyve-automation-go/internal/client"
 	"context"
 	"errors"
 	"fmt"
 	"os"
 	"os/signal"
 	"syscall"
+	"vmlab/internal/client"
 )
 
 func main() {
@@ -18,7 +18,7 @@ func main() {
 		if errors.As(e, &exit) {
 			os.Exit(exit.Code)
 		}
-		_, _ = fmt.Fprintln(os.Stderr, "bhyve-lab:", e)
+		_, _ = fmt.Fprintln(os.Stderr, "vmlab:", e)
 		os.Exit(1)
 	}
 }

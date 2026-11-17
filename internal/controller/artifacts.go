@@ -12,9 +12,9 @@ import (
 	"strings"
 	"unicode"
 
-	"bhyve-automation-go/internal/config"
-	"bhyve-automation-go/internal/model"
-	"bhyve-automation-go/internal/store"
+	"vmlab/internal/config"
+	"vmlab/internal/model"
+	"vmlab/internal/store"
 )
 
 type collectionRecord struct {
@@ -58,7 +58,7 @@ func (c *Controller) collect(name string) (string, error) {
 		return "", e
 	}
 	extractErr := c.extractDump(v, output, backup)
-	for _, file := range []string{"serial.log", "bhyve.log", "bhyve-argv.json"} {
+	for _, file := range []string{"serial.log", "hypervisor.log", "hypervisor-argv.json"} {
 		src := filepath.Join(c.runtime(name), file)
 		if exists(src) {
 			if e = copyFile(src, filepath.Join(output, file)); e != nil {

@@ -11,12 +11,12 @@ import (
 	"sync"
 	"time"
 
-	"bhyve-automation-go/internal/config"
-	"bhyve-automation-go/internal/model"
-	"bhyve-automation-go/internal/protocol"
-	"bhyve-automation-go/internal/runner"
-	"bhyve-automation-go/internal/stats"
-	"bhyve-automation-go/internal/store"
+	"vmlab/internal/config"
+	"vmlab/internal/model"
+	"vmlab/internal/protocol"
+	"vmlab/internal/runner"
+	"vmlab/internal/stats"
+	"vmlab/internal/store"
 )
 
 const (
@@ -27,8 +27,8 @@ const (
 	savecore          = "/sbin/savecore"
 	kgdb              = "/usr/local/bin/kgdb"
 	ifconfig          = "/sbin/ifconfig"
-	supervisorProgram = "/usr/local/libexec/bhyve-lab-supervise"
-	consoleProgram    = "/usr/local/libexec/bhyve-lab-console"
+	supervisorProgram = "/usr/local/libexec/vmlab-supervise"
+	consoleProgram    = "/usr/local/libexec/vmlab-console"
 )
 
 type Clock interface {

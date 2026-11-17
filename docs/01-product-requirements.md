@@ -1,8 +1,8 @@
-# bhyve Lab Product Requirements
+# vmlab Product Requirements
 
 ## 1. Purpose
 
-`bhyve-lab` provides Codex and trusted local operators with a constrained way
+`vmlab` provides Codex and trusted local operators with a constrained way
 to create disposable FreeBSD virtual machines, exercise kernels and device
 drivers, preserve kernel panics, and perform repeatable postmortem analysis.
 
@@ -39,7 +39,7 @@ core dump.
 
 ### 3.2 Codex-operated debugging session
 
-Codex follows the installed `bhyve-lab` skill and invokes only the structured
+Codex follows the installed `vmlab` skill and invokes only the structured
 client. The controller enforces lifecycle, path, dataset, device, and
 passthrough constraints independently of the model.
 
@@ -193,7 +193,7 @@ following on FreeBSD:
 9. The guest can be restarted and reached over SSH.
 10. kgdb resolves the recorded panic and useful stack frames with the recorded
     symbols.
-11. Automated tests and Clippy pass without warnings.
+11. Automated tests, go vet, and golangci-lint pass without warnings.
 
 ## 8. Current non-goals
 

@@ -17,9 +17,9 @@ import (
 	"testing"
 	"time"
 
-	"bhyve-automation-go/internal/config"
-	"bhyve-automation-go/internal/model"
-	"bhyve-automation-go/internal/protocol"
+	"vmlab/internal/config"
+	"vmlab/internal/model"
+	"vmlab/internal/protocol"
 
 	"github.com/pelletier/go-toml/v2"
 )
@@ -27,26 +27,26 @@ import (
 // Native tests are deliberately excluded from ordinary go test and make ci.
 // Inputs and a dedicated storage location must be selected by an administrator.
 func TestNativeLab(t *testing.T) {
-	if os.Getenv("BHYVE_LAB_ENABLE") != "1" {
+	if os.Getenv("VMLAB_ENABLE") != "1" {
 		t.Skip("explicit native acceptance opt-in required")
 	}
 	if os.Geteuid() != 0 {
 		t.Fatal("root required for native daemon")
 	}
-	dataset := os.Getenv("BHYVE_LAB_TEST_ZFS_ROOT")
-	storageBackend := os.Getenv("BHYVE_LAB_TEST_STORAGE_BACKEND")
+	dataset := os.Getenv("VMLAB_TEST_ZFS_ROOT")
+	storageBackend := os.Getenv("VMLAB_TEST_STORAGE_BACKEND")
 	if storageBackend == "" {
 		storageBackend = "zfs"
 	}
-	storageRoot := os.Getenv("BHYVE_LAB_TEST_STORAGE_ROOT")
+	storageRoot := os.Getenv("VMLAB_TEST_STORAGE_ROOT")
 	switch storageBackend {
 	case "zfs":
-		if !strings.HasSuffix(dataset, "/bhyve-lab-go-test") {
-			t.Fatal("dataset must end in /bhyve-lab-go-test")
+		if !strings.HasSuffix(dataset, "/vmlab-test") {
+			t.Fatal("dataset must end in /vmlab-test")
 		}
 	case "file":
-		if !filepath.IsAbs(storageRoot) || filepath.Clean(storageRoot) != storageRoot || !strings.HasSuffix(storageRoot, "/bhyve-lab-go-test") {
-			t.Fatal("storage root must be an absolute path ending in /bhyve-lab-go-test")
+		if !filepath.IsAbs(storageRoot) || filepath.Clean(storageRoot) != storageRoot || !strings.HasSuffix(storageRoot, "/vmlab-test") {
+			t.Fatal("storage root must be an absolute path ending in /vmlab-test")
 		}
 		if _, e := os.Lstat(storageRoot); !os.IsNotExist(e) {
 			t.Fatal("file acceptance requires a new storage directory")
@@ -59,10 +59,10 @@ func TestNativeLab(t *testing.T) {
 	if entries, e := os.ReadDir("/dev/vmm"); e == nil && len(entries) > 0 {
 		t.Fatal("native acceptance requires a host without existing VMs")
 	}
-	image := os.Getenv("BHYVE_LAB_TEST_IMAGE")
-	symbols := os.Getenv("BHYVE_LAB_TEST_SYMBOLS")
-	identity := os.Getenv("BHYVE_LAB_TEST_IDENTITY")
-	pub := os.Getenv("BHYVE_LAB_TEST_PUBLIC_KEY")
+	image := os.Getenv("VMLAB_TEST_IMAGE")
+	symbols := os.Getenv("VMLAB_TEST_SYMBOLS")
+	identity := os.Getenv("VMLAB_TEST_IDENTITY")
+	pub := os.Getenv("VMLAB_TEST_PUBLIC_KEY")
 	for _, p := range []string{image, symbols, identity, pub} {
 		if !filepath.IsAbs(p) {
 			t.Fatal("fixture paths must be absolute")
@@ -71,11 +71,11 @@ func TestNativeLab(t *testing.T) {
 			t.Fatal(e)
 		}
 	}
-	dir, e := os.MkdirTemp("/tmp", "blg-native-")
+	dir, e := os.MkdirTemp("/tmp", "vmlab-native-")
 	if e != nil {
 		t.Fatal(e)
 	}
-	group, e := user.LookupGroup("bhyvelab")
+	group, e := user.LookupGroup("vmlab")
 	if e != nil {
 		t.Fatal(e)
 	}
@@ -97,12 +97,12 @@ func TestNativeLab(t *testing.T) {
 		t.Fatal(e)
 	}
 	bin := filepath.Join(root, "bin")
-	clientBin := filepath.Join(bin, "bhyve-lab")
-	daemonBin := filepath.Join(bin, "bhyve-labd")
+	clientBin := filepath.Join(bin, "vmlab")
+	daemonBin := filepath.Join(bin, "vmlabd")
 	helperRoot := bin
-	if os.Getenv("BHYVE_LAB_TEST_INSTALLED") == "1" {
-		clientBin = "/usr/local/bin/bhyve-lab"
-		daemonBin = "/usr/local/sbin/bhyve-labd"
+	if os.Getenv("VMLAB_TEST_INSTALLED") == "1" {
+		clientBin = "/usr/local/bin/vmlab"
+		daemonBin = "/usr/local/sbin/vmlabd"
 		helperRoot = "/usr/local/libexec"
 	}
 
@@ -259,7 +259,7 @@ func TestNativeLab(t *testing.T) {
 	must("vm", "start", name)
 	waitSSH()
 	t.Log("reset and stop/start passed")
-	if os.Getenv("BHYVE_LAB_PANIC") == "1" {
+	if os.Getenv("VMLAB_PANIC") == "1" {
 		t.Log("triggering explicitly enabled panic and waiting for completed dump")
 		if b, e := remote("/sbin/sysctl", "debug.debugger_on_panic=0"); e != nil {
 			t.Fatalf("panic policy: %s %v", b, e)

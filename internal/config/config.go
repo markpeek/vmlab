@@ -13,7 +13,7 @@ import (
 	"github.com/pelletier/go-toml/v2"
 )
 
-const DefaultSocket = "/var/run/bhyve-lab-go/control.sock"
+const DefaultSocket = "/var/run/vmlab/control.sock"
 
 type Config struct {
 	HelperRoot         string   `toml:"helper_root"`
@@ -38,7 +38,7 @@ type Config struct {
 }
 
 func Default() Config {
-	return Config{HelperRoot: "/usr/local/libexec", SocketPath: DefaultSocket, StateRoot: "/var/db/bhyve-lab-go", ZFSRoot: "zroot/bhyve-lab-go", Bridge: "bridge99", LabCIDR: "192.0.2.0/24", Firmware: "/usr/local/share/edk2-bhyve/BHYVE_UEFI_CODE.fd", DumpSize: "4G", DefaultMemory: "2G", DefaultCPUs: 2, SocketGroup: "bhyvelab", AllowedImportRoots: []string{"/usr/obj", "/var/tmp/bhyve-lab-imports"}, AllowedPassthrough: []string{}, AllowedUplinks: []string{}}
+	return Config{HelperRoot: "/usr/local/libexec", SocketPath: DefaultSocket, StateRoot: "/var/db/vmlab", ZFSRoot: "zroot/vmlab", Bridge: "bridge99", LabCIDR: "192.0.2.0/24", Firmware: "/usr/local/share/edk2-bhyve/BHYVE_UEFI_CODE.fd", DumpSize: "4G", DefaultMemory: "2G", DefaultCPUs: 2, SocketGroup: "vmlab", AllowedImportRoots: []string{"/usr/obj", "/var/tmp/vmlab-imports"}, AllowedPassthrough: []string{}, AllowedUplinks: []string{}}
 }
 func Load(path string) (Config, error) {
 	b, e := os.ReadFile(path)

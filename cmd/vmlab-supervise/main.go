@@ -1,10 +1,10 @@
 package main
 
 import (
-	"bhyve-automation-go/internal/supervisor"
 	"flag"
 	"fmt"
 	"os"
+	"vmlab/internal/supervisor"
 )
 
 func main() {
@@ -16,7 +16,7 @@ func main() {
 	}
 	code, e := supervisor.Run(*status, flag.Args())
 	if e != nil {
-		_, _ = fmt.Fprintln(os.Stderr, "bhyve-lab-supervise:", e)
+		_, _ = fmt.Fprintln(os.Stderr, "vmlab-supervise:", e)
 	}
 	os.Exit(code)
 }

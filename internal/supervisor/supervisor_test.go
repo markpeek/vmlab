@@ -1,13 +1,13 @@
 package supervisor
 
 import (
-	"bhyve-automation-go/internal/model"
-	"bhyve-automation-go/internal/store"
 	"context"
 	"os"
 	"path/filepath"
 	"syscall"
 	"testing"
+	"vmlab/internal/model"
+	"vmlab/internal/store"
 )
 
 func TestRestrictedExecutable(t *testing.T) {

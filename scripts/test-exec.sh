@@ -2,7 +2,7 @@
 # FreeBSD's external C sanitizer cannot run with ASLR and PIE together.
 # Disable ASLR for this test process only, never for the host or production.
 set -eu
-output=$(mktemp "${TMPDIR:-/tmp}/blg-test-output.XXXXXX")
+output=$(mktemp "${TMPDIR:-/tmp}/vmlab-test-output.XXXXXX")
 trap 'rm -f "$output"' EXIT HUP INT TERM
 status=0
 /usr/bin/proccontrol -m aslr -s disable "$@" > "$output" 2>&1 || status=$?

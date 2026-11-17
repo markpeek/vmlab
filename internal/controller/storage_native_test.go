@@ -8,21 +8,21 @@ import (
 	"path/filepath"
 	"testing"
 
-	"bhyve-automation-go/internal/config"
-	"bhyve-automation-go/internal/protocol"
-	"bhyve-automation-go/internal/runner"
+	"vmlab/internal/config"
+	"vmlab/internal/protocol"
+	"vmlab/internal/runner"
 )
 
 // This opt-in test uses only newly created files and temporary md devices. It
 // needs root for GEOM and mounts, but neither virtualization nor a guest image.
 func TestNativeFileStorage(t *testing.T) {
-	if os.Getenv("BHYVE_LAB_STORAGE_TEST") != "1" {
-		t.Skip("set BHYVE_LAB_STORAGE_TEST=1 for native file-storage acceptance")
+	if os.Getenv("VMLAB_STORAGE_TEST") != "1" {
+		t.Skip("set VMLAB_STORAGE_TEST=1 for native file-storage acceptance")
 	}
 	if os.Geteuid() != 0 {
 		t.Fatal("native storage acceptance requires root")
 	}
-	dir, err := os.MkdirTemp("", "blg-storage-native-")
+	dir, err := os.MkdirTemp("", "vmlab-storage-native-")
 	if err != nil {
 		t.Fatal(err)
 	}

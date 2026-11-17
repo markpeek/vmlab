@@ -39,7 +39,7 @@ func TestTerminalRestoredOnDetachEOFAndCancellation(t *testing.T) {
 			if e != nil {
 				t.Fatal(e)
 			}
-			dir, e := os.MkdirTemp("/tmp", "blg-terminal-")
+			dir, e := os.MkdirTemp("/tmp", "vmlab-terminal-")
 			if e != nil {
 				t.Fatal(e)
 			}

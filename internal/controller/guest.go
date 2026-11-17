@@ -8,9 +8,9 @@ import (
 	"path/filepath"
 	"strings"
 
-	"bhyve-automation-go/internal/config"
-	"bhyve-automation-go/internal/model"
-	"bhyve-automation-go/internal/store"
+	"vmlab/internal/config"
+	"vmlab/internal/model"
+	"vmlab/internal/store"
 )
 
 func (c *Controller) prepareGuest(v model.VM) error {

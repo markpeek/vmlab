@@ -18,7 +18,7 @@ ci:
 	GO=$(GO) sh scripts/ci.sh
 
 test-storage:
-	BHYVE_LAB_STORAGE_TEST=1 $(GO) test -tags=lab ./internal/controller -run '^TestNativeFileStorage$$' -count=1 -v -timeout 5m
+	VMLAB_STORAGE_TEST=1 $(GO) test -tags=lab ./internal/controller -run '^TestNativeFileStorage$$' -count=1 -v -timeout 5m
 
 test-lab: build
 	sh scripts/test-lab.sh
@@ -28,10 +28,10 @@ install: build
 
 install-skill:
 	test -n "$(CODEX_SKILLS_DIR)"
-	install -d $(CODEX_SKILLS_DIR)/bhyve-lab/agents $(CODEX_SKILLS_DIR)/bhyve-lab/references
-	install -m 0644 skills/bhyve-lab/SKILL.md $(CODEX_SKILLS_DIR)/bhyve-lab/
-	install -m 0644 skills/bhyve-lab/agents/openai.yaml $(CODEX_SKILLS_DIR)/bhyve-lab/agents/
-	install -m 0644 skills/bhyve-lab/references/*.md $(CODEX_SKILLS_DIR)/bhyve-lab/references/
+	install -d $(CODEX_SKILLS_DIR)/vmlab/agents $(CODEX_SKILLS_DIR)/vmlab/references
+	install -m 0644 skills/vmlab/SKILL.md $(CODEX_SKILLS_DIR)/vmlab/
+	install -m 0644 skills/vmlab/agents/openai.yaml $(CODEX_SKILLS_DIR)/vmlab/agents/
+	install -m 0644 skills/vmlab/references/*.md $(CODEX_SKILLS_DIR)/vmlab/references/
 
 clean:
 	rm -rf bin coverage

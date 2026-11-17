@@ -2,14 +2,14 @@
 
 ## Host and inventory
 
-For a fresh installation, `bhyve-lab host init --confirm` creates only the
+For a fresh installation, `vmlab host init --confirm` creates only the
 administrator-configured storage root (file directory or ZFS dataset). Require `host doctor` to pass afterward
 before importing inputs or starting VMs.
 
 ```text
-bhyve-lab --json host doctor
-bhyve-lab --json template list
-bhyve-lab --json symbols list
+vmlab --json host doctor
+vmlab --json template list
+vmlab --json symbols list
 ```
 
 ## Register inputs
@@ -17,10 +17,10 @@ bhyve-lab --json symbols list
 The controller accepts imports only below `allowed_import_roots`.
 
 ```text
-bhyve-lab --json template import NAME /approved/path/disk.raw
-bhyve-lab --json symbols register NAME /usr/obj/.../sys/KERNEL \
+vmlab --json template import NAME /approved/path/disk.raw
+vmlab --json symbols register NAME /usr/obj/.../sys/KERNEL \
   --kind host-build
-bhyve-lab --json symbols register NAME /approved/path/bundle \
+vmlab --json symbols register NAME /approved/path/bundle \
   --kind bundle
 ```
 
@@ -30,16 +30,16 @@ A symbol source must contain `kernel`, `kernel.debug`, and any required
 ## VM lifecycle
 
 ```text
-bhyve-lab --json vm create NAME --template TEMPLATE --symbols SYMBOLS \
+vmlab --json vm create NAME --template TEMPLATE --symbols SYMBOLS \
   --disposable
-bhyve-lab --json vm create NAME --template TEMPLATE --symbols SYMBOLS \
+vmlab --json vm create NAME --template TEMPLATE --symbols SYMBOLS \
   --disposable --share-9p
-bhyve-lab --json vm start NAME
-bhyve-lab --json vm status NAME
-bhyve-lab --json vm stats NAME
-bhyve-lab --json vm logs NAME --lines 200
-bhyve-lab --json vm stop NAME
-bhyve-lab --json vm destroy NAME
+vmlab --json vm start NAME
+vmlab --json vm status NAME
+vmlab --json vm stats NAME
+vmlab --json vm logs NAME --lines 200
+vmlab --json vm stop NAME
+vmlab --json vm destroy NAME
 ```
 
 `--share-9p` creates a private host directory under the controller state root
@@ -64,9 +64,9 @@ Use the host-only SSH channel for commands and file transfer while the guest
 is responsive:
 
 ```text
-bhyve-lab vm ssh NAME [-i PRIVATE_KEY] -- COMMAND [ARG ...]
-bhyve-lab vm push NAME LOCAL_PATH REMOTE_PATH [-i PRIVATE_KEY] [-r]
-bhyve-lab vm pull NAME REMOTE_PATH LOCAL_PATH [-i PRIVATE_KEY] [-r]
+vmlab vm ssh NAME [-i PRIVATE_KEY] -- COMMAND [ARG ...]
+vmlab vm push NAME LOCAL_PATH REMOTE_PATH [-i PRIVATE_KEY] [-r]
+vmlab vm pull NAME REMOTE_PATH LOCAL_PATH [-i PRIVATE_KEY] [-r]
 ```
 
 These commands require `ssh_authorized_key` in the daemon configuration. They
@@ -76,11 +76,11 @@ the controller.
 ## Crash workflow
 
 ```text
-bhyve-lab --json run start NAME --template TEMPLATE --symbols SYMBOLS
-bhyve-lab --json run status NAME
-bhyve-lab --json run collect NAME
-bhyve-lab --json run analyze NAME [--module /approved/path/driver.ko]...
-bhyve-lab --json run clean NAME
+vmlab --json run start NAME --template TEMPLATE --symbols SYMBOLS
+vmlab --json run status NAME
+vmlab --json run collect NAME
+vmlab --json run analyze NAME [--module /approved/path/driver.ko]...
+vmlab --json run clean NAME
 ```
 
 Keep deployment/testing separate from recovery. Monitor `run status` and

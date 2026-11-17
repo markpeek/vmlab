@@ -8,7 +8,7 @@ import (
 	"path/filepath"
 	"strings"
 
-	"bhyve-automation-go/internal/model"
+	"vmlab/internal/model"
 )
 
 // Write atomically replaces a file and synchronizes the containing directory.

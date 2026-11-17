@@ -14,10 +14,10 @@ import (
 	"testing"
 	"time"
 
-	"bhyve-automation-go/internal/config"
-	"bhyve-automation-go/internal/model"
-	"bhyve-automation-go/internal/protocol"
-	"bhyve-automation-go/internal/store"
+	"vmlab/internal/config"
+	"vmlab/internal/model"
+	"vmlab/internal/protocol"
+	"vmlab/internal/store"
 
 	"github.com/pelletier/go-toml/v2"
 )
@@ -29,7 +29,7 @@ func TestDaemonCLIAndSupervisor(t *testing.T) {
 }
 
 func testDaemonCLIAndSupervisor(t *testing.T, backend string) {
-	dir, e := os.MkdirTemp("/tmp", "blg-integration-")
+	dir, e := os.MkdirTemp("/tmp", "vmlab-integration-")
 	if e != nil {
 		t.Fatal(e)
 	}
@@ -79,7 +79,7 @@ func testDaemonCLIAndSupervisor(t *testing.T, backend string) {
 	}
 	configPath := filepath.Join(dir, "config.toml")
 	write(configPath, b)
-	check := exec.CommandContext(ctx, filepath.Join(bin, "bhyve-labd"), "--config", configPath, "--check")
+	check := exec.CommandContext(ctx, filepath.Join(bin, "vmlabd"), "--config", configPath, "--check")
 	if b, e = check.CombinedOutput(); e != nil || !bytes.Contains(b, []byte("configuration is valid")) {
 		t.Fatalf("check: %s %v", b, e)
 	}
@@ -90,7 +90,7 @@ func testDaemonCLIAndSupervisor(t *testing.T, backend string) {
 	defer func() { _ = log.Close() }()
 	start := func() *exec.Cmd {
 		t.Helper()
-		cmd := exec.CommandContext(ctx, filepath.Join(bin, "bhyve-labd"), "--config", configPath)
+		cmd := exec.CommandContext(ctx, filepath.Join(bin, "vmlabd"), "--config", configPath)
 		cmd.Stdout = log
 		cmd.Stderr = log
 		if e := cmd.Start(); e != nil {
@@ -117,7 +117,7 @@ func testDaemonCLIAndSupervisor(t *testing.T, backend string) {
 	}()
 	cli := func(want int, args ...string) []byte {
 		t.Helper()
-		cmd := exec.CommandContext(ctx, filepath.Join(bin, "bhyve-lab"), append([]string{"--socket", cfg.SocketPath}, args...)...)
+		cmd := exec.CommandContext(ctx, filepath.Join(bin, "vmlab"), append([]string{"--socket", cfg.SocketPath}, args...)...)
 		b, e := cmd.CombinedOutput()
 		code := 0
 		if e != nil {
@@ -185,7 +185,7 @@ func testDaemonCLIAndSupervisor(t *testing.T, backend string) {
 	}
 	cli(2, "vm", "status", "case")
 	status := filepath.Join(dir, "exit.json")
-	cmd := exec.CommandContext(ctx, filepath.Join(bin, "bhyve-lab-supervise"), "--status", status, "--", "/usr/sbin/bhyve", "-h")
+	cmd := exec.CommandContext(ctx, filepath.Join(bin, "vmlab-supervise"), "--status", status, "--", "/usr/sbin/bhyve", "-h")
 	e = cmd.Run()
 	code := 0
 	if e != nil {
@@ -199,7 +199,7 @@ func testDaemonCLIAndSupervisor(t *testing.T, backend string) {
 	if e = store.Read(status, &record); e != nil || record.ExitStatus == nil || *record.ExitStatus != int32(code) || record.StoppedAt == 0 {
 		t.Fatalf("%+v %v", record, e)
 	}
-	cmd = exec.CommandContext(ctx, filepath.Join(bin, "bhyve-lab-supervise"), "--status", status, "--", "/bin/true")
+	cmd = exec.CommandContext(ctx, filepath.Join(bin, "vmlab-supervise"), "--status", status, "--", "/bin/true")
 	if e = cmd.Run(); e == nil {
 		t.Fatal("supervisor executed unrestricted command")
 	}
@@ -211,7 +211,7 @@ func TestStagedInstallation(t *testing.T) {
 	dir := t.TempDir()
 	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
 	defer cancel()
-	prefix := "/opt/bhyve-lab-go"
+	prefix := "/opt/vmlab"
 	install := func() {
 		t.Helper()
 		cmd := exec.CommandContext(ctx, "make", "install", "DESTDIR="+dir, "PREFIX="+prefix)
@@ -221,26 +221,26 @@ func TestStagedInstallation(t *testing.T) {
 		}
 	}
 	install()
-	for _, rel := range []string{"bin/bhyve-lab", "sbin/bhyve-labd", "libexec/bhyve-lab-console", "libexec/bhyve-lab-supervise", "etc/rc.d/bhyve_labd", "etc/bhyve-lab.toml"} {
+	for _, rel := range []string{"bin/vmlab", "sbin/vmlabd", "libexec/vmlab-console", "libexec/vmlab-supervise", "etc/rc.d/vmlabd", "etc/vmlab.toml"} {
 		p := filepath.Join(dir, prefix, rel)
 		info, e := os.Stat(p)
 		if e != nil {
 			t.Fatal(p, e)
 		}
-		if strings.Contains(rel, "bhyve-lab") && !strings.HasSuffix(rel, ".toml") && info.Mode().Perm() != 0555 {
+		if strings.Contains(rel, "vmlab") && !strings.HasSuffix(rel, ".toml") && info.Mode().Perm() != 0555 {
 			t.Fatal(p, info.Mode())
 		}
 	}
 
-	sample, e := config.Load(filepath.Join(dir, prefix, "etc/bhyve-lab.toml"))
+	sample, e := config.Load(filepath.Join(dir, prefix, "etc/vmlab.toml"))
 	if e != nil || sample.HelperRoot != prefix+"/libexec" {
 		t.Fatal("custom helper prefix not installed", sample.HelperRoot, e)
 	}
-	rc, e := os.ReadFile(filepath.Join(dir, prefix, "etc/rc.d/bhyve_labd"))
-	if e != nil || !bytes.Contains(rc, []byte(prefix+"/sbin/bhyve-labd")) {
+	rc, e := os.ReadFile(filepath.Join(dir, prefix, "etc/rc.d/vmlabd"))
+	if e != nil || !bytes.Contains(rc, []byte(prefix+"/sbin/vmlabd")) {
 		t.Fatal("custom rc prefix not installed", e)
 	}
-	configPath := filepath.Join(dir, prefix, "etc/bhyve-lab.toml")
+	configPath := filepath.Join(dir, prefix, "etc/vmlab.toml")
 	if e := os.WriteFile(configPath, []byte("keep existing config\n"), 0600); e != nil {
 		t.Fatal(e)
 	}

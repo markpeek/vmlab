@@ -12,7 +12,7 @@ import (
 	"sync"
 	"time"
 
-	"bhyve-automation-go/internal/daemon"
+	"vmlab/internal/daemon"
 
 	"golang.org/x/sys/unix"
 	"golang.org/x/term"
@@ -125,7 +125,7 @@ func Serve(parent context.Context, listener net.Listener, reader io.ReadCloser, 
 			if b.active != nil {
 				b.mu.Unlock()
 				_ = conn.SetWriteDeadline(time.Now().Add(100 * time.Millisecond))
-				_, _ = io.WriteString(conn, "bhyve-lab: console already has an interactive client\n")
+				_, _ = io.WriteString(conn, "vmlab: console already has an interactive client\n")
 				_ = conn.Close()
 				continue
 			}

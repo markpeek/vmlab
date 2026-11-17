@@ -1,0 +1,27 @@
+#!/bin/sh
+
+# PROVIDE: vmlabd
+# REQUIRE: LOGIN
+# KEYWORD: shutdown
+
+. /etc/rc.subr
+
+name="vmlabd"
+rcvar="vmlabd_enable"
+command="/usr/sbin/daemon"
+procname="/usr/local/sbin/vmlabd"
+pidfile="/var/run/vmlab/daemon.pid"
+start_precmd="vmlabd_precmd"
+
+vmlabd_precmd()
+{
+	install -d -o root -g "${vmlabd_group:-vmlab}" -m 2750 \
+	    /var/run/vmlab
+}
+
+load_rc_config "$name"
+: ${vmlabd_enable:="NO"}
+: ${vmlabd_config:="/usr/local/etc/vmlab.toml"}
+: ${vmlabd_group:="vmlab"}
+command_args="-p ${pidfile} -f ${procname} --config ${vmlabd_config}"
+run_rc_command "$1"

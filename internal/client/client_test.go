@@ -1,8 +1,6 @@
 package client
 
 import (
-	"bhyve-automation-go/internal/model"
-	"bhyve-automation-go/internal/protocol"
 	"bytes"
 	"context"
 	"encoding/json"
@@ -11,6 +9,8 @@ import (
 	"path/filepath"
 	"slices"
 	"testing"
+	"vmlab/internal/model"
+	"vmlab/internal/protocol"
 )
 
 func TestRemoteArguments(t *testing.T) {
@@ -31,7 +31,7 @@ func TestRemoteArguments(t *testing.T) {
 	}
 }
 func TestCLIMapsEveryOperation(t *testing.T) {
-	dir, e := os.MkdirTemp("/tmp", "blg-client-")
+	dir, e := os.MkdirTemp("/tmp", "vmlab-client-")
 	if e != nil {
 		t.Fatal(e)
 	}

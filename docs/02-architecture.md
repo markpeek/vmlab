@@ -1,35 +1,35 @@
-# bhyve Lab Architecture
+# vmlab Architecture
 
 ## 1. Overview
 
-`bhyve-lab` is a local, layered control system for disposable FreeBSD kernel
+`vmlab` is a local, layered control system for disposable FreeBSD kernel
 debugging environments. It separates procedural guidance, unprivileged user
 interaction, privileged policy enforcement, and hypervisor processes.
 
 ```text
 Codex or operator
         |
-        | bhyve-lab CLI
+        | vmlab CLI
         v
 group-restricted control.sock
         |
         v
-   bhyve-labd (root)
+   vmlabd (root)
       |      |       |        |
       |      |       |        +-- file/ZFS templates, disks, dumps
       |      |       +----------- bridge/tap networking
       |      +------------------- guest preparation and savecore/kgdb
       +-------------------------- process and resource lifecycle
         |
-        +-- bhyve-lab-supervise -- bhyve
+        +-- vmlab-supervise -- bhyve
         |
-        +-- bhyve-lab-console -- /dev/nmdmNB
+        +-- vmlab-console -- /dev/nmdmNB
                     |
                     +-- append-only serial.log
                     +-- group-restricted console.sock
 
 Client-side only:
-  bhyve-lab vm ssh/push/pull -- ssh/scp -- host-only guest address
+  vmlab vm ssh/push/pull -- ssh/scp -- host-only guest address
 ```
 
 The Codex skill explains how to use this system. It does not confer privilege
@@ -39,14 +39,14 @@ or enforce policy.
 
 ### 2.1 Trusted lab group
 
-The configured `socket_group`, normally `bhyvelab`, can request VM lifecycle,
+The configured `socket_group`, normally `vmlab`, can request VM lifecycle,
 kernel injection, crash collection, and destruction of disposable lab
 resources. This is a privileged operational role even though the CLI itself
 runs without root.
 
 ### 2.2 Privileged controller
 
-`bhyve-labd` is the security and consistency boundary. It validates typed
+`vmlabd` is the security and consistency boundary. It validates typed
 requests and is the only component permitted to invoke privileged host tools
 for:
 
@@ -70,12 +70,12 @@ addresses; these SSH helpers must not be used for machines outside the lab.
 ### 2.4 Client credential boundary
 
 The daemon reads and injects an SSH public key. The corresponding private key
-is used only by the unprivileged `bhyve-lab` client when it starts `ssh` or
+is used only by the unprivileged `vmlab` client when it starts `ssh` or
 `scp`. Private key material never crosses the controller socket.
 
 ## 3. Components
 
-### 3.1 `bhyve-lab`
+### 3.1 `vmlab`
 
 The CLI maps subcommands to typed JSON controller requests. It renders either
 human-readable output or complete JSON responses.
@@ -92,7 +92,7 @@ Most commands are controller RPCs. Three hybrid commands are split:
 The console client switches its terminal into raw mode and uses Ctrl-] as the
 detach character.
 
-### 3.2 `bhyve-labd`
+### 3.2 `vmlabd`
 
 The root daemon:
 
@@ -112,7 +112,7 @@ The root daemon:
 Durable state files are written atomically so daemon restarts do not expose
 partially written manifests.
 
-### 3.3 `bhyve-lab-supervise`
+### 3.3 `vmlab-supervise`
 
 The supervisor launches bhyve and writes a durable exit record. The controller
 records and verifies the supervisor PID rather than trusting an arbitrary PID.
@@ -122,7 +122,7 @@ FreeBSD may report the executable path as `-` if the installed supervisor was
 replaced while an older process remained active. In that case the controller
 also validates the exact supervisor command name.
 
-### 3.4 `bhyve-lab-console`
+### 3.4 `vmlab-console`
 
 The console broker is the sole owner of `/dev/nmdmNB`; bhyve owns the matching
 `/dev/nmdmNA`. The broker configures its endpoint in raw/no-echo mode before
@@ -139,7 +139,7 @@ readers from splitting panic output and prevents tty echo feedback loops.
 
 ### 3.5 Codex skill
 
-The installed `bhyve-lab` skill contains the safe crash workflow, command
+The installed `vmlab` skill contains the safe crash workflow, command
 reference, triage order, and escalation rules. It directs Codex to use the
 structured client rather than direct bhyve, ZFS, mount, mdconfig, bhyvectl, or
 savecore commands.
@@ -191,7 +191,7 @@ name and orders timestamp and retry fields numerically.
 Assuming the default ZFS root, a VM uses:
 
 ```text
-zroot/bhyve-lab-go
+zroot/vmlab
 ├── templates
 │   └── TEMPLATE                 ZVOL
 │       └── @ready               immutable clone source
@@ -208,19 +208,19 @@ can therefore target one validated VM container.
 Controller files use the configured roots:
 
 ```text
-/var/db/bhyve-lab-go/
+/var/db/vmlab/
 ├── templates/*.json
 ├── symbols/*.json
 ├── symbol-files/SYMBOL_SET/...
 ├── vms/*.json
 └── artifacts/VM-TIMESTAMP/
 
-/var/run/bhyve-lab-go/
+/var/run/vmlab/
 ├── control.sock
 └── vms/VM/
-    ├── bhyve-argv.json
-    ├── bhyve.pid
-    ├── bhyve.log
+    ├── hypervisor-argv.json
+    ├── hypervisor.pid
+    ├── hypervisor.log
     ├── console.pid
     ├── console.sock
     ├── console-broker.log
@@ -270,7 +270,7 @@ Startup proceeds in this order:
 1. Confirm the VM is not already running.
 2. Prepare the guest offline.
 3. Create or reuse the private bridge and tap interface. A tap the lab creates
-   carries the description `bhyve-lab:<vm>`. An existing tap is reused only
+   carries the description `vmlab:<vm>`. An existing tap is reused only
    if it carries that VM's description, or has no description and is already
    a member of the lab bridge, as taps from earlier releases are; otherwise
    the start is refused. Destroy removes a tap only under the same rule.
@@ -370,7 +370,7 @@ retention rules.
 All socket requests and responses require `version: 1`. Durable JSON objects
 require `schema_version: 1`. Missing or unsupported versions are rejected
 without modifying the stored state.
-`bhyve-argv.json` is a versioned object containing an `args` array.
+`hypervisor-argv.json` is a versioned object containing an `args` array.
 
 Configuration is TOML with unknown fields rejected. `helper_root` selects the
 installed helper directory and defaults to `/usr/local/libexec`. An omitted

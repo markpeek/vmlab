@@ -13,10 +13,10 @@ import (
 	"strings"
 	"syscall"
 
-	"bhyve-automation-go/internal/config"
-	"bhyve-automation-go/internal/model"
-	"bhyve-automation-go/internal/protocol"
-	"bhyve-automation-go/internal/store"
+	"vmlab/internal/config"
+	"vmlab/internal/model"
+	"vmlab/internal/protocol"
+	"vmlab/internal/store"
 )
 
 // openImport finds the allowed import root containing path and opens it.

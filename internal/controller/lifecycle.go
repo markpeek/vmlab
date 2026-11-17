@@ -11,9 +11,9 @@ import (
 	"syscall"
 	"time"
 
-	"bhyve-automation-go/internal/model"
-	"bhyve-automation-go/internal/runner"
-	"bhyve-automation-go/internal/store"
+	"vmlab/internal/model"
+	"vmlab/internal/runner"
+	"vmlab/internal/store"
 )
 
 type hostProcesses struct{ r runner.Runner }
@@ -94,7 +94,7 @@ func (c *Controller) status(name string) (model.VM, error) {
 	if e != nil {
 		return v, e
 	}
-	pid, pe := readPID(filepath.Join(c.runtime(name), "bhyve.pid"))
+	pid, pe := readPID(filepath.Join(c.runtime(name), "hypervisor.pid"))
 	if pe == nil && c.owned(&pid, name) {
 		if v.Phase != model.Running || v.PID == nil || *v.PID != pid {
 			v.Phase = model.Running
@@ -208,14 +208,14 @@ func (c *Controller) start(name string) (v model.VM, err error) {
 		}
 	}
 	args := c.bhyveArgs(v)
-	if e = store.Write(filepath.Join(runtime, "bhyve-argv.json"), struct {
+	if e = store.Write(filepath.Join(runtime, "hypervisor-argv.json"), struct {
 		model.Record
 		Args []string `json:"args"`
 	}{model.NewRecord(), args}); e != nil {
 		return v, e
 	}
-	pidfile := filepath.Join(runtime, "bhyve.pid")
-	daemonArgs := []string{"-f", "-p", pidfile, "-o", filepath.Join(runtime, "bhyve.log"), c.helper(supervisorProgram), "--status", exitPath, "--", bhyve}
+	pidfile := filepath.Join(runtime, "hypervisor.pid")
+	daemonArgs := []string{"-f", "-p", pidfile, "-o", filepath.Join(runtime, "hypervisor.log"), c.helper(supervisorProgram), "--status", exitPath, "--", bhyve}
 	daemonArgs = append(daemonArgs, args...)
 	if _, e = c.run(daemonProgram, daemonArgs...); e != nil {
 		return v, e
@@ -343,7 +343,7 @@ func (c *Controller) logs(name string, n uint64) (map[string][]string, error) {
 		return nil, e
 	}
 	out := map[string][]string{}
-	for key, file := range map[string]string{"serial": "serial.log", "bhyve": "bhyve.log", "console": "console-broker.log"} {
+	for key, file := range map[string]string{"serial": "serial.log", "hypervisor": "hypervisor.log", "console": "console-broker.log"} {
 		lines, e := tail(filepath.Join(c.runtime(name), file), n)
 		if e != nil {
 			return nil, e
@@ -371,7 +371,7 @@ func (c *Controller) bhyveArgs(v model.VM) []string {
 // it, and is already a member of the lab bridge, which only the lab populates.
 func (c *Controller) tapOwned(v model.VM, tapStatus, bridgeStatus string) bool {
 	switch interfaceDescription(tapStatus) {
-	case tapOwnerPrefix + v.Name:
+	case tapOwnerPrefix + v.Name, legacyTapOwnerPrefix + v.Name:
 		return true
 	case "":
 		return bridgeMember(bridgeStatus, v.Tap)

@@ -10,8 +10,8 @@ import (
 	"syscall"
 	"time"
 
-	"bhyve-automation-go/internal/model"
-	"bhyve-automation-go/internal/store"
+	"vmlab/internal/model"
+	"vmlab/internal/store"
 )
 
 func Run(status string, command []string) (int, error) {

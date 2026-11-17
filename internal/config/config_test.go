@@ -20,7 +20,7 @@ func TestValidation(t *testing.T) {
 			t.Errorf("accepted dataset %q", s)
 		}
 	}
-	if e := Dataset("tank/bhyve-lab"); e != nil {
+	if e := Dataset("tank/vmlab"); e != nil {
 		t.Fatal(e)
 	}
 	for _, s := range []string{"192.0.2.0/31", "not-an-address/24", "::/24"} {

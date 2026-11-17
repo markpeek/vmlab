@@ -11,8 +11,8 @@ import (
 	"strings"
 	"syscall"
 
-	"bhyve-automation-go/internal/config"
-	"bhyve-automation-go/internal/model"
+	"vmlab/internal/config"
+	"vmlab/internal/model"
 
 	"golang.org/x/sys/unix"
 )

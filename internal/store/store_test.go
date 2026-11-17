@@ -1,11 +1,11 @@
 package store
 
 import (
-	"bhyve-automation-go/internal/model"
 	"os"
 	"path/filepath"
 	"sync"
 	"testing"
+	"vmlab/internal/model"
 )
 
 func TestVersionsAndAtomicReplacement(t *testing.T) {

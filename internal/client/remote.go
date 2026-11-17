@@ -5,7 +5,7 @@ import (
 	"net/netip"
 	"strings"
 
-	"bhyve-automation-go/internal/model"
+	"vmlab/internal/model"
 )
 
 func RemoteArgs(verb string, vm model.VM, identity string, recursive bool, operands []string) (string, []string, error) {

@@ -12,11 +12,11 @@ import (
 	"strings"
 	"testing"
 
-	"bhyve-automation-go/internal/model"
+	"vmlab/internal/model"
 
-	"bhyve-automation-go/internal/protocol"
-	"bhyve-automation-go/internal/runner"
-	"bhyve-automation-go/internal/store"
+	"vmlab/internal/protocol"
+	"vmlab/internal/runner"
+	"vmlab/internal/store"
 )
 
 func fileController(t *testing.T) (string, *runner.Real, *Controller) {

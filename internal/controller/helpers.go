@@ -10,7 +10,7 @@ import (
 	"strconv"
 	"strings"
 
-	"bhyve-automation-go/internal/config"
+	"vmlab/internal/config"
 )
 
 func exists(path string) bool { _, e := os.Lstat(path); return !os.IsNotExist(e) }
@@ -71,18 +71,23 @@ func tail(path string, n uint64) ([]string, error) {
 	return all[len(all)-int(n):], nil
 }
 
-const managedStart = "# BEGIN bhyve-lab managed settings"
-const managedEnd = "# END bhyve-lab managed settings"
+const managedStart = "# BEGIN vmlab managed settings"
+const managedEnd = "# END vmlab managed settings"
+
+// Markers written by releases named bhyve-lab. They are recognized and
+// replaced, never written, so images prepared earlier remain manageable.
+const legacyManagedStart = "# BEGIN bhyve-lab managed settings"
+const legacyManagedEnd = "# END bhyve-lab managed settings"
 
 func managedBlock(existing, body string, first bool) string {
 	lines := []string{}
 	skipping := false
 	for _, line := range strings.Split(strings.TrimSuffix(existing, "\n"), "\n") {
-		if line == managedStart {
+		if line == managedStart || line == legacyManagedStart {
 			skipping = true
 			continue
 		}
-		if skipping && line == managedEnd {
+		if skipping && (line == managedEnd || line == legacyManagedEnd) {
 			skipping = false
 			continue
 		}
@@ -142,7 +147,10 @@ func identityMatches(text, program string) bool {
 }
 
 // tapOwnerPrefix marks, in an interface description, the VM that owns a tap.
-const tapOwnerPrefix = "bhyve-lab:"
+const tapOwnerPrefix = "vmlab:"
+
+// legacyTapOwnerPrefix is the owner description written by bhyve-lab releases.
+const legacyTapOwnerPrefix = "bhyve-lab:"
 
 func interfaceDescription(status string) string {
 	for _, line := range strings.Split(status, "\n") {

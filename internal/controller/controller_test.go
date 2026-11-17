@@ -11,11 +11,11 @@ import (
 	"testing"
 	"time"
 
-	"bhyve-automation-go/internal/config"
-	"bhyve-automation-go/internal/model"
-	"bhyve-automation-go/internal/protocol"
-	"bhyve-automation-go/internal/runner"
-	"bhyve-automation-go/internal/store"
+	"vmlab/internal/config"
+	"vmlab/internal/model"
+	"vmlab/internal/protocol"
+	"vmlab/internal/runner"
+	"vmlab/internal/store"
 )
 
 func writeTest(t *testing.T, path, body string) {
@@ -34,7 +34,7 @@ func testController(t *testing.T) (string, *runner.Real, *Controller) {
 	cfg.SocketPath = filepath.Join(dir, "run/control.sock")
 	cfg.StateRoot = filepath.Join(dir, "state")
 	cfg.ArtifactRoot = filepath.Join(dir, "artifacts")
-	cfg.ZFSRoot = "tank/bhyve-lab"
+	cfg.ZFSRoot = "tank/vmlab"
 	cfg.DryRun = true
 	cfg.Firmware = filepath.Join(dir, "firmware")
 	cfg.AllowedImportRoots = []string{dir}
@@ -70,10 +70,10 @@ func TestCreatesDisposableVMWithExactResources(t *testing.T) {
 	dir, r, c := testController(t)
 	seed(t, c, dir)
 	v := createTest(t, c, "case-one", false, true)
-	if v.Dataset != "tank/bhyve-lab/vms/case-one" || v.Disk != "/dev/zvol/"+v.Dataset+"/disk" || v.DumpDataset != v.Dataset+"/dump" || v.ConsoleUnit != 0 || v.Address != "192.0.2.10" {
+	if v.Dataset != "tank/vmlab/vms/case-one" || v.Disk != "/dev/zvol/"+v.Dataset+"/disk" || v.DumpDataset != v.Dataset+"/dump" || v.ConsoleUnit != 0 || v.Address != "192.0.2.10" {
 		t.Fatalf("%+v", v)
 	}
-	for _, args := range [][]string{{"create", "-p", "-o", "canmount=off", "-o", "mountpoint=none", "tank/bhyve-lab/vms"}, {"create", "-o", "canmount=off", "-o", "mountpoint=none", v.Dataset}, {"clone", "tank/bhyve-lab/templates/base@ready", v.Dataset + "/disk"}} {
+	for _, args := range [][]string{{"create", "-p", "-o", "canmount=off", "-o", "mountpoint=none", "tank/vmlab/vms"}, {"create", "-o", "canmount=off", "-o", "mountpoint=none", v.Dataset}, {"clone", "tank/vmlab/templates/base@ready", v.Dataset + "/disk"}} {
 		found := false
 		for _, record := range r.Records() {
 			found = found || reflect.DeepEqual(args, record.Args)
@@ -222,18 +222,23 @@ func TestManagedSettings(t *testing.T) {
 	if !strings.HasPrefix(second, managedStart) || strings.Count(second, managedStart) != 1 || !strings.HasSuffix(second, "PermitRootLogin no\n") {
 		t.Fatal(second)
 	}
+	legacy := "a=1\n\n" + legacyManagedStart + "\nhostname=\"old\"\n" + legacyManagedEnd + "\n"
+	replaced := managedBlock(legacy, "hostname=\"new\"", false)
+	if strings.Contains(replaced, "old") || strings.Contains(replaced, legacyManagedStart) || strings.Count(replaced, managedStart) != 1 || !strings.HasPrefix(replaced, "a=1\n") {
+		t.Fatal(replaced)
+	}
 }
 func TestKernelPartitionIdentityAndBridgeParsing(t *testing.T) {
 	modules := "1 kernel\n Contains modules:\n390 if_tap\n16 vmm.ko (/boot/kernel/vmm.ko)\n541 vmm\n"
 	if !kernelRegistered(modules, []string{"if_tuntap", "if_tap"}) || !kernelRegistered(modules, []string{"vmm"}) || kernelRegistered(modules, []string{"nmdm"}) {
 		t.Fatal("module parser")
 	}
-	provider := "zvol/tank/bhyve-lab/vms/case-one/disk"
+	provider := "zvol/tank/vmlab/vms/case-one/disk"
 	text := "40 1024 " + provider + "p1 freebsd-boot\n1064 42 " + provider + "p2 freebsd-ufs\n"
 	if guestPartition(text, provider) != provider+"p2" || guestPartition(text, provider+"other") != "" {
 		t.Fatal("partition parser")
 	}
-	for _, line := range []string{"12 bhyve-lab-supervise 1501501 " + supervisorProgram, "12 bhyve-lab-supervise 1501501 -"} {
+	for _, line := range []string{"12 vmlab-supervise 1501501 " + supervisorProgram, "12 vmlab-supervise 1501501 -"} {
 		if !identityMatches("PID COMM OSREL PATH\n"+line+"\n", supervisorProgram) {
 			t.Fatal(line)
 		}
@@ -307,7 +312,7 @@ func TestImportConfinement(t *testing.T) {
 	if _, _, _, e := c.openImport(link); e == nil {
 		t.Fatal("symlink escaped import root")
 	}
-	for _, ds := range []string{"tank/bhyve-lab-other/vms/x", "tank/bhyve-lab/vms/../x", "tank/bhyve-lab/vms/x@snap"} {
+	for _, ds := range []string{"tank/vmlab-other/vms/x", "tank/vmlab/vms/../x", "tank/vmlab/vms/x@snap"} {
 		if c.datasetChild(ds) == nil {
 			t.Fatal(ds)
 		}
@@ -357,7 +362,7 @@ func TestRestartRecoveryAndPIDReuse(t *testing.T) {
 	c.Clock = fakeClock{}
 	p := &fakeProcesses{owned: true, live: true}
 	c.Processes = p
-	writeTest(t, filepath.Join(c.runtime(v.Name), "bhyve.pid"), "42\n")
+	writeTest(t, filepath.Join(c.runtime(v.Name), "hypervisor.pid"), "42\n")
 	v, e := c.status(v.Name)
 	if e != nil || v.Phase != model.Running || v.PID == nil || *v.PID != 42 {
 		t.Fatal(v, e)
@@ -756,7 +761,7 @@ func TestFailedStartReleasesConsoleAndTap(t *testing.T) {
 					writeTest(t, filepath.Join(c.runtime(v.Name), "console.pid"), "50\n")
 					writeTest(t, filepath.Join(c.runtime(v.Name), "console.sock"), "")
 				case program == daemonProgram && scenario.bhyveMayRun:
-					writeTest(t, filepath.Join(c.runtime(v.Name), "bhyve.pid"), "60\n")
+					writeTest(t, filepath.Join(c.runtime(v.Name), "hypervisor.pid"), "60\n")
 				}
 				return runner.Output{}, nil
 			})
@@ -838,8 +843,8 @@ func TestTapParsing(t *testing.T) {
 	if !reflect.DeepEqual(units, map[uint16]bool{0: true, 2: true}) {
 		t.Fatal(units)
 	}
-	status := "tap0: flags=8902<BROADCAST> metric 0 mtu 1500\n\tdescription: bhyve-lab:case\n\tgroups: tap\n"
-	if d := interfaceDescription(status); d != "bhyve-lab:case" {
+	status := "tap0: flags=8902<BROADCAST> metric 0 mtu 1500\n\tdescription: vmlab:case\n\tgroups: tap\n"
+	if d := interfaceDescription(status); d != "vmlab:case" {
 		t.Fatal(d)
 	}
 	if d := interfaceDescription("tap0: flags=8902<BROADCAST>\n\tgroups: tap\n"); d != "" {
@@ -905,9 +910,11 @@ func TestTapOwnershipAtStartAndDestroy(t *testing.T) {
 		owned       bool
 	}{
 		{"absent", false, "", false, true},
-		{"labelled for this VM", true, "bhyve-lab:case", true, true},
+		{"labelled for this VM", true, "vmlab:case", true, true},
+		{"labelled for this VM by bhyve-lab", true, "bhyve-lab:case", true, true},
+		{"labelled for another VM by bhyve-lab", true, "bhyve-lab:other", true, false},
 		{"unlabelled lab bridge member", true, "", true, true},
-		{"labelled for another VM", true, "bhyve-lab:other", true, false},
+		{"labelled for another VM", true, "vmlab:other", true, false},
 		{"another tool's tap", true, "", false, false},
 	} {
 		t.Run(scenario.name, func(t *testing.T) {
@@ -927,7 +934,7 @@ func TestTapOwnershipAtStartAndDestroy(t *testing.T) {
 			if (e == nil) != scenario.owned {
 				t.Fatal("network:", e)
 			}
-			labelled := slices.Contains(h.calls, v.Tap+" description bhyve-lab:case")
+			labelled := slices.Contains(h.calls, v.Tap+" description vmlab:case")
 			if labelled != scenario.owned {
 				t.Fatal("labelled:", labelled, h.calls)
 			}

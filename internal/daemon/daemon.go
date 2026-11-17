@@ -16,10 +16,10 @@ import (
 	"sync"
 	"time"
 
-	"bhyve-automation-go/internal/config"
-	"bhyve-automation-go/internal/controller"
-	"bhyve-automation-go/internal/protocol"
-	"bhyve-automation-go/internal/runner"
+	"vmlab/internal/config"
+	"vmlab/internal/controller"
+	"vmlab/internal/protocol"
+	"vmlab/internal/runner"
 )
 
 func PrepareSocket(path string) error {
@@ -103,7 +103,7 @@ func Run(ctx context.Context, cfg config.Config) error {
 			defer wg.Done()
 			defer func() { _ = conn.Close() }()
 			if e := Serve(ctx, conn, c); e != nil {
-				_, _ = fmt.Fprintln(os.Stderr, "bhyve-labd:", e)
+				_, _ = fmt.Fprintln(os.Stderr, "vmlabd:", e)
 			}
 		}()
 	}

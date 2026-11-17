@@ -1,4 +1,4 @@
-module bhyve-automation-go/tools
+module vmlab/tools
 
 go 1.27.3
 

@@ -1,8 +1,6 @@
 package daemon
 
 import (
-	"bhyve-automation-go/internal/config"
-	"bhyve-automation-go/internal/protocol"
 	"bufio"
 	"context"
 	"encoding/json"
@@ -11,6 +9,8 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"vmlab/internal/config"
+	"vmlab/internal/protocol"
 )
 
 type handler struct{ calls int }
@@ -71,7 +71,7 @@ func TestOversizeAndTruncation(t *testing.T) {
 	}
 }
 func TestPrepareSocket(t *testing.T) {
-	dir, e := os.MkdirTemp("/tmp", "blg-socket-")
+	dir, e := os.MkdirTemp("/tmp", "vmlab-socket-")
 	if e != nil {
 		t.Fatal(e)
 	}

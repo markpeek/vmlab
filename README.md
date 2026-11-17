@@ -1,4 +1,4 @@
-# bhyve Lab for Go
+# vmlab
 
 A local controller for disposable FreeBSD kernel debugging VMs. The root daemon
 owns bhyve, file or ZFS storage, host-only networking, serial capture, and crash artifacts. An
@@ -48,13 +48,13 @@ go test ./internal/controller -run '^$' -fuzz FuzzGuestPartition -fuzztime 10s
 ## Install and configure
 
 ```sh
-sudo pw groupadd bhyvelab                       # if not already present
-sudo pw groupmod bhyvelab -m USER
+sudo pw groupadd vmlab                       # if not already present
+sudo pw groupmod vmlab -m USER
 sudo make install
 ```
 
 Log in again after group changes. Installation supports `PREFIX` and `DESTDIR`,
-installs a `.toml.example`, and preserves an existing `bhyve-lab.toml`.
+installs a `.toml.example`, and preserves an existing `vmlab.toml`.
 `helper_root` must point to the installed helpers; custom prefixes are substituted
 in the installed sample and rc script.
 
@@ -62,17 +62,17 @@ Give each controller its own state and storage roots. Do not run independent
 controllers on the same bridge or tap/nmdm allocation range.
 
 Load `vmm`, `nmdm`, and
-`if_bridge`, and review `/usr/local/etc/bhyve-lab.toml`. FreeBSD GENERIC includes
+`if_bridge`, and review `/usr/local/etc/vmlab.toml`. FreeBSD GENERIC includes
 tuntap; a modular custom kernel needs `if_tuntap`, not the obsolete `if_tap`.
-The default state and runtime roots are `/var/db/bhyve-lab-go` and
-`/var/run/bhyve-lab-go`; the default ZFS root is `zroot/bhyve-lab-go`.
+The default state and runtime roots are `/var/db/vmlab` and
+`/var/run/vmlab`; the default ZFS root is `zroot/vmlab`.
 
 For a UFS host without a ZFS pool, set the following in
-`/usr/local/etc/bhyve-lab.toml` before starting the daemon:
+`/usr/local/etc/vmlab.toml` before starting the daemon:
 
 ```toml
 storage_backend = "file"
-storage_root = "/var/db/bhyve-lab-go/storage"
+storage_root = "/var/db/vmlab/storage"
 ```
 
 The default backend remains `zfs` for existing installations. File storage uses
@@ -84,27 +84,27 @@ when changing the backend; use separate state roots for separate inventories.
 
 ```sh
 sudo sysrc kld_list+="vmm nmdm if_bridge"
-sudo sysrc bhyve_labd_enable=YES
-sudo service bhyve_labd start
-bhyve-lab host init --confirm
-bhyve-lab --json host doctor
+sudo sysrc vmlabd_enable=YES
+sudo service vmlabd start
+vmlab host init --confirm
+vmlab --json host doctor
 make install-skill CODEX_SKILLS_DIR=/home/USER/.codex/skills
 ```
 
-Only trusted lab users should belong to `bhyvelab`: they can run test kernels and
+Only trusted lab users should belong to `vmlab`: they can run test kernels and
 destroy disposable lab resources. The private key stays with the unprivileged
 client; configure only its matching public-key path in `ssh_authorized_key`.
 
 ## Use
 
 ```sh
-bhyve-lab template import freebsd-base /approved/base.raw
-bhyve-lab symbols register driver-debug /approved/kernel-build --kind host-build
-bhyve-lab run start repro-1 --template freebsd-base --symbols driver-debug
-bhyve-lab vm ssh repro-1 -i /path/to/private-key -- uname -a
-bhyve-lab vm push repro-1 ./driver.ko /tmp/driver.ko -i /path/to/private-key
-bhyve-lab vm logs repro-1 --lines 200
-bhyve-lab vm console repro-1
+vmlab template import freebsd-base /approved/base.raw
+vmlab symbols register driver-debug /approved/kernel-build --kind host-build
+vmlab run start repro-1 --template freebsd-base --symbols driver-debug
+vmlab vm ssh repro-1 -i /path/to/private-key -- uname -a
+vmlab vm push repro-1 ./driver.ko /tmp/driver.ko -i /path/to/private-key
+vmlab vm logs repro-1 --lines 200
+vmlab vm console repro-1
 ```
 
 Ctrl-] detaches from the console; logging continues. SSH/SCP helpers disable

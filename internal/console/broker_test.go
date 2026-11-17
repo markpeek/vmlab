@@ -35,7 +35,7 @@ func TestDeviceValidation(t *testing.T) {
 	}
 }
 func TestCaptureExclusiveClientAndSlowReader(t *testing.T) {
-	dir, e := os.MkdirTemp("/tmp", "blg-console-")
+	dir, e := os.MkdirTemp("/tmp", "vmlab-console-")
 	if e != nil {
 		t.Fatal(e)
 	}

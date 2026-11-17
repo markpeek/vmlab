@@ -1,13 +1,13 @@
-# bhyve Lab User Guide
+# vmlab User Guide
 
 ## 1. Scope
 
-This guide installs and operates `bhyve-lab` on a FreeBSD host for disposable
+This guide installs and operates `vmlab` on a FreeBSD host for disposable
 FreeBSD kernel and device-driver testing. It covers the default local,
 host-only configuration.
 
 Commands that modify the host require administrator access. Day-to-day lab
-commands run as a trusted member of the `bhyvelab` group.
+commands run as a trusted member of the `vmlab` group.
 
 ## 2. Host prerequisites
 
@@ -29,8 +29,8 @@ From the repository root:
 
 ```text
 make
-sudo pw groupadd bhyvelab
-sudo pw groupmod bhyvelab -m USER
+sudo pw groupadd vmlab
+sudo pw groupmod vmlab -m USER
 ```
 
 If the group already exists, omit `groupadd`.
@@ -47,14 +47,14 @@ Install the binaries and create the default host resources:
 
 ```text
 sudo make install
-sudo install -d -o root -g bhyvelab -m 2770 \
-  /var/tmp/bhyve-lab-imports
+sudo install -d -o root -g vmlab -m 2770 \
+  /var/tmp/vmlab-imports
 sudo sysrc kld_list+="vmm nmdm if_bridge"
-sudo sysrc bhyve_labd_enable=YES
+sudo sysrc vmlabd_enable=YES
 ```
 
 `install -d` creates the import directory if absent, assigns it to the trusted
-`bhyvelab` group, and sets mode `2770`. The set-group-ID bit makes staged
+`vmlab` group, and sets mode `2770`. The set-group-ID bit makes staged
 module directories inherit that group. It does not copy an image.
 
 FreeBSD GENERIC includes tuntap. For a custom kernel that provides it only as
@@ -68,23 +68,23 @@ Do not add the obsolete `if_tap` name.
 
 ## 4. Configure the controller
 
-Edit `/usr/local/etc/bhyve-lab.toml`. The installed example contains:
+Edit `/usr/local/etc/vmlab.toml`. The installed example contains:
 
 ```toml
 helper_root = "/usr/local/libexec"
-socket_path = "/var/run/bhyve-lab-go/control.sock"
-state_root = "/var/db/bhyve-lab-go"
-artifact_root = "/var/db/bhyve-lab-go/artifacts"
+socket_path = "/var/run/vmlab/control.sock"
+state_root = "/var/db/vmlab"
+artifact_root = "/var/db/vmlab/artifacts"
 storage_backend = "zfs"
-zfs_root = "zroot/bhyve-lab-go"
+zfs_root = "zroot/vmlab"
 bridge = "bridge99"
 lab_cidr = "192.0.2.0/24"
 firmware = "/usr/local/share/edk2-bhyve/BHYVE_UEFI_CODE.fd"
 dump_size = "4G"
 default_memory = "2G"
 default_cpus = 2
-socket_group = "bhyvelab"
-allowed_import_roots = ["/usr/obj", "/var/tmp/bhyve-lab-imports"]
+socket_group = "vmlab"
+allowed_import_roots = ["/usr/obj", "/var/tmp/vmlab-imports"]
 allowed_passthrough = []
 allowed_uplinks = []
 dry_run = false
@@ -96,7 +96,7 @@ To use this host's existing UFS disk, set:
 
 ```toml
 storage_backend = "file"
-storage_root = "/var/db/bhyve-lab-go/storage"
+storage_root = "/var/db/vmlab/storage"
 ```
 
 No ZFS pool or additional disk is required. `storage_root` defaults to
@@ -138,13 +138,13 @@ checks that backend without requiring ZFS for file storage.
 Create a dedicated key rather than reusing a personal login key:
 
 ```text
-ssh-keygen -t ed25519 -f /home/USER/.ssh/bhyve-lab -N ''
+ssh-keygen -t ed25519 -f /home/USER/.ssh/vmlab -N ''
 ```
 
 Add the public-key path to the daemon configuration:
 
 ```toml
-ssh_authorized_key = "/home/USER/.ssh/bhyve-lab.pub"
+ssh_authorized_key = "/home/USER/.ssh/vmlab.pub"
 ```
 
 The daemon injects only this public key. The client uses the private key
@@ -153,14 +153,14 @@ directly and does not send it through the privileged controller.
 Start or restart the service:
 
 ```text
-sudo service bhyve_labd start
-bhyve-lab host init --confirm
+sudo service vmlabd start
+vmlab host init --confirm
 ```
 
 After later configuration changes, use:
 
 ```text
-sudo service bhyve_labd restart
+sudo service vmlabd restart
 ```
 
 ## 5. Verify the host
@@ -168,13 +168,13 @@ sudo service bhyve_labd restart
 Run the human-readable readiness report:
 
 ```text
-bhyve-lab host doctor
+vmlab host doctor
 ```
 
 For automation:
 
 ```text
-bhyve-lab --json host doctor
+vmlab --json host doctor
 ```
 
 Every check must pass before starting a run. `host doctor` recognizes kernel
@@ -182,38 +182,38 @@ facilities that are either built in or dynamically loaded.
 
 If the client reports `Permission denied`, confirm:
 
-- the user logged out and back in after joining `bhyvelab`;
-- `id -Gn` includes `bhyvelab`;
+- the user logged out and back in after joining `vmlab`;
+- `id -Gn` includes `vmlab`;
 - the service is running;
-- `/var/run/bhyve-lab-go/control.sock` belongs to the configured group.
+- `/var/run/vmlab/control.sock` belongs to the configured group.
 
 ## 6. Prepare a FreeBSD template
 
 Place a raw image below an allowed import root. For example:
 
 ```text
-sudo install -o root -g bhyvelab -m 0640 \
+sudo install -o root -g vmlab -m 0640 \
   FreeBSD-15.1-STABLE-amd64-ufs.raw \
-  /var/tmp/bhyve-lab-imports/FreeBSD-15.1-STABLE-amd64-ufs.raw
+  /var/tmp/vmlab-imports/FreeBSD-15.1-STABLE-amd64-ufs.raw
 ```
 
 Verify upstream checksums and compression before importing. Import the image:
 
 ```text
-bhyve-lab template import freebsd-15-ufs \
-  /var/tmp/bhyve-lab-imports/FreeBSD-15.1-STABLE-amd64-ufs.raw
+vmlab template import freebsd-15-ufs \
+  /var/tmp/vmlab-imports/FreeBSD-15.1-STABLE-amd64-ufs.raw
 ```
 
 List registered templates:
 
 ```text
-bhyve-lab template list
+vmlab template list
 ```
 
 Remove a template only when no required runs depend on it:
 
 ```text
-bhyve-lab template remove freebsd-15-ufs --confirm
+vmlab template remove freebsd-15-ufs --confirm
 ```
 
 ## 7. Register a matching kernel build
@@ -221,7 +221,7 @@ bhyve-lab template remove freebsd-15-ufs --confirm
 Register a FreeBSD kernel build under an allowed root such as `/usr/obj`:
 
 ```text
-bhyve-lab symbols register generic-15 \
+vmlab symbols register generic-15 \
   /usr/obj/usr/src/amd64.amd64/sys/GENERIC \
   --kind host-build
 ```
@@ -232,7 +232,7 @@ For a prepared imported bundle, use `--kind bundle`. The source must contain
 List registered symbol sets:
 
 ```text
-bhyve-lab symbols list
+vmlab symbols list
 ```
 
 Keep the manifest hash from JSON output with test results. It is the identity
@@ -243,13 +243,13 @@ used to match a dump to its debugging symbols.
 For a reusable lifecycle managed explicitly:
 
 ```text
-bhyve-lab vm create test-1 \
+vmlab vm create test-1 \
   --template freebsd-15-ufs \
   --symbols generic-15 \
   --disposable
-bhyve-lab vm start test-1
-bhyve-lab vm status test-1
-bhyve-lab --json vm stats test-1
+vmlab vm start test-1
+vmlab vm status test-1
+vmlab --json vm stats test-1
 ```
 
 `vm stats` reads cumulative, per-vCPU kernel counters through libvmmapi for
@@ -289,8 +289,8 @@ For an orderly shutdown, request it inside the guest, then check `vm status`
 until it reports `stopped`:
 
 ```text
-bhyve-lab vm ssh test-1 -- shutdown -p now
-bhyve-lab vm status test-1
+vmlab vm ssh test-1 -- shutdown -p now
+vmlab vm status test-1
 ```
 
 `vm stop` sends SIGTERM to the bhyve supervisor, which forwards it to bhyve.
@@ -298,19 +298,19 @@ It does not request an orderly guest shutdown. Use it when an immediate stop
 is acceptable:
 
 ```text
-bhyve-lab vm stop test-1
+vmlab vm stop test-1
 ```
 
 If the guest is hung and the test requires forced poweroff:
 
 ```text
-bhyve-lab vm stop test-1 --force
+vmlab vm stop test-1 --force
 ```
 
 Destroy a stopped disposable VM:
 
 ```text
-bhyve-lab vm destroy test-1
+vmlab vm destroy test-1
 ```
 
 ## 9. Use the hybrid access channels
@@ -321,22 +321,22 @@ Wait until the guest has finished first-boot SSH host-key generation. Then run
 a command:
 
 ```text
-bhyve-lab vm ssh test-1 \
-  -i /home/USER/.ssh/bhyve-lab -- uname -a
+vmlab vm ssh test-1 \
+  -i /home/USER/.ssh/vmlab -- uname -a
 ```
 
 Copy a module into the guest:
 
 ```text
-bhyve-lab vm push test-1 ./if_example.ko /tmp/if_example.ko \
-  -i /home/USER/.ssh/bhyve-lab
+vmlab vm push test-1 ./if_example.ko /tmp/if_example.ko \
+  -i /home/USER/.ssh/vmlab
 ```
 
 Copy results back:
 
 ```text
-bhyve-lab vm pull test-1 /tmp/test-results.txt ./test-results.txt \
-  -i /home/USER/.ssh/bhyve-lab
+vmlab vm pull test-1 /tmp/test-results.txt ./test-results.txt \
+  -i /home/USER/.ssh/vmlab
 ```
 
 Use `-r` with `push` or `pull` for directories.
@@ -351,13 +351,13 @@ process terminates after a guest panic instead of waiting indefinitely.
 Read bounded serial, broker, and bhyve logs:
 
 ```text
-bhyve-lab vm logs test-1 --lines 200
+vmlab vm logs test-1 --lines 200
 ```
 
 Attach interactively only when boot recovery or DDB input is needed:
 
 ```text
-bhyve-lab vm console test-1
+vmlab vm console test-1
 ```
 
 Press Ctrl-] to detach. Do not open `/dev/nmdm*` directly. The broker must
@@ -368,7 +368,7 @@ remain the only nmdm reader so serial bytes are captured exactly once.
 Create and start a disposable run in one operation:
 
 ```text
-bhyve-lab run start panic-1 \
+vmlab run start panic-1 \
   --template freebsd-15-ufs \
   --symbols generic-15
 ```
@@ -376,9 +376,9 @@ bhyve-lab run start panic-1 \
 Confirm the dump device and debugger policy over SSH:
 
 ```text
-bhyve-lab vm ssh panic-1 -i /home/USER/.ssh/bhyve-lab -- \
+vmlab vm ssh panic-1 -i /home/USER/.ssh/vmlab -- \
   /sbin/dumpon -l
-bhyve-lab vm ssh panic-1 -i /home/USER/.ssh/bhyve-lab -- \
+vmlab vm ssh panic-1 -i /home/USER/.ssh/vmlab -- \
   /sbin/sysctl debug.debugger_on_panic
 ```
 
@@ -386,13 +386,13 @@ The expected dump device is `vtbd1`. Attach the serial console in another
 terminal if interactive observation is required:
 
 ```text
-bhyve-lab vm console panic-1
+vmlab vm console panic-1
 ```
 
 Trigger the controlled panic through SSH:
 
 ```text
-bhyve-lab vm ssh panic-1 -i /home/USER/.ssh/bhyve-lab -- \
+vmlab vm ssh panic-1 -i /home/USER/.ssh/vmlab -- \
   /sbin/sysctl debug.kdb.panic=1
 ```
 
@@ -408,13 +408,13 @@ If DDB appears, use its `dump` command to write the configured dump and
 Check status until the VM is stopped:
 
 ```text
-bhyve-lab run status panic-1
+vmlab run status panic-1
 ```
 
 Collect before restarting or reusing the dump device:
 
 ```text
-bhyve-lab run collect panic-1
+vmlab run collect panic-1
 ```
 
 The command returns an artifact directory. Confirm that `collection.json`
@@ -427,22 +427,22 @@ the dump header. Its pre-`savecore` ZFS snapshot or file-backend
 Restart the VM and verify it is reachable:
 
 ```text
-bhyve-lab vm start panic-1
-bhyve-lab vm ssh panic-1 -i /home/USER/.ssh/bhyve-lab -- uname -a
+vmlab vm start panic-1
+vmlab vm ssh panic-1 -i /home/USER/.ssh/vmlab -- uname -a
 ```
 
 Analyze the preserved core:
 
 ```text
-bhyve-lab run analyze panic-1
+vmlab run analyze panic-1
 ```
 
 For a separately built driver, pass its loadable module. A sibling
 `MODULE.ko.debug` file is required:
 
 ```text
-bhyve-lab run analyze panic-1 \
-  --module /var/tmp/bhyve-lab-imports/BUILD_SHA/MODULE.ko
+vmlab run analyze panic-1 \
+  --module /var/tmp/vmlab-imports/BUILD_SHA/MODULE.ko
 ```
 
 The controller accepts the pair only from an allowed import root, hashes and
@@ -462,7 +462,7 @@ Clean a disposable run only after verifying the artifacts or deciding they
 are no longer needed:
 
 ```text
-bhyve-lab run clean panic-1
+vmlab run clean panic-1
 ```
 
 ### 11.1 Repeatable sample-driver loop
@@ -505,7 +505,7 @@ commands, defaults, and evidence-retention behavior.
 Place `--json` before or after subcommands because it is a global option:
 
 ```text
-bhyve-lab --json run status panic-1
+vmlab --json run status panic-1
 ```
 
 Controller responses have this shape:
@@ -539,10 +539,10 @@ service files.
 Run it without the global flag:
 
 ```text
-bhyve-lab host doctor
+vmlab host doctor
 ```
 
-`bhyve-lab --json host doctor` deliberately emits JSON.
+`vmlab --json host doctor` deliberately emits JSON.
 
 ### A kernel module does not appear loaded
 
@@ -555,7 +555,7 @@ kernel. For tuntap, use `if_tuntap` only on custom modular kernels.
 The guest may still be booting or generating first-boot host keys. Inspect:
 
 ```text
-bhyve-lab vm logs VM --lines 100
+vmlab vm logs VM --lines 100
 ```
 
 Retry after serial reports `Starting sshd`.
@@ -569,14 +569,14 @@ key-only root SSH policy. Pass the matching private key with `-i`.
 ### Console output is garbled or duplicated
 
 Do not run `cu` or another reader against `/dev/nmdmNB`. Stop the VM and ensure
-only `bhyve-lab` owns its console. The controller's broker configures nmdm in
+only `vmlab` owns its console. The controller's broker configures nmdm in
 raw/no-echo mode and must be the exclusive endpoint owner.
 
 ### VM restart reports existing bridge membership
 
 Current versions detect existing membership and reuse it. If this occurs with
 an older installed binary, rebuild, run `sudo make install`, and restart
-`bhyve_labd`.
+`vmlabd`.
 
 ### Collection fails
 

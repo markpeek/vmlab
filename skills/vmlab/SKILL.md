@@ -1,17 +1,17 @@
 ---
-name: bhyve-lab
+name: vmlab
 description: Operate constrained, disposable FreeBSD bhyve virtual machines for kernel and device-driver testing. Use when Codex needs to create or boot a bhyve lab VM, capture its serial console, reproduce a guest kernel panic, preserve a crash dump, run kgdb postmortem analysis, or inspect a bhyve test run without issuing unrestricted privileged commands.
 ---
 
-# bhyve Lab
+# vmlab
 
-Use only the `bhyve-lab` client for lab operations. Do not invoke `bhyve`,
+Use only the `vmlab` client for lab operations. Do not invoke `bhyve`,
 `bhyvectl`, ZFS, `mdconfig`, `mount`, or `savecore` directly. The controller
 validates resource ownership and records exact state transitions.
 
 ## Start a crash-capture run
 
-1. Run `bhyve-lab --json host doctor` and stop if any check fails.
+1. Run `vmlab --json host doctor` and stop if any check fails.
 2. Inspect `template list` and `symbols list`. Register missing inputs only
    from an administrator-approved import root.
 3. Start a disposable run with `run start NAME --template TEMPLATE --symbols

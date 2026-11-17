@@ -7,8 +7,8 @@ VM=panic-open-lab
 TEMPLATE=freebsd-15-ufs
 SYMBOLS=generic-15
 KERNBUILDDIR=/usr/obj/usr/src/amd64.amd64/sys/GENERIC
-IDENTITY=${HOME}/.ssh/bhyve-lab
-STAGE_ROOT=/var/tmp/bhyve-lab-imports/device-driver
+IDENTITY=${HOME}/.ssh/vmlab
+STAGE_ROOT=/var/tmp/vmlab-imports/device-driver
 ASSUME_YES=false
 ENABLE_DDB=false
 GDB_PORT=
@@ -58,8 +58,8 @@ fail()
 {
 	echo "panic-open example: $*" >&2
 	echo "Evidence was retained. Inspect with:" >&2
-	echo "  bhyve-lab vm logs ${VM} --lines 500" >&2
-	echo "  bhyve-lab run status ${VM}" >&2
+	echo "  vmlab vm logs ${VM} --lines 500" >&2
+	echo "  vmlab run status ${VM}" >&2
 	exit 1
 }
 
@@ -67,7 +67,7 @@ wait_for_ssh()
 {
 	tries=0
 	while [ "${tries}" -lt 120 ]; do
-		if bhyve-lab vm ssh "${VM}" -i "${IDENTITY}" -- /usr/bin/true \
+		if vmlab vm ssh "${VM}" -i "${IDENTITY}" -- /usr/bin/true \
 		    >/dev/null 2>&1; then
 			return 0
 		fi
@@ -130,7 +130,7 @@ load_receipt()
 
 ensure_vm()
 {
-	if status=$(bhyve-lab --json run status "${VM}" 2>/dev/null); then
+	if status=$(vmlab --json run status "${VM}" 2>/dev/null); then
 		phase=$(printf '%s\n' "${status}" | json_string phase)
 		actual_template=$(printf '%s\n' "${status}" | json_string template)
 		actual_symbols=$(printf '%s\n' "${status}" | json_string symbols)
@@ -144,21 +144,21 @@ ensure_vm()
 		fi
 		case ${phase} in
 		running) ;;
-		created|collected) bhyve-lab vm start "${VM}" >/dev/null ;;
+		created|collected) vmlab vm start "${VM}" >/dev/null ;;
 		stopped) fail "VM is stopped; inspect or recover its evidence before reuse" ;;
 		*) fail "VM has unexpected phase: ${phase}" ;;
 		esac
 		ACTIVE_GDB_PORT=${actual_gdb_port}
 	else
 		if [ -n "${GDB_PORT}" ]; then
-			bhyve-lab vm create "${VM}" --template "${TEMPLATE}" \
+			vmlab vm create "${VM}" --template "${TEMPLATE}" \
 			    --symbols "${SYMBOLS}" --disposable \
 			    --gdb-port "${GDB_PORT}" >/dev/null || \
 			    fail "could not create VM"
-			bhyve-lab vm start "${VM}" >/dev/null || fail "could not start VM"
+			vmlab vm start "${VM}" >/dev/null || fail "could not start VM"
 			ACTIVE_GDB_PORT=${GDB_PORT}
 		else
-			bhyve-lab run start "${VM}" --template "${TEMPLATE}" \
+			vmlab run start "${VM}" --template "${TEMPLATE}" \
 			    --symbols "${SYMBOLS}" >/dev/null || fail "could not create VM"
 			ACTIVE_GDB_PORT=
 		fi
@@ -168,7 +168,7 @@ ensure_vm()
 deploy_driver()
 {
 	echo "Checking the bhyve lab host..."
-	bhyve-lab --json host doctor >/dev/null || fail "host doctor failed"
+	vmlab --json host doctor >/dev/null || fail "host doctor failed"
 	[ -d "${KERNBUILDDIR}" ] || \
 	    fail "kernel build directory not found: ${KERNBUILDDIR}"
 	[ -f "${IDENTITY}" ] || fail "SSH identity not found: ${IDENTITY}"
@@ -194,23 +194,23 @@ deploy_driver()
 	ensure_vm
 	echo "Waiting for SSH..."
 	wait_for_ssh || fail "guest did not become reachable"
-	bhyve-lab vm ssh "${VM}" -i "${IDENTITY}" -- \
+	vmlab vm ssh "${VM}" -i "${IDENTITY}" -- \
 	    /sbin/kldunload panic_open >/dev/null 2>&1 || true
-	bhyve-lab vm push "${VM}" "${SCRIPT_DIR}/panic_open.ko" \
+	vmlab vm push "${VM}" "${SCRIPT_DIR}/panic_open.ko" \
 	    /tmp/panic_open.ko -i "${IDENTITY}" >/dev/null || fail "module upload failed"
-	bhyve-lab vm ssh "${VM}" -i "${IDENTITY}" -- \
+	vmlab vm ssh "${VM}" -i "${IDENTITY}" -- \
 	    /sbin/kldload /tmp/panic_open.ko >/dev/null || fail "module load failed"
-	bhyve-lab vm ssh "${VM}" -i "${IDENTITY}" -- \
+	vmlab vm ssh "${VM}" -i "${IDENTITY}" -- \
 	    /bin/test -c /dev/panic_open >/dev/null || fail "device node was not created"
 	if [ "${ENABLE_DDB}" = true ]; then
 		debugger_policy=1
 	else
 		debugger_policy=0
 	fi
-	bhyve-lab vm ssh "${VM}" -i "${IDENTITY}" -- \
+	vmlab vm ssh "${VM}" -i "${IDENTITY}" -- \
 	    /sbin/sysctl debug.debugger_on_panic="${debugger_policy}" >/dev/null || \
 	    fail "could not configure debugger-on-panic policy"
-	DEBUGGER_ON_PANIC=$(bhyve-lab vm ssh "${VM}" -i "${IDENTITY}" -- \
+	DEBUGGER_ON_PANIC=$(vmlab vm ssh "${VM}" -i "${IDENTITY}" -- \
 	    /sbin/sysctl -n debug.debugger_on_panic) || \
 	    fail "could not read debugger-on-panic policy"
 	write_receipt
@@ -226,7 +226,7 @@ deploy_driver()
 	echo "Monitor in another terminal:"
 	echo "  $0 watch --name ${VM}"
 	echo "The sample test that opens the driver is:"
-	echo "  bhyve-lab vm ssh ${VM} -i ${IDENTITY} -- /bin/dd if=/dev/panic_open of=/dev/null bs=1 count=1"
+	echo "  vmlab vm ssh ${VM} -i ${IDENTITY} -- /bin/dd if=/dev/panic_open of=/dev/null bs=1 count=1"
 }
 
 panic_notice()
@@ -236,7 +236,7 @@ panic_notice()
 	echo "Serial capture is still active. Do not restart or clean the VM." >&2
 	if [ "${DEBUGGER_ON_PANIC}" = 1 ]; then
 		echo "DDB was requested. Attach now with:" >&2
-		echo "  bhyve-lab vm console ${VM}" >&2
+		echo "  vmlab vm console ${VM}" >&2
 		echo "At the db> prompt, inspect first; run 'dump' before 'reset' or 'reboot'." >&2
 	else
 		echo "The guest is configured to dump automatically." >&2
@@ -253,9 +253,9 @@ watch_driver()
 	echo "Watching ${VM} for build ${BUILD_ID}; press Ctrl-C to stop watching."
 	panic_seen=false
 	while :; do
-		status=$(bhyve-lab --json run status "${VM}") || fail "could not read VM status"
+		status=$(vmlab --json run status "${VM}") || fail "could not read VM status"
 		phase=$(printf '%s\n' "${status}" | json_string phase)
-		logs=$(bhyve-lab --json vm logs "${VM}" --lines 1000) || \
+		logs=$(vmlab --json vm logs "${VM}" --lines 1000) || \
 		    fail "could not read serial logs"
 		if printf '%s\n' "${logs}" | grep -F "panic:" | \
 		    grep -F "build=${BUILD_ID}" >/dev/null; then
@@ -286,10 +286,10 @@ watch_driver()
 recover_driver()
 {
 	load_receipt
-	status=$(bhyve-lab --json run status "${VM}") || fail "could not read VM status"
+	status=$(vmlab --json run status "${VM}") || fail "could not read VM status"
 	phase=$(printf '%s\n' "${status}" | json_string phase)
 	[ "${phase}" = stopped ] || fail "VM must be stopped before dump collection"
-	logs=$(bhyve-lab --json vm logs "${VM}" --lines 1000) || fail "could not read logs"
+	logs=$(vmlab --json vm logs "${VM}" --lines 1000) || fail "could not read logs"
 	printf '%s\n' "${logs}" | grep -F "panic:" | \
 	    grep -F "build=${BUILD_ID}" >/dev/null || \
 	    fail "serial log does not identify deployed build ${BUILD_ID}"
@@ -297,14 +297,14 @@ recover_driver()
 	    fail "serial log does not contain 'Dump complete'"
 
 	echo "Extracting the completed dump into host artifacts..."
-	collection=$(bhyve-lab --json run collect "${VM}") || fail "dump collection failed"
+	collection=$(vmlab --json run collect "${VM}") || fail "dump collection failed"
 	ARTIFACT_DIR=$(printf '%s\n' "${collection}" | json_string data)
 	[ -n "${ARTIFACT_DIR}" ] || fail "collection response had no artifact path"
-	bhyve-lab vm start "${VM}" >/dev/null || fail "VM restart failed"
+	vmlab vm start "${VM}" >/dev/null || fail "VM restart failed"
 	wait_for_ssh || fail "rebooted guest did not become reachable"
 
 	echo "Analyzing with the matching module symbols..."
-	analysis=$(bhyve-lab --json run analyze "${VM}" \
+	analysis=$(vmlab --json run analyze "${VM}" \
 	    --module "${STAGED_MODULE}") || fail "kgdb analysis failed"
 	REPORT=$(printf '%s\n' "${analysis}" | json_string data)
 	[ -n "${REPORT}" ] || fail "analysis response had no report path"
@@ -332,9 +332,9 @@ run_demo()
 		esac
 	fi
 	echo "Syncing the guest filesystem, then intentionally opening the device..."
-	bhyve-lab vm ssh "${VM}" -i "${IDENTITY}" -- /bin/sync >/dev/null || \
+	vmlab vm ssh "${VM}" -i "${IDENTITY}" -- /bin/sync >/dev/null || \
 	    fail "guest sync failed"
-	bhyve-lab vm ssh "${VM}" -i "${IDENTITY}" -- \
+	vmlab vm ssh "${VM}" -i "${IDENTITY}" -- \
 	    /bin/dd if=/dev/panic_open of=/dev/null bs=1 count=1 >/dev/null 2>&1 || true
 	watch_driver
 	recover_driver

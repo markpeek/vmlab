@@ -36,7 +36,7 @@ separate gate; implementation does not imply that native acceptance has passed.
 - Socket requests/responses require `version: 1`.
 - Durable JSON objects require `schema_version: 1`. The argv record is an object
   with an `args` array. Missing/unsupported schemas are rejected without rewrite.
-- Default state/runtime/ZFS roots use `bhyve-lab-go`.
+- Default state/runtime/ZFS roots use `vmlab`.
 - `helper_root` supports a staged installation and defaults to `/usr/local/libexec`.
 - Omitted artifact roots are derived from the configured state root.
 - Guest filesystem writes are confined with `os.Root`. Slow console clients are
@@ -51,7 +51,7 @@ created raw files, md devices, GPT, and a small UFS filesystem. It needs no
 bootable image, kernel build, SSH key, ZFS pool, or running VM. It tests real
 import, copying, offline kernel/config preparation, remounting, detach, and
 storage cleanup. Set `TMPDIR` to an existing UFS directory to choose the backing
-filesystem. Failures retain the printed `blg-storage-native-*` evidence directory;
+filesystem. Failures retain the printed `vmlab-storage-native-*` evidence directory;
 reconcile any reported mount/device cleanup failure before removing that evidence.
 
 The test is excluded from ordinary `make test` and `make ci`. Compile it without
@@ -65,7 +65,7 @@ go test -tags=lab ./internal/controller -run '^$'
 
 Use a dedicated FreeBSD/amd64 host with no existing VMs or independent controller.
 Separate durable roots alone do not coordinate global tap/nmdm allocation.
-Configure a dedicated dataset ending in `/bhyve-lab-go-test` with no existing
+Configure a dedicated dataset ending in `/vmlab-test` with no existing
 acceptance resources, or select file storage using a new directory as below.
 The test uses `host init --confirm` to create that namespace
 before doctor runs. This operation can only create the daemon-configured root.
@@ -77,12 +77,12 @@ and a dedicated SSH key pair. Only the public key enters daemon configuration.
 No passthrough is used. Set the following variables explicitly:
 
 ```sh
-sudo env BHYVE_LAB_ENABLE=1 \
-  BHYVE_LAB_TEST_ZFS_ROOT=tank/bhyve-lab-go-test \
-  BHYVE_LAB_TEST_IMAGE=/approved/base.raw \
-  BHYVE_LAB_TEST_SYMBOLS=/approved/matching-kernel \
-  BHYVE_LAB_TEST_IDENTITY=/path/to/private-key \
-  BHYVE_LAB_TEST_PUBLIC_KEY=/path/to/private-key.pub \
+sudo env VMLAB_ENABLE=1 \
+  VMLAB_TEST_ZFS_ROOT=tank/vmlab-test \
+  VMLAB_TEST_IMAGE=/approved/base.raw \
+  VMLAB_TEST_SYMBOLS=/approved/matching-kernel \
+  VMLAB_TEST_IDENTITY=/path/to/private-key \
+  VMLAB_TEST_PUBLIC_KEY=/path/to/private-key.pub \
   make test-lab
 ```
 
@@ -90,13 +90,13 @@ For a UFS-only host, replace the ZFS-root variable with the file backend and a
 new absolute directory on UFS. The directory must not already exist:
 
 ```sh
-sudo env BHYVE_LAB_ENABLE=1 \
-  BHYVE_LAB_TEST_STORAGE_BACKEND=file \
-  BHYVE_LAB_TEST_STORAGE_ROOT=/var/tmp/bhyve-lab-go-test \
-  BHYVE_LAB_TEST_IMAGE=/approved/base.raw \
-  BHYVE_LAB_TEST_SYMBOLS=/approved/matching-kernel \
-  BHYVE_LAB_TEST_IDENTITY=/path/to/private-key \
-  BHYVE_LAB_TEST_PUBLIC_KEY=/path/to/private-key.pub \
+sudo env VMLAB_ENABLE=1 \
+  VMLAB_TEST_STORAGE_BACKEND=file \
+  VMLAB_TEST_STORAGE_ROOT=/var/tmp/vmlab-test \
+  VMLAB_TEST_IMAGE=/approved/base.raw \
+  VMLAB_TEST_SYMBOLS=/approved/matching-kernel \
+  VMLAB_TEST_IDENTITY=/path/to/private-key \
+  VMLAB_TEST_PUBLIC_KEY=/path/to/private-key.pub \
   make test-lab
 ```
 
@@ -106,14 +106,14 @@ kgdb for each backend. A completed file-backend collection also retains a full
 raw dump copy in the returned artifact directory.
 
 The test runs a staged daemon/helper set (or installed binaries when
-`BHYVE_LAB_TEST_INSTALLED=1`), initializes its configured namespace, requires
+`VMLAB_TEST_INSTALLED=1`), initializes its configured namespace, requires
 doctor to pass, and verifies boot, live counters, SSH/SCP, 9P, serial forwarding,
 reset, stop/start and cleanup.
 Failures retain the VM and all evidence for inspection; do not automatically
-rerun or delete evidence. Logs and artifacts remain in the printed `/tmp/blg-native-*`
+rerun or delete evidence. Logs and artifacts remain in the printed `/tmp/vmlab-native-*`
 directory. The fixture symbol registration remains there for inspection.
 
-Add `BHYVE_LAB_PANIC=1` only to explicitly select an intentional guest panic,
+Add `VMLAB_PANIC=1` only to explicitly select an intentional guest panic,
 completed dump, collection and kgdb analysis. Ordinary acceptance never panics a
 guest. The panic case configures automatic dumping, rather than entering DDB.
 The raw-terminal detach/restoration paths are also covered by ordinary tests

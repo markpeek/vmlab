@@ -27,7 +27,7 @@ running tests:
 For this sample, the test that exposes the bug is simply an open:
 
 ```text
-bhyve-lab vm ssh panic-open-lab -i "$HOME/.ssh/bhyve-lab" -- \
+vmlab vm ssh panic-open-lab -i "$HOME/.ssh/vmlab" -- \
   /bin/dd if=/dev/panic_open of=/dev/null bs=1 count=1
 ```
 
@@ -57,7 +57,7 @@ To stop in DDB on a panic, deploy with:
 When the watcher reports the panic, attach through the console broker:
 
 ```text
-bhyve-lab vm console panic-open-lab
+vmlab vm console panic-open-lab
 ```
 
 Inspect state at `db>`, then run `dump` before `reset` or `reboot`. Do not run
@@ -91,7 +91,7 @@ recovers. Use `demo --yes` only for intentional unattended crash validation.
 The default VM is `panic-open-lab`, using template `freebsd-15-ufs`, symbol set
 `generic-15`, kernel build directory
 `/usr/obj/usr/src/amd64.amd64/sys/GENERIC`, and SSH identity
-`$HOME/.ssh/bhyve-lab`. Use `--help` for overrides.
+`$HOME/.ssh/vmlab`. Use `--help` for overrides.
 
 Each deploy stages the loadable module and detached debug file under the
 controller's allowed import root by module SHA-256. A small per-VM receipt
@@ -105,8 +105,8 @@ leave evidence untouched.
 The host import directory must be writable by trusted lab users:
 
 ```text
-sudo install -d -o root -g bhyvelab -m 2770 \
-  /var/tmp/bhyve-lab-imports
+sudo install -d -o root -g vmlab -m 2770 \
+  /var/tmp/vmlab-imports
 ```
 
 The kernel build must match the registered guest kernel.

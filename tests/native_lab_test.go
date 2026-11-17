@@ -1,4 +1,4 @@
-//go:build lab && freebsd && amd64 && cgo
+//go:build lab && amd64 && (linux || (freebsd && cgo))
 
 package tests
 
@@ -12,6 +12,7 @@ import (
 	"os/exec"
 	"os/user"
 	"path/filepath"
+	"runtime"
 	"strconv"
 	"strings"
 	"testing"
@@ -54,9 +55,21 @@ func TestNativeLab(t *testing.T) {
 	default:
 		t.Fatal("storage backend must be zfs or file")
 	}
+	guestOS := os.Getenv("VMLAB_TEST_GUEST_OS")
+	if guestOS == "" {
+		guestOS = model.FreeBSD
+	}
+	rootDevice := os.Getenv("VMLAB_TEST_ROOT_DEVICE")
+	switch {
+	case guestOS == model.Linux && rootDevice == "":
+		t.Fatal("Linux guests need VMLAB_TEST_ROOT_DEVICE, such as /dev/vda1")
+	case guestOS != model.Linux && guestOS != model.FreeBSD:
+		t.Fatal("guest OS must be freebsd or linux")
+	}
+	hypervisor := config.DefaultHypervisor()
 	// Independent controllers cannot coordinate global tap/nmdm allocation.
 	// Require the documented dedicated host instead of touching an existing VM.
-	if entries, e := os.ReadDir("/dev/vmm"); e == nil && len(entries) > 0 {
+	if entries, e := os.ReadDir("/dev/vmm"); runtime.GOOS == "freebsd" && e == nil && len(entries) > 0 {
 		t.Fatal("native acceptance requires a host without existing VMs")
 	}
 	image := os.Getenv("VMLAB_TEST_IMAGE")
@@ -175,8 +188,12 @@ func TestNativeLab(t *testing.T) {
 	must("host", "init", "--confirm")
 	must("host", "doctor")
 	t.Log("host doctor passed; importing template and symbols")
-	must("template", "import", "acceptance-base", image)
-	must("symbols", "register", "acceptance-debug", symbols, "--kind", "host-build")
+	importArgs := []string{"template", "import", "acceptance-base", image, "--guest-os", guestOS}
+	if rootDevice != "" {
+		importArgs = append(importArgs, "--root-device", rootDevice)
+	}
+	must(importArgs...)
+	must("symbols", "register", "acceptance-debug", symbols, "--kind", "host-build", "--guest-os", guestOS)
 	name := "go-acceptance"
 	must("vm", "create", name, "--template", "acceptance-base", "--symbols", "acceptance-debug", "--disposable", "--share-9p")
 	must("vm", "start", name)
@@ -215,7 +232,11 @@ func TestNativeLab(t *testing.T) {
 	if e != nil || string(returned) != "go acceptance transfer\n" {
 		t.Fatal("transfer mismatch", e)
 	}
-	if b, e := remote("/bin/sh", "-c", "'kldload p9fs 2>/dev/null || true; kldload virtio_p9fs 2>/dev/null || true; mkdir -p /mnt/labshare; mount -t p9fs labshare /mnt/labshare; echo shared > /mnt/labshare/go-test'"); e != nil {
+	mount9p := "'kldload p9fs 2>/dev/null || true; kldload virtio_p9fs 2>/dev/null || true; mkdir -p /mnt/labshare; mount -t p9fs labshare /mnt/labshare; echo shared > /mnt/labshare/go-test'"
+	if guestOS == model.Linux {
+		mount9p = "'modprobe 9pnet_virtio 2>/dev/null || true; mkdir -p /mnt/labshare; mount -t 9p -o trans=virtio,version=9p2000.L labshare /mnt/labshare; echo shared > /mnt/labshare/go-test'"
+	}
+	if b, e := remote("/bin/sh", "-c", mount9p); e != nil {
 		t.Fatalf("9P: %s %v", b, e)
 	}
 	shared, e := os.ReadFile(filepath.Join(cfg.StateRoot, "shares", name, "go-test"))
@@ -234,8 +255,13 @@ func TestNativeLab(t *testing.T) {
 	must("vm", "logs", name, "--lines", "20")
 	t.Log("SSH/SCP, counters, 9P and console passed; exercising reset")
 	must("vm", "reset", name)
-	resetStopped := false
-	for i := 0; i < 100; i++ {
+	resetStopped := hypervisor == config.QEMU
+	// A QEMU reset restarts the guest in place; a bhyve reset ends the VM.
+	if hypervisor == config.QEMU {
+		waitSSH()
+		must("vm", "stop", name)
+	}
+	for i := 0; i < 100 && !resetStopped; i++ {
 		status := must("vm", "status", name)
 		var vm model.VM
 		if e = json.Unmarshal(status.Data, &vm); e != nil {
@@ -261,11 +287,16 @@ func TestNativeLab(t *testing.T) {
 	t.Log("reset and stop/start passed")
 	if os.Getenv("VMLAB_PANIC") == "1" {
 		t.Log("triggering explicitly enabled panic and waiting for completed dump")
-		if b, e := remote("/sbin/sysctl", "debug.debugger_on_panic=0"); e != nil {
-			t.Fatalf("panic policy: %s %v", b, e)
+		if guestOS == model.Linux {
+			_, _ = remote("/bin/sync")
+			_, _ = remote("/bin/sh", "-c", "'echo 1 > /proc/sys/kernel/sysrq; echo c > /proc/sysrq-trigger'")
+		} else {
+			if b, e := remote("/sbin/sysctl", "debug.debugger_on_panic=0"); e != nil {
+				t.Fatalf("panic policy: %s %v", b, e)
+			}
+			_, _ = remote("/bin/sync")
+			_, _ = remote("/sbin/sysctl", "debug.kdb.panic=1")
 		}
-		_, _ = remote("/bin/sync")
-		_, _ = remote("/sbin/sysctl", "debug.kdb.panic=1")
 		dumped := false
 		for i := 0; i < 180; i++ {
 			logs := must("vm", "logs", name, "--lines", "1000")
@@ -274,7 +305,14 @@ func TestNativeLab(t *testing.T) {
 			if e = json.Unmarshal(status.Data, &vm); e != nil {
 				t.Fatal(e)
 			}
-			if bytes.Contains(logs.Data, []byte("Dump complete")) && vm.Phase == model.Stopped {
+			// Guest memory is collected from the paused guest; the other
+			// methods wait for the guest to finish its dump and stop.
+			if vm.DumpMethodName() == model.DumpGuestMemory && vm.GuestState == "guest-panicked" {
+				dumped = true
+				break
+			}
+			finished := bytes.Contains(logs.Data, []byte("Dump complete")) || guestOS == model.Linux
+			if finished && vm.Phase == model.Stopped {
 				dumped = true
 				break
 			}
@@ -291,7 +329,7 @@ func TestNativeLab(t *testing.T) {
 			t.Fatal(e)
 		}
 		b, e := os.ReadFile(report)
-		if e != nil || !bytes.Contains(b, []byte("panic")) {
+		if e != nil || !bytes.Contains(bytes.ToLower(b), []byte("panic")) {
 			t.Fatal("analysis did not report panic", e)
 		}
 	} else {

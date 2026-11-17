@@ -1,4 +1,4 @@
-# FreeBSD bhyve Kernel Debugging
+# FreeBSD Guest Kernel Debugging
 
 ## Choose the evidence path
 
@@ -7,18 +7,21 @@ healthy. A panic is not implied by deployment. Expect the SSH connection to
 disappear if a test panics the guest.
 
 Use serial capture for boot progress, panic text, and interactive DDB. The lab
-connects bhyve COM1 to an nmdm pair. One broker exclusively owns the host end,
-continuously records it, and multiplexes a single interactive client without
-splitting serial bytes between readers.
+connects the guest's COM1 to an nmdm pair on bhyve, or to a broker-owned
+socket on QEMU. One broker exclusively owns the host end, continuously records
+it, and multiplexes a single interactive client without splitting serial bytes
+between readers.
 
 Use the dedicated guest dump disk for postmortem analysis. It remains separate
 from the system disk and driver-under-test storage. The guest configures
-`dumpdev=/dev/vtbd1`; collection preserves a ZFS snapshot or raw dump copy before `savecore` touches
-the dump header.
+`dumpdev=/dev/vtbd1` on both hypervisors. Collection preserves a ZFS
+snapshot or raw dump copy before the dump header is touched. On FreeBSD hosts
+it extracts with `savecore`; on Linux hosts it uses a built-in
+savecore-compatible reader.
 
-Use bhyve's `-G` server only for live debugging that truly needs pause,
-register/memory access, or breakpoints. It is not a complete FreeBSD kernel
-debugger transport:
+Use the gdb stub (`--gdb-port`) only for live debugging that truly needs
+pause, register/memory access, or breakpoints. QEMU's gdbstub is complete.
+bhyve's `-G` server is not a complete FreeBSD kernel debugger transport:
 
 - one debugger may attach;
 - only general-purpose registers are available;
@@ -33,7 +36,7 @@ debugger transport:
    GDB endpoint, and a dump. Do not automatically reboot or collect while the
    user may need the live debugger.
 3. If using DDB, inspect state and run `dump`; wait for `Dump complete` before
-   rebooting. Record the serial lines and bhyve exit condition.
+   rebooting. Record the serial lines and the VM's `exit_reason`.
 4. Collect before starting another attempt only after the dump is complete and
    the VM is stopped.
 5. Verify `collection.json` reports successful extraction, verification, and
@@ -43,11 +46,13 @@ debugger transport:
 7. Read `kgdb.txt`: panic string, selected/current thread, all threads, then
    full backtraces.
 8. For an out-of-tree driver, analyze with `--module DRIVER.ko` so its copied,
-   hashed `.ko`/`.ko.debug` pair is loaded before the backtrace.
+   hashed `.ko`/`.ko.debug` pair is loaded before the backtrace. On a Linux
+   host without a FreeBSD `kgdb`, report the run directory for offline
+   analysis instead.
 9. Identify the earliest driver-owned frame above trap/panic machinery. Check
    other threads for lock, interrupt, taskqueue, or teardown context.
-10. If symbols are missing or frames are corrupt, report the analysis as
-   inconclusive and retain all raw artifacts.
+10. If symbols are missing, frames are corrupt, or `conclusive` is false,
+   report the analysis as inconclusive and retain all raw artifacts.
 
 ## Manual-page constraints
 

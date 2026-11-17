@@ -8,7 +8,12 @@ case "${VMLAB_TEST_STORAGE_BACKEND:-zfs}" in
  file) : "${VMLAB_TEST_STORAGE_ROOT:?Set a new absolute directory ending in /vmlab-test}" ;;
  *) echo 'Storage backend must be zfs or file' >&2; exit 1 ;;
 esac
-: "${VMLAB_TEST_IMAGE:?Set the approved GPT/UFS raw image}"
+case "${VMLAB_TEST_GUEST_OS:-freebsd}" in
+ freebsd) ;;
+ linux) : "${VMLAB_TEST_ROOT_DEVICE:?Set the Linux template root= device, such as /dev/vda1}" ;;
+ *) echo 'Guest OS must be freebsd or linux' >&2; exit 1 ;;
+esac
+: "${VMLAB_TEST_IMAGE:?Set the approved raw image (GPT/UFS FreeBSD or cloud-init Linux)}"
 : "${VMLAB_TEST_SYMBOLS:?Set the matching kernel and symbol directory}"
 : "${VMLAB_TEST_IDENTITY:?Set the client SSH private-key path}"
 : "${VMLAB_TEST_PUBLIC_KEY:?Set its public-key path}"

@@ -109,3 +109,53 @@ func TestPrepareSocket(t *testing.T) {
 		t.Fatal("accepted relative path")
 	}
 }
+func TestTightenTreeRemovesGroupWrite(t *testing.T) {
+	top := t.TempDir()
+	if e := os.Chmod(top, os.ModeSetgid|0770); e != nil {
+		t.Fatal(e)
+	}
+	paths := map[string]os.FileMode{"vms": 0770, "vms/old.json": 0660, "shares": 0700, "shares/guest": 0777}
+	for _, p := range []string{"vms", "shares", "shares/guest"} {
+		if e := os.Mkdir(filepath.Join(top, p), 0700); e != nil {
+			t.Fatal(e)
+		}
+	}
+	if e := os.WriteFile(filepath.Join(top, "vms/old.json"), []byte("{}"), 0600); e != nil {
+		t.Fatal(e)
+	}
+	for p, m := range paths {
+		if e := os.Chmod(filepath.Join(top, p), m); e != nil {
+			t.Fatal(e)
+		}
+	}
+	outside := filepath.Join(t.TempDir(), "outside")
+	if e := os.WriteFile(outside, nil, 0600); e != nil {
+		t.Fatal(e)
+	}
+	if e := os.Chmod(outside, 0666); e != nil {
+		t.Fatal(e)
+	}
+	if e := os.Symlink(outside, filepath.Join(top, "vms/link")); e != nil {
+		t.Fatal(e)
+	}
+	listener, e := net.Listen("unix", filepath.Join(top, "console.sock"))
+	if e != nil {
+		t.Fatal(e)
+	}
+	defer func() { _ = listener.Close() }()
+	if e = os.Chmod(filepath.Join(top, "console.sock"), 0660); e != nil {
+		t.Fatal(e)
+	}
+	if e = tightenTree(top, filepath.Join(top, "shares")); e != nil {
+		t.Fatal(e)
+	}
+	for p, want := range map[string]os.FileMode{".": os.ModeSetgid | 0750, "vms": 0750, "vms/old.json": 0640, "shares/guest": 0777, "console.sock": 0660} {
+		info, e := os.Lstat(filepath.Join(top, p))
+		if e != nil || info.Mode()&(os.ModePerm|os.ModeSetgid) != want {
+			t.Fatal(p, info.Mode(), e)
+		}
+	}
+	if info, _ := os.Stat(outside); info.Mode().Perm() != 0666 {
+		t.Fatal("followed a symlink out of the tree", info.Mode())
+	}
+}

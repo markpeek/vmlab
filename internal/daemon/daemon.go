@@ -75,6 +75,12 @@ func Run(ctx context.Context, cfg config.Config) error {
 			return e
 		}
 	}
+	// Guests own the contents of their 9P shares.
+	for _, p := range []string{cfg.StateRoot, cfg.ArtifactRoot, cfg.RuntimeRoot()} {
+		if e = tightenTree(p, filepath.Join(cfg.StateRoot, "shares")); e != nil {
+			return e
+		}
+	}
 	if e = PrepareSocket(cfg.SocketPath); e != nil {
 		return e
 	}

@@ -100,6 +100,10 @@ The root daemon:
 - creates state, artifact, and runtime directories with set-group-ID mode
   `2750`, so the lab group can read and traverse them but never plant or
   rename entries that root-owned helpers later open;
+- at startup, removes group and other write access left beneath those
+  directories by earlier releases and takes ownership of entries a lab user
+  created, without following symlinks, entering 9P shares, or crossing into
+  a mounted guest;
 - binds the control socket with group read/write permission;
 - accepts one newline-terminated JSON request per connection;
 - serializes controller mutations behind an internal lock;

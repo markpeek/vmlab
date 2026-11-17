@@ -64,10 +64,17 @@ func Read(path string, value any) error {
 	if e = json.Unmarshal(b, &v); e != nil {
 		return e
 	}
-	if v.SchemaVersion != model.SchemaVersion {
+	if v.SchemaVersion < model.MinSchemaVersion || v.SchemaVersion > model.SchemaVersion {
 		return fmt.Errorf("unsupported schema version %d at %s", v.SchemaVersion, path)
 	}
-	return json.Unmarshal(b, value)
+	if e = json.Unmarshal(b, value); e != nil {
+		return e
+	}
+	// Older records are read through field defaults and rewritten as current.
+	if u, ok := value.(interface{ UpgradeRecord() }); ok && v.SchemaVersion != model.SchemaVersion {
+		u.UpgradeRecord()
+	}
+	return nil
 }
 func List[T any](dir string) ([]T, error) {
 	out := []T{}

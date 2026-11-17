@@ -6,24 +6,129 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
+	"regexp"
+	"slices"
 	"strings"
 
 	"vmlab/internal/config"
 	"vmlab/internal/model"
+	"vmlab/internal/protocol"
 	"vmlab/internal/store"
 )
 
-func (c *Controller) prepareGuest(v model.VM) error {
+const sshdSettings = "PermitRootLogin prohibit-password\nPubkeyAuthentication yes"
+
+// freebsdRCConf is the managed rc.conf block for a FreeBSD guest.
+func (c *Controller) freebsdRCConf(v model.VM) string {
+	_, prefix, _ := strings.Cut(c.Config.LabCIDR, "/")
+	return fmt.Sprintf("hostname=\"%s\"\nifconfig_vtnet0=\"inet %s/%s\"\nsshd_enable=\"YES\"\ndumpdev=\"/dev/vtbd1\"", v.Name, v.Address, prefix)
+}
+
+// authorizedKey reads the configured public key, refusing anything that is
+// not exactly one public key line.
+func (c *Controller) authorizedKey() (string, error) {
+	b, e := os.ReadFile(c.Config.SSHAuthorizedKey)
+	if e != nil {
+		return "", e
+	}
+	key := strings.TrimSpace(string(b))
+	if key == "" || strings.ContainsAny(key, "\x00\r\n") || strings.Contains(string(b), "PRIVATE KEY") {
+		return "", fmt.Errorf("ssh_authorized_key must contain exactly one public key")
+	}
+	return key, nil
+}
+
+// guest holds the guest decisions made when a VM is created.
+type guest struct{ os, provisioning, dumpMethod string }
+
+var kernelArgsRE = regexp.MustCompile(`^[A-Za-z0-9_.,:=/+@-]+( [A-Za-z0-9_.,:=/+@-]+)*$`)
+
+func (c *Controller) guestSettings(r protocol.Request, t model.Template, s model.SymbolSet) (guest, error) {
+	g := guest{os: t.GuestOS(), provisioning: defaultProvisioning(c.Config.Hypervisor, t.GuestOS())}
+	methods := dumpMethods(c.Config.Hypervisor, g.os)
+	g.dumpMethod = methods[0]
+	if r.DumpMethod != "" {
+		if !slices.Contains(methods, r.DumpMethod) {
+			return g, fmt.Errorf("dump method %s is not available for %s guests on %s; use one of %s", r.DumpMethod, g.os, c.Config.Hypervisor, strings.Join(methods, ", "))
+		}
+		g.dumpMethod = r.DumpMethod
+	}
+	if r.KernelArgs != "" && g.os != model.Linux {
+		return g, fmt.Errorf("kernel arguments apply only to Linux guests")
+	}
+	if g.os == model.Linux && t.RootDevice == "" {
+		return g, fmt.Errorf("Linux template %s has no root device; import it with --root-device", t.Name)
+	}
+	return g, validateKernelArgs(r.KernelArgs)
+}
+
+func validateKernelArgs(s string) error {
+	if s != "" && (len(s) > 512 || !kernelArgsRE.MatchString(s)) {
+		return fmt.Errorf("kernel arguments must be space-separated words of letters, digits and _.,:=/+@-")
+	}
+	return nil
+}
+
+// validateGuest re-checks guest decisions read from VM state.
+func validateGuest(v model.VM) error {
+	if !slices.Contains([]string{model.FreeBSD, model.Linux}, v.GuestOS()) {
+		return fmt.Errorf("invalid guest OS %q", v.GuestOS())
+	}
+	if !slices.Contains([]string{config.Bhyve, config.QEMU}, v.Hypervisor()) {
+		return fmt.Errorf("invalid hypervisor %q", v.Hypervisor())
+	}
+	if !slices.Contains(dumpMethods(v.Hypervisor(), v.GuestOS()), v.DumpMethodName()) {
+		return fmt.Errorf("invalid dump method %q", v.DumpMethodName())
+	}
+	switch v.Provisioning() {
+	case model.ProvisionMount:
+		if v.Hypervisor() != config.Bhyve || v.GuestOS() != model.FreeBSD {
+			return fmt.Errorf("mount provisioning needs a FreeBSD guest on a FreeBSD host")
+		}
+	case model.ProvisionSeed:
+	default:
+		return fmt.Errorf("invalid provisioning %q", v.Provisioning())
+	}
+	if v.MAC != "" && !macRE.MatchString(v.MAC) {
+		return fmt.Errorf("invalid MAC address")
+	}
+	if v.RootDevice != "" && !rootDeviceRE.MatchString(v.RootDevice) {
+		return fmt.Errorf("invalid root device")
+	}
+	return validateKernelArgs(v.KernelArgs)
+}
+
+var macRE = regexp.MustCompile(`^02:76:6d:00:[0-9a-f]{2}:[0-9a-f]{2}$`)
+var rootDeviceRE = regexp.MustCompile(`^[A-Za-z0-9_./:=-]{1,128}$`)
+
+// macFor derives a stable, locally administered MAC address from the tap
+// unit, which is unique among lab VMs. The guest's network configuration
+// matches it, so interface names do not matter.
+func macFor(tap uint16) string {
+	return fmt.Sprintf("02:76:6d:00:%02x:%02x", tap>>8, tap&0xff)
+}
+
+// prepareGuest configures the guest before boot. Mount mode edits the
+// FreeBSD root directly; seed mode regenerates the seed and payload disks.
+func (c *Controller) prepareGuest(v model.VM) (model.VM, error) {
+	if v.Provisioning() == model.ProvisionSeed {
+		v, e := c.writeSeeds(v)
+		if e != nil {
+			return v, e
+		}
+		return v, c.save(v)
+	}
 	if c.Config.DryRun {
-		return nil
+		return v, nil
 	}
 	if v.StorageBackend == "file" {
-		return c.withImage(v.Disk, filepath.Join(c.runtime(v.Name), "mount"), func(device string) error {
-			v.Disk = device
-			return c.prepareGuestDevice(v)
+		return v, c.withImage(v.Disk, filepath.Join(c.runtime(v.Name), "mount"), func(device string) error {
+			prepared := v
+			prepared.Disk = device
+			return c.prepareGuestDevice(prepared)
 		})
 	}
-	return c.prepareGuestDevice(v)
+	return v, c.prepareGuestDevice(v)
 }
 
 func (c *Controller) prepareGuestDevice(v model.VM) error {
@@ -31,7 +136,7 @@ func (c *Controller) prepareGuestDevice(v model.VM) error {
 	if e := store.Read(c.path("symbols", v.Symbols), &symbols); e != nil {
 		return e
 	}
-	partitions, e := c.run("/sbin/gpart", "show", "-p", v.Disk)
+	partitions, e := c.run(gpart, "show", "-p", v.Disk)
 	if e != nil {
 		return e
 	}
@@ -51,11 +156,11 @@ func (c *Controller) prepareGuestDevice(v model.VM) error {
 	if info, e := os.Lstat(mountpoint); e != nil || !info.IsDir() {
 		return fmt.Errorf("guest mount point %s is not a directory", mountpoint)
 	}
-	if _, e = c.run("/sbin/mount", "-t", "ufs", "/dev/"+partition, mountpoint); e != nil {
+	if e = c.host.mount(c.host.fsType("ufs"), "/dev/"+partition, mountpoint, false); e != nil {
 		return e
 	}
 	configErr := c.configureGuest(v, symbols, mountpoint)
-	_, unmountErr := c.run("/sbin/umount", mountpoint)
+	unmountErr := c.host.unmount(mountpoint)
 	return errors.Join(configErr, unmountErr)
 }
 
@@ -79,12 +184,11 @@ func (c *Controller) configureGuest(v model.VM, symbols model.SymbolSet, path st
 		}
 		return string(b), e
 	}
-	_, prefix, _ := strings.Cut(c.Config.LabCIDR, "/")
 	existing, e := readOptional("etc/rc.conf")
 	if e != nil {
 		return e
 	}
-	body := fmt.Sprintf("hostname=\"%s\"\nifconfig_vtnet0=\"inet %s/%s\"\nsshd_enable=\"YES\"\ndumpdev=\"/dev/vtbd1\"", v.Name, v.Address, prefix)
+	body := c.freebsdRCConf(v)
 	if e = root.WriteFile("etc/rc.conf", []byte(managedBlock(existing, body, false)), 0644); e != nil {
 		return e
 	}
@@ -118,13 +222,9 @@ func (c *Controller) configureGuest(v model.VM, symbols model.SymbolSet, path st
 		}
 	}
 	if c.Config.SSHAuthorizedKey != "" {
-		b, e := os.ReadFile(c.Config.SSHAuthorizedKey)
+		key, e := c.authorizedKey()
 		if e != nil {
 			return e
-		}
-		key := strings.TrimSpace(string(b))
-		if key == "" || strings.ContainsAny(key, "\x00\r\n") || strings.Contains(string(b), "PRIVATE KEY") {
-			return fmt.Errorf("ssh_authorized_key must contain exactly one public key")
 		}
 		if e = root.MkdirAll("root/.ssh", 0700); e != nil {
 			return e
@@ -138,11 +238,11 @@ func (c *Controller) configureGuest(v model.VM, symbols model.SymbolSet, path st
 		if e = root.Chmod("root/.ssh/authorized_keys", 0600); e != nil {
 			return e
 		}
-		b, e = root.ReadFile("etc/ssh/sshd_config")
+		b, e := root.ReadFile("etc/ssh/sshd_config")
 		if e != nil {
 			return e
 		}
-		if e = root.WriteFile("etc/ssh/sshd_config", []byte(managedBlock(string(b), "PermitRootLogin prohibit-password\nPubkeyAuthentication yes", true)), fs.FileMode(0644)); e != nil {
+		if e = root.WriteFile("etc/ssh/sshd_config", []byte(managedBlock(string(b), sshdSettings, true)), fs.FileMode(0644)); e != nil {
 			return e
 		}
 	}

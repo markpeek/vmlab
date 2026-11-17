@@ -20,13 +20,6 @@ import (
 )
 
 const (
-	zfs               = "/sbin/zfs"
-	bhyve             = "/usr/sbin/bhyve"
-	bhyvectl          = "/usr/sbin/bhyvectl"
-	daemonProgram     = "/usr/sbin/daemon"
-	savecore          = "/sbin/savecore"
-	kgdb              = "/usr/local/bin/kgdb"
-	ifconfig          = "/sbin/ifconfig"
 	supervisorProgram = "/usr/local/libexec/vmlab-supervise"
 	consoleProgram    = "/usr/local/libexec/vmlab-console"
 )
@@ -58,6 +51,7 @@ type Controller struct {
 	Processes  Processes
 	Statistics Statistics
 	Clock      Clock
+	host       host
 	mu         sync.Mutex
 	ctx        context.Context
 }
@@ -76,7 +70,12 @@ func New(cfg config.Config, r runner.Runner) (*Controller, error) {
 		}
 	}
 	c := &Controller{Config: cfg, Runner: r, Statistics: nativeStats{}, Clock: realClock{}, ctx: context.Background()}
-	c.Processes = hostProcesses{r}
+	c.host = newHost(c)
+	if cfg.Hypervisor == config.QEMU {
+		c.Processes = procProcesses{root: "/proc"}
+	} else {
+		c.Processes = procstatProcesses{r}
+	}
 	return c, nil
 }
 func (c *Controller) Handle(ctx context.Context, r protocol.Request) protocol.Response {
@@ -96,9 +95,8 @@ func (c *Controller) Handle(ctx context.Context, r protocol.Request) protocol.Re
 		return protocol.Failure(e)
 	}
 	if r.Operation == "host_doctor" {
-		checks := data.([]protocol.DoctorCheck)
 		ok := true
-		for _, check := range checks {
+		for _, check := range data.(protocol.Doctor).Checks {
 			ok = ok && check.OK
 		}
 		return protocol.Status(ok, msg, data)
@@ -117,7 +115,7 @@ func (c *Controller) dispatch(r protocol.Request) (any, string, error) {
 				message = "host has failed checks"
 			}
 		}
-		return checks, message, nil
+		return protocol.Doctor{Checks: checks, Capabilities: c.host.capabilities()}, message, nil
 	case "template_import":
 		v, e := c.importTemplate(r)
 		return v, "template imported", e
@@ -150,7 +148,7 @@ func (c *Controller) dispatch(r protocol.Request) (any, string, error) {
 		if v.Phase != model.Running {
 			return nil, "", fmt.Errorf("VM is not running")
 		}
-		s, e := c.Statistics.Read(v.Name, v.CPUs)
+		s, e := c.host.stats(v)
 		return s, "VM stats", e
 	case "vm_stop":
 		v, e := c.stop(r.Name, r.Force)
@@ -161,7 +159,7 @@ func (c *Controller) dispatch(r protocol.Request) (any, string, error) {
 			e = fmt.Errorf("VM is not running")
 		}
 		if e == nil {
-			_, e = c.run(bhyvectl, "--vm="+r.Name, "--force-reset")
+			e = c.host.reset(v)
 		}
 		return v, "VM reset", e
 	case "vm_destroy", "run_clean":
@@ -177,7 +175,7 @@ func (c *Controller) dispatch(r protocol.Request) (any, string, error) {
 		v, e := c.logs(r.Name, r.Lines)
 		return v, "VM logs", e
 	case "run_start":
-		r = protocol.Request{Name: r.Name, Template: r.Template, Symbols: r.Symbols, Disposable: true}
+		r = protocol.Request{Name: r.Name, Template: r.Template, Symbols: r.Symbols, KernelArgs: r.KernelArgs, DumpMethod: r.DumpMethod, Disposable: true}
 		if _, e := c.create(r); e != nil {
 			return nil, "", e
 		}
@@ -238,11 +236,14 @@ func (c *Controller) load(name string) (model.VM, error) {
 	if e := c.validateDevices(v.Passthrough, v.Share9P, v.GDBPort); e != nil {
 		return v, e
 	}
+	if e := validateGuest(v); e != nil {
+		return v, e
+	}
 	return v, nil
 }
 func (c *Controller) validateDevices(passthrough []string, share9P bool, gdbPort *uint16) error {
 	for i, p := range passthrough {
-		if e := config.PCI(p); e != nil {
+		if e := config.PassthroughSelector(c.Config.Hypervisor, p); e != nil {
 			return e
 		}
 		if slices.Contains(passthrough[:i], p) {
@@ -252,8 +253,12 @@ func (c *Controller) validateDevices(passthrough []string, share9P bool, gdbPort
 			return fmt.Errorf("PCI device %s is not allowlisted", p)
 		}
 	}
-	if len(passthrough) > 26 || (share9P && len(passthrough) > 25) {
+	// bhyve places passthrough devices in fixed slots 5 to 30.
+	if c.Config.Hypervisor == config.Bhyve && (len(passthrough) > 26 || (share9P && len(passthrough) > 25)) {
 		return fmt.Errorf("PCI passthrough slots exhausted")
+	}
+	if len(passthrough) > 26 {
+		return fmt.Errorf("too many passthrough devices")
 	}
 	if gdbPort != nil && *gdbPort < 1024 {
 		return fmt.Errorf("GDB port must be unprivileged")
@@ -270,28 +275,7 @@ func (c *Controller) datasetChild(s string) error {
 	return nil
 }
 func (c *Controller) doctor() []protocol.DoctorCheck {
-	checks := []protocol.DoctorCheck{}
-	storageProgram := zfs
-	if c.Config.StorageBackend == "file" {
-		storageProgram = mdconfig
-	}
-	for _, p := range []string{storageProgram, bhyve, bhyvectl, daemonProgram, savecore, kgdb, ifconfig, "/sbin/gpart", "/sbin/mount", "/sbin/umount", c.helper(supervisorProgram), c.helper(consoleProgram)} {
-		info, e := os.Stat(p)
-		ok := e == nil && info.Mode().IsRegular()
-		detail := "missing"
-		if ok {
-			detail = "present"
-		}
-		checks = append(checks, protocol.DoctorCheck{Name: "binary:" + p, OK: ok, Detail: detail})
-	}
-	modules, _ := c.run("/sbin/kldstat", "-v")
-	for _, item := range []struct {
-		name    string
-		aliases []string
-	}{{"vmm", []string{"vmm"}}, {"nmdm", []string{"nmdm"}}, {"tuntap", []string{"if_tuntap", "if_tap"}}, {"bridge", []string{"if_bridge"}}} {
-		ok := kernelRegistered(modules, item.aliases)
-		checks = append(checks, protocol.DoctorCheck{Name: "kernel:" + item.name, OK: ok, Detail: map[bool]string{true: "available (built-in or loaded)", false: "not available"}[ok]})
-	}
+	checks := c.host.doctor()
 	for name, p := range map[string]string{"firmware": c.Config.Firmware, "ssh-authorized-key": c.Config.SSHAuthorizedKey} {
 		if p == "" {
 			continue
@@ -330,6 +314,13 @@ func (c *Controller) create(r protocol.Request) (v model.VM, err error) {
 	if e := store.Read(c.path("symbols", r.Symbols), &symbols); e != nil {
 		return v, e
 	}
+	if t.GuestOS() != symbols.GuestOS() {
+		return v, fmt.Errorf("template %s is a %s guest but symbol set %s is for %s", t.Name, t.GuestOS(), symbols.Name, symbols.GuestOS())
+	}
+	guest, e := c.guestSettings(r, t, symbols)
+	if e != nil {
+		return v, e
+	}
 	if e := c.validateDevices(r.Passthrough, r.Share9P, r.GDBPort); e != nil {
 		return v, e
 	}
@@ -353,7 +344,8 @@ func (c *Controller) create(r protocol.Request) (v model.VM, err error) {
 	}
 	units, taps := map[uint16]bool{}, map[uint16]bool{}
 	for _, vm := range used {
-		// A device or port held by another VM would only fail later, in bhyve.
+		// A device or port held by another VM would only fail later, in the
+		// hypervisor.
 		for _, p := range r.Passthrough {
 			if slices.Contains(vm.Passthrough, p) {
 				return v, fmt.Errorf("PCI device %s is assigned to VM %s", p, vm.Name)
@@ -371,11 +363,11 @@ func (c *Controller) create(r protocol.Request) (v model.VM, err error) {
 	// Skip taps that exist on the host but are not in lab state, so the lab
 	// never adopts, and later destroys, another tool's interface.
 	if !c.Config.DryRun {
-		list, e := c.run(ifconfig, "-l")
+		host, e := c.host.hostTaps()
 		if e != nil {
 			return v, e
 		}
-		for n := range tapUnits(list) {
+		for n := range host {
 			taps[n] = true
 		}
 	}
@@ -403,7 +395,8 @@ func (c *Controller) create(r protocol.Request) (v model.VM, err error) {
 			}
 		}
 	}()
-	v = model.VM{Record: model.NewRecord(), Name: r.Name, Template: r.Template, Symbols: r.Symbols, StorageBackend: v.StorageBackend, Dataset: v.Dataset, Disk: v.Disk, DumpDataset: v.DumpDataset, DumpDevice: v.DumpDevice, Memory: mem, CPUs: cpus, ConsoleUnit: unit, Tap: fmt.Sprintf("tap%d", tap), Address: address, Disposable: r.Disposable, Passthrough: append([]string{}, r.Passthrough...), Share9P: r.Share9P, GDBPort: r.GDBPort, Phase: model.Created, CreatedAt: c.now()}
+	v = model.VM{Record: model.NewRecord(), Name: r.Name, Template: r.Template, Symbols: r.Symbols, StorageBackend: v.StorageBackend, Dataset: v.Dataset, Disk: v.Disk, DumpDataset: v.DumpDataset, DumpDevice: v.DumpDevice, Memory: mem, CPUs: cpus, ConsoleUnit: unit, Tap: fmt.Sprintf("tap%d", tap), Address: address, Disposable: r.Disposable, Passthrough: append([]string{}, r.Passthrough...), Share9P: r.Share9P, GDBPort: r.GDBPort, Phase: model.Created, CreatedAt: c.now(),
+		GuestOSName: guest.os, HypervisorName: c.host.name(), ProvisionMode: guest.provisioning, MAC: macFor(tap), KernelArgs: r.KernelArgs, DumpMethod: guest.dumpMethod, RootDevice: t.RootDevice}
 	if r.Share9P {
 		if e = os.MkdirAll(c.share(r.Name), 0700); e != nil {
 			return v, e

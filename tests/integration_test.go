@@ -18,17 +18,20 @@ import (
 	"vmlab/internal/model"
 	"vmlab/internal/protocol"
 	"vmlab/internal/store"
+	"vmlab/internal/supervisor"
 
 	"github.com/pelletier/go-toml/v2"
 )
 
 func TestDaemonCLIAndSupervisor(t *testing.T) {
-	for _, backend := range []string{"zfs", "file"} {
-		t.Run(backend, func(t *testing.T) { testDaemonCLIAndSupervisor(t, backend) })
+	for _, hypervisor := range []string{config.Bhyve, config.QEMU} {
+		for _, backend := range []string{"zfs", "file"} {
+			t.Run(hypervisor+"-"+backend, func(t *testing.T) { testDaemonCLIAndSupervisor(t, hypervisor, backend) })
+		}
 	}
 }
 
-func testDaemonCLIAndSupervisor(t *testing.T, backend string) {
+func testDaemonCLIAndSupervisor(t *testing.T, hypervisor, backend string) {
 	dir, e := os.MkdirTemp("/tmp", "vmlab-integration-")
 	if e != nil {
 		t.Fatal(e)
@@ -43,6 +46,7 @@ func testDaemonCLIAndSupervisor(t *testing.T, backend string) {
 		t.Fatalf("build: %s %v", b, e)
 	}
 	cfg := config.Default()
+	cfg.Hypervisor = hypervisor
 	cfg.StorageBackend = backend
 	cfg.DumpSize = "4K"
 	cfg.SocketPath = filepath.Join(dir, "run/s")
@@ -73,6 +77,11 @@ func testDaemonCLIAndSupervisor(t *testing.T, backend string) {
 		}
 	}
 	write(cfg.Firmware, []byte("firmware"))
+	if hypervisor == config.QEMU {
+		cfg.FirmwareVars = filepath.Join(dir, "firmware-vars")
+		write(cfg.FirmwareVars, []byte("vars"))
+	}
+	cfg.Normalize()
 	b, e := toml.Marshal(cfg)
 	if e != nil {
 		t.Fatal(e)
@@ -138,7 +147,8 @@ func testDaemonCLIAndSupervisor(t *testing.T, backend string) {
 		t.Fatalf("%s %v", b, e)
 	}
 	b = cli(2, "host", "doctor")
-	for _, text := range []string{"CHECK", "STATUS", "kernel:vmm", "FAIL", "Result: host has failed checks"} {
+	platformCheck := map[string]string{config.Bhyve: "kernel:vmm", config.QEMU: "device:/dev/kvm"}[hypervisor]
+	for _, text := range []string{"CHECK", "STATUS", platformCheck, "FAIL", "Hypervisor: " + hypervisor, "Result: host has failed checks"} {
 		if !bytes.Contains(b, []byte(text)) {
 			t.Fatalf("doctor missing %q: %s", text, b)
 		}
@@ -185,7 +195,17 @@ func testDaemonCLIAndSupervisor(t *testing.T, backend string) {
 	}
 	cli(2, "vm", "status", "case")
 	status := filepath.Join(dir, "exit.json")
-	cmd := exec.CommandContext(ctx, filepath.Join(bin, "vmlab-supervise"), "--status", status, "--", "/usr/sbin/bhyve", "-h")
+	program := ""
+	for _, p := range supervisor.Programs() {
+		if _, e := os.Stat(p); e == nil {
+			program = p
+		}
+	}
+	if program == "" {
+		t.Log("no hypervisor installed; skipping supervised exit check")
+		return
+	}
+	cmd := exec.CommandContext(ctx, filepath.Join(bin, "vmlab-supervise"), "--status", status, "--", program, "-h")
 	e = cmd.Run()
 	code := 0
 	if e != nil {

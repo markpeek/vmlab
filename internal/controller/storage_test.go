@@ -44,8 +44,8 @@ func TestFileStorageLifecycle(t *testing.T) {
 	if info, err := os.Stat(v.DumpDevice); err != nil || info.Size() != 4096 {
 		t.Fatal(info, err)
 	}
-	if !slices.Contains(c.bhyveArgs(v), "2,virtio-blk,"+v.Disk) || !slices.Contains(c.bhyveArgs(v), "3,virtio-blk,"+v.DumpDevice) {
-		t.Fatal(c.bhyveArgs(v))
+	if !slices.Contains(bhyveArgs(c, v), "2,virtio-blk,"+v.Disk) || !slices.Contains(bhyveArgs(c, v), "3,virtio-blk,"+v.DumpDevice) {
+		t.Fatal(bhyveArgs(c, v))
 	}
 	writeTest(t, v.Disk, "changed disk")
 	original, err := os.ReadFile(c.filePath("templates", "base.raw"))
@@ -466,7 +466,7 @@ func TestFilePreparationUsesMDPartitionAndDetaches(t *testing.T) {
 		}
 		return r.Run(ctx, p, args, input)
 	})
-	if err := c.prepareGuest(v); err != nil {
+	if _, err := c.prepareGuest(v); err != nil {
 		t.Fatal(err)
 	}
 	if len(r.images) != 0 || len(r.mounts) != 0 {
@@ -646,7 +646,7 @@ func TestFileGuestRejectsSymlinkMountAndCleansAttachment(t *testing.T) {
 		}
 		return r.Run(ctx, p, args, input)
 	})
-	if err := c.prepareGuest(v); err == nil {
+	if _, err := c.prepareGuest(v); err == nil {
 		t.Fatal("mounted through symlink")
 	}
 	if len(r.images) != 0 {

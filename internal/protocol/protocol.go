@@ -8,7 +8,8 @@ import (
 	"io"
 )
 
-const Version = 1
+// Version 2 adds guest operating systems, Linux boot settings and dump methods.
+const Version = 2
 const MaxRequest = 1024 * 1024
 
 type Request struct {
@@ -30,6 +31,14 @@ type Request struct {
 	Force       bool     `json:"force,omitempty"`
 	Lines       uint64   `json:"lines,omitempty"`
 	Modules     []string `json:"modules,omitempty"`
+	// GuestOS selects the guest operating system of a template or symbol set.
+	GuestOS string `json:"guest_os,omitempty"`
+	// RootDevice is the Linux root= argument recorded with a template.
+	RootDevice string `json:"root_device,omitempty"`
+	// KernelArgs are extra Linux kernel arguments for direct kernel boot.
+	KernelArgs string `json:"kernel_args,omitempty"`
+	// DumpMethod selects how a guest crash is captured.
+	DumpMethod string `json:"dump_method,omitempty"`
 }
 
 var Operations = []string{"host_init", "host_doctor", "template_import", "template_list", "template_remove", "symbols_register", "symbols_list", "vm_create", "vm_start", "vm_status", "vm_stats", "vm_stop", "vm_reset", "vm_destroy", "vm_console", "vm_logs", "run_start", "run_status", "run_collect", "run_analyze", "run_clean"}
@@ -82,4 +91,22 @@ type DoctorCheck struct {
 	Name   string `json:"name"`
 	OK     bool   `json:"ok"`
 	Detail string `json:"detail"`
+}
+
+// Capabilities describes what this host supports, so clients and agents can
+// choose a workflow instead of discovering limits through failures.
+type Capabilities struct {
+	Hypervisor  string   `json:"hypervisor"`
+	HostOS      string   `json:"host_os"`
+	Storage     string   `json:"storage"`
+	GuestOS     []string `json:"guest_os"`
+	DumpMethods []string `json:"dump_methods"`
+	Analyzers   []string `json:"analyzers"`
+	GDBStub     bool     `json:"gdb_stub"`
+}
+
+// Doctor is the data of a host_doctor response.
+type Doctor struct {
+	Checks       []DoctorCheck `json:"checks"`
+	Capabilities Capabilities  `json:"capabilities"`
 }

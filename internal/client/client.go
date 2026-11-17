@@ -102,15 +102,20 @@ func Command() *cobra.Command {
 		switch operation {
 		case "template_import":
 			f.StringVar(&size, "size", "", "Template volume size")
+			f.StringVar(&r.GuestOS, "guest-os", "freebsd", "Guest operating system: freebsd or linux")
+			f.StringVar(&r.RootDevice, "root-device", "", "Linux root= argument for direct kernel boot, such as /dev/vda1")
 		case "host_init", "template_remove", "vm_destroy":
 			f.BoolVar(&r.Confirm, "confirm", false, "Confirm destruction")
 		case "symbols_register":
 			f.StringVar(&r.Kind, "kind", "host-build", "host-build or bundle")
+			f.StringVar(&r.GuestOS, "guest-os", "freebsd", "Guest operating system: freebsd or linux")
 		case "vm_create", "run_start":
 			f.StringVar(&r.Template, "template", "", "Template name")
 			f.StringVar(&r.Symbols, "symbols", "", "Symbol set")
 			_ = cmd.MarkFlagRequired("template")
 			_ = cmd.MarkFlagRequired("symbols")
+			f.StringVar(&r.KernelArgs, "kernel-args", "", "Extra Linux kernel arguments for direct kernel boot")
+			f.StringVar(&r.DumpMethod, "dump-method", "", "Crash capture: dump-disk, guest-memory or kdump (default for the guest and host)")
 			if operation == "vm_create" {
 				f.StringVar(&memory, "memory", "", "Guest memory")
 				f.Uint16Var(&cpus, "cpus", 0, "vCPU count")
@@ -124,7 +129,7 @@ func Command() *cobra.Command {
 		case "vm_logs":
 			f.Uint64Var(&r.Lines, "lines", 200, "Number of lines")
 		case "run_analyze":
-			f.StringArrayVar(&r.Modules, "module", nil, "Module with sibling .ko.debug")
+			f.StringArrayVar(&r.Modules, "module", nil, "Kernel module to load symbols for (FreeBSD: with sibling .ko.debug)")
 		}
 		groups[group].AddCommand(cmd)
 		return cmd
@@ -226,10 +231,11 @@ func render(w io.Writer, jsonOutput, doctor bool, r protocol.Response) error {
 		return e.Encode(r)
 	}
 	if doctor {
-		var checks []protocol.DoctorCheck
-		if e := json.Unmarshal(r.Data, &checks); e != nil {
+		var d protocol.Doctor
+		if e := json.Unmarshal(r.Data, &d); e != nil {
 			return e
 		}
+		checks := d.Checks
 		if _, e := fmt.Fprintf(w, "%-48s %-6s DETAIL\n", "CHECK", "STATUS"); e != nil {
 			return e
 		}
@@ -241,6 +247,10 @@ func render(w io.Writer, jsonOutput, doctor bool, r protocol.Response) error {
 			if _, e := fmt.Fprintf(w, "%-48s %-6s %s\n", c.Name, status, c.Detail); e != nil {
 				return e
 			}
+		}
+		caps := d.Capabilities
+		if _, e := fmt.Fprintf(w, "Hypervisor: %s on %s, storage %s\nGuests: %v\nDump methods: %v\nAnalyzers: %v\n", caps.Hypervisor, caps.HostOS, caps.Storage, caps.GuestOS, caps.DumpMethods, caps.Analyzers); e != nil {
+			return e
 		}
 		_, e := fmt.Fprintln(w, "Result:", r.Message)
 		return e

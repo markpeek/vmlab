@@ -9,6 +9,7 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
+	"regexp"
 	"slices"
 	"strings"
 	"syscall"
@@ -44,9 +45,30 @@ func (c *Controller) openImport(path string) (root *os.Root, rel, canonical stri
 	}
 	return nil, "", "", fmt.Errorf("import %s outside allowed_import_roots", canonical)
 }
+func guestOS(s string) (string, error) {
+	switch s {
+	case "", model.FreeBSD:
+		return model.FreeBSD, nil
+	case model.Linux:
+		return model.Linux, nil
+	}
+	return "", fmt.Errorf("guest OS must be freebsd or linux")
+}
 func (c *Controller) importTemplate(r protocol.Request) (t model.Template, err error) {
 	if exists(c.path("templates", r.Name)) {
 		return t, fmt.Errorf("template already exists")
+	}
+	osName, e := guestOS(r.GuestOS)
+	if e != nil {
+		return t, e
+	}
+	switch {
+	case osName == model.Linux && r.RootDevice == "":
+		return t, fmt.Errorf("Linux templates need --root-device, the root= argument for the guest's root file system")
+	case osName != model.Linux && r.RootDevice != "":
+		return t, fmt.Errorf("a root device applies only to Linux templates")
+	case r.RootDevice != "" && !rootDeviceRE.MatchString(r.RootDevice):
+		return t, fmt.Errorf("invalid root device %q", r.RootDevice)
 	}
 	root, rel, source, e := c.openImport(r.Source)
 	if e != nil {
@@ -82,6 +104,10 @@ func (c *Controller) importTemplate(r protocol.Request) (t model.Template, err e
 		}
 	}()
 	t.Bytes = uint64(info.Size())
+	if osName != model.FreeBSD {
+		t.GuestOSName = osName
+	}
+	t.RootDevice = r.RootDevice
 	return t, store.Write(c.path("templates", r.Name), t)
 }
 func (c *Controller) removeTemplate(r protocol.Request) error {
@@ -134,9 +160,93 @@ func collectSymbols(fsys fs.FS) ([]string, error) {
 	slices.Sort(out)
 	return out, e
 }
+
+// symbolCopy is a file to store in a symbol set, from its path in the source
+// tree to its path in the stored set.
+type symbolCopy struct{ from, to string }
+
+// linuxSymbols selects a Linux kernel's files. A bundle holds vmlinux,
+// bzImage (or vmlinuz), and optionally System.map, config, an initrd and
+// lib/modules/RELEASE. A host build is a kernel build tree after
+// "make modules_install INSTALL_MOD_PATH=$PWD"; modules are optional.
+func linuxSymbols(fsys fs.FS, kind string) ([]symbolCopy, string, error) {
+	pick := func(names ...string) string {
+		for _, n := range names {
+			if info, e := fs.Stat(fsys, n); e == nil && info.Mode().IsRegular() {
+				return n
+			}
+		}
+		return ""
+	}
+	kernel, release := "", ""
+	if kind == "host-build" {
+		kernel = pick("arch/x86/boot/bzImage")
+		if b, e := fs.ReadFile(fsys, "include/config/kernel.release"); e == nil {
+			release = strings.TrimSpace(string(b))
+		}
+	} else {
+		kernel = pick("bzImage", "vmlinuz")
+		if b, e := fs.ReadFile(fsys, "release"); e == nil {
+			release = strings.TrimSpace(string(b))
+		}
+	}
+	if kernel == "" || pick("vmlinux") == "" {
+		return nil, "", fmt.Errorf("Linux symbol source must contain vmlinux and a bzImage kernel")
+	}
+	out := []symbolCopy{{kernel, linuxKernel}, {"vmlinux", linuxDebug}}
+	for from, to := range map[string]string{pick("System.map"): "System.map", pick("config", ".config"): "config", pick("initrd", "initrd.img", "initramfs.img"): linuxInitrd} {
+		if from != "" {
+			out = append(out, symbolCopy{from, to})
+		}
+	}
+	entries, e := fs.ReadDir(fsys, "lib/modules")
+	if e == nil {
+		dirs := []string{}
+		for _, d := range entries {
+			if d.IsDir() {
+				dirs = append(dirs, d.Name())
+			}
+		}
+		if len(dirs) > 1 {
+			return nil, "", fmt.Errorf("lib/modules must contain one kernel release, found %s", strings.Join(dirs, ", "))
+		}
+		if len(dirs) == 1 {
+			if release != "" && release != dirs[0] {
+				return nil, "", fmt.Errorf("modules are for %s but the kernel release is %s", dirs[0], release)
+			}
+			release = dirs[0]
+			root := "lib/modules/" + release
+			// Symlinks such as build and source point back into the tree.
+			e = fs.WalkDir(fsys, root, func(p string, d fs.DirEntry, e error) error {
+				if e != nil {
+					return e
+				}
+				if d.Type().IsRegular() {
+					out = append(out, symbolCopy{p, p})
+				}
+				return nil
+			})
+			if e != nil {
+				return nil, "", e
+			}
+		}
+	}
+	if release != "" && !releaseRE.MatchString(release) {
+		return nil, "", fmt.Errorf("invalid kernel release %q", release)
+	}
+	slices.SortFunc(out, func(a, b symbolCopy) int { return strings.Compare(a.to, b.to) })
+	return out, release, nil
+}
+
+var releaseRE = regexp.MustCompile(`^[A-Za-z0-9._+-]{1,64}$`)
+
 func (c *Controller) registerSymbols(r protocol.Request) (s model.SymbolSet, err error) {
 	if r.Kind != "host-build" && r.Kind != "bundle" {
 		return s, fmt.Errorf("symbol kind must be host-build or bundle")
+	}
+	osName, e := guestOS(r.GuestOS)
+	if e != nil {
+		return s, e
 	}
 	if exists(c.path("symbols", r.Name)) {
 		return s, fmt.Errorf("symbol set already exists")
@@ -158,17 +268,25 @@ func (c *Controller) registerSymbols(r protocol.Request) (s model.SymbolSet, err
 		return s, e
 	}
 	defer func() { _ = tree.Close() }()
-	candidates, e := collectSymbols(tree.FS())
-	if e != nil {
-		return s, e
-	}
-	kernel, debug := false, false
-	for _, p := range candidates {
-		kernel = kernel || filepath.Base(p) == "kernel"
-		debug = debug || filepath.Base(p) == "kernel.debug"
-	}
-	if !kernel || !debug {
-		return s, fmt.Errorf("symbol source must contain kernel and kernel.debug")
+	copies, release := []symbolCopy{}, ""
+	if osName == model.Linux {
+		if copies, release, e = linuxSymbols(tree.FS(), r.Kind); e != nil {
+			return s, e
+		}
+	} else {
+		candidates, e := collectSymbols(tree.FS())
+		if e != nil {
+			return s, e
+		}
+		kernel, debug := false, false
+		for _, p := range candidates {
+			kernel = kernel || filepath.Base(p) == "kernel"
+			debug = debug || filepath.Base(p) == "kernel.debug"
+			copies = append(copies, symbolCopy{p, p})
+		}
+		if !kernel || !debug {
+			return s, fmt.Errorf("symbol source must contain kernel and kernel.debug")
+		}
 	}
 	dest := filepath.Join(c.Config.StateRoot, "symbol-files", r.Name)
 	if exists(dest) {
@@ -183,19 +301,23 @@ func (c *Controller) registerSymbols(r protocol.Request) (s model.SymbolSet, err
 		}
 	}()
 	files := []model.SymbolFile{}
-	for _, p := range candidates {
-		hash, n, e := copyFromRoot(tree, p, filepath.Join(dest, p))
+	for _, p := range copies {
+		// The tree is opened through os.Root; From never leaves it.
+		hash, n, e := copyFromRoot(tree, filepath.FromSlash(p.from), filepath.Join(dest, filepath.FromSlash(p.to)))
 		if e != nil {
 			return s, e
 		}
-		files = append(files, model.SymbolFile{Path: p, SHA256: hash, Bytes: n})
+		files = append(files, model.SymbolFile{Path: filepath.FromSlash(p.to), SHA256: hash, Bytes: n})
 	}
 	b, e := json.Marshal(files)
 	if e != nil {
 		return s, e
 	}
 	hash := sha256.Sum256(b)
-	s = model.SymbolSet{Record: model.NewRecord(), Name: r.Name, SourceKind: r.Kind, Source: source, StoredAt: dest, Files: files, ManifestSHA256: hex.EncodeToString(hash[:]), CreatedAt: c.now()}
+	s = model.SymbolSet{Record: model.NewRecord(), Name: r.Name, SourceKind: r.Kind, Source: source, StoredAt: dest, Files: files, ManifestSHA256: hex.EncodeToString(hash[:]), CreatedAt: c.now(), Release: release}
+	if osName != model.FreeBSD {
+		s.GuestOSName = osName
+	}
 	return s, store.Write(c.path("symbols", r.Name), s)
 }
 func hashFile(path string) (string, error) {

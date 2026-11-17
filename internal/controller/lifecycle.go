@@ -1,57 +1,18 @@
 package controller
 
 import (
-	"context"
 	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
-	"strconv"
-	"strings"
 	"syscall"
 	"time"
 
+	"vmlab/internal/detach"
 	"vmlab/internal/model"
-	"vmlab/internal/runner"
 	"vmlab/internal/store"
 )
 
-type hostProcesses struct{ r runner.Runner }
-
-func (p hostProcesses) Owned(ctx context.Context, pid uint32, program, identity string) bool {
-	if !p.Live(pid) {
-		return false
-	}
-	o, e := p.r.Run(ctx, "/usr/bin/procstat", []string{"-b", strconv.FormatUint(uint64(pid), 10)}, nil)
-	if e != nil || !identityMatches(string(o.Stdout), program) {
-		return false
-	}
-	o, e = p.r.Run(ctx, "/usr/bin/procstat", []string{"-c", strconv.FormatUint(uint64(pid), 10)}, nil)
-	if e != nil {
-		return false
-	}
-	for _, line := range strings.Split(string(o.Stdout), "\n") {
-		for _, field := range strings.Fields(line) {
-			if field == identity {
-				return true
-			}
-		}
-	}
-	return false
-}
-func (hostProcesses) Live(pid uint32) bool {
-	if pid <= 1 {
-		return false
-	}
-	e := syscall.Kill(int(pid), 0)
-	return e == nil || errors.Is(e, syscall.EPERM)
-}
-func (hostProcesses) Signal(pid uint32) error {
-	if pid <= 1 {
-		return fmt.Errorf("unsafe PID")
-	}
-	return syscall.Kill(int(pid), syscall.SIGTERM)
-}
 func (c *Controller) owned(pid *uint32, name string) bool {
 	if pid == nil {
 		return false
@@ -89,6 +50,25 @@ func (c *Controller) stopConsole(name string) error {
 	}
 	return fmt.Errorf("console broker did not stop")
 }
+
+// recordExit copies the supervisor's exit record into v.
+func (c *Controller) recordExit(v *model.VM) error {
+	exitPath := filepath.Join(c.runtime(v.Name), "exit.json")
+	if !exists(exitPath) {
+		return nil
+	}
+	var exit model.ExitRecord
+	if e := store.Read(exitPath, &exit); e != nil {
+		return e
+	}
+	v.ExitStatus = exit.ExitStatus
+	v.ExitReason = exit.Reason
+	if exit.Reboots > 0 && v.PayloadManifest != "" {
+		v.PayloadInstalled = v.PayloadManifest
+	}
+	return nil
+}
+
 func (c *Controller) status(name string) (model.VM, error) {
 	v, e := c.load(name)
 	if e != nil {
@@ -96,10 +76,15 @@ func (c *Controller) status(name string) (model.VM, error) {
 	}
 	pid, pe := readPID(filepath.Join(c.runtime(name), "hypervisor.pid"))
 	if pe == nil && c.owned(&pid, name) {
-		if v.Phase != model.Running || v.PID == nil || *v.PID != pid {
+		state := ""
+		if !c.Config.DryRun {
+			state = c.host.guestState(v)
+		}
+		if v.Phase != model.Running || v.PID == nil || *v.PID != pid || v.GuestState != state {
 			v.Phase = model.Running
 			v.PID = &pid
 			v.StoppedAt = nil
+			v.GuestState = state
 			e = c.save(v)
 		}
 		return v, e
@@ -109,13 +94,9 @@ func (c *Controller) status(name string) (model.VM, error) {
 		stamp := c.now()
 		v.StoppedAt = &stamp
 		v.PID = nil
-		var exit model.ExitRecord
-		exitPath := filepath.Join(c.runtime(name), "exit.json")
-		if exists(exitPath) {
-			if e = store.Read(exitPath, &exit); e != nil {
-				return v, e
-			}
-			v.ExitStatus = exit.ExitStatus
+		v.GuestState = ""
+		if e = c.recordExit(&v); e != nil {
+			return v, e
 		}
 		if e = c.stopConsole(name); e != nil {
 			return v, e
@@ -124,6 +105,14 @@ func (c *Controller) status(name string) (model.VM, error) {
 	}
 	return v, e
 }
+
+// helperCommand starts a detached helper with a pidfile and output log in
+// the VM runtime directory.
+func (c *Controller) helperCommand(program, pidfile, output string, args ...string) error {
+	_, e := c.run(c.helper(program), append([]string{detach.Flag, "--pidfile", pidfile, "--output", output}, args...)...)
+	return e
+}
+
 func (c *Controller) start(name string) (v model.VM, err error) {
 	v, e := c.status(name)
 	if e != nil {
@@ -131,6 +120,9 @@ func (c *Controller) start(name string) (v model.VM, err error) {
 	}
 	if v.Phase == model.Running {
 		return v, fmt.Errorf("VM is running")
+	}
+	if v.Hypervisor() != c.host.name() {
+		return v, fmt.Errorf("VM %s was created for %s; this host runs %s", name, v.Hypervisor(), c.host.name())
 	}
 	// Establish the group-accessible parent before the private mount directory
 	// is created during guest preparation. MkdirAll does not repair an existing
@@ -152,7 +144,10 @@ func (c *Controller) start(name string) (v model.VM, err error) {
 	if e = os.Chmod(runtime, 0750|(info.Mode()&os.ModeSetgid)); e != nil {
 		return v, e
 	}
-	if e = c.prepareGuest(v); e != nil {
+	if e = c.host.beforeStart(v); e != nil {
+		return v, e
+	}
+	if v, e = c.prepareGuest(v); e != nil {
 		return v, e
 	}
 	if v.StorageBackend == "file" {
@@ -162,12 +157,12 @@ func (c *Controller) start(name string) (v model.VM, err error) {
 			}
 		}
 	}
-	createdTap, e := c.network(v)
+	createdTap, e := c.host.network(v)
 	if e != nil {
 		return v, e
 	}
-	// Undo what this start set up unless a supervisor may be running bhyve,
-	// which would still be using the console and tap.
+	// Undo what this start set up unless a supervisor may be running the
+	// hypervisor, which would still be using the console and tap.
 	consoleStarted, launched := false, false
 	defer func() {
 		if err == nil || launched {
@@ -177,7 +172,7 @@ func (c *Controller) start(name string) (v model.VM, err error) {
 			_ = c.stopConsole(name)
 		}
 		if createdTap {
-			_, _ = c.run(ifconfig, v.Tap, "destroy")
+			_ = c.host.destroyTap(v.Tap)
 		}
 	}()
 	exitPath := filepath.Join(runtime, "exit.json")
@@ -188,8 +183,8 @@ func (c *Controller) start(name string) (v model.VM, err error) {
 	if e = c.stopConsole(name); e != nil {
 		return v, e
 	}
-	_, e = c.run(daemonProgram, "-f", "-p", filepath.Join(runtime, "console.pid"), "-o", filepath.Join(runtime, "console-broker.log"), c.helper(consoleProgram), "--device", v.ConsoleHost(), "--socket", filepath.Join(runtime, "console.sock"), "--log", filepath.Join(runtime, "serial.log"))
-	if e != nil {
+	consoleArgs := append(c.host.consoleFlags(v), "--socket", filepath.Join(runtime, "console.sock"), "--log", filepath.Join(runtime, "serial.log"))
+	if e = c.helperCommand(consoleProgram, filepath.Join(runtime, "console.pid"), filepath.Join(runtime, "console-broker.log"), consoleArgs...); e != nil {
 		return v, e
 	}
 	consoleStarted = true
@@ -207,17 +202,25 @@ func (c *Controller) start(name string) (v model.VM, err error) {
 			return v, fmt.Errorf("console broker did not become ready")
 		}
 	}
-	args := c.bhyveArgs(v)
+	args, e := c.host.args(v)
+	if e != nil {
+		return v, e
+	}
 	if e = store.Write(filepath.Join(runtime, "hypervisor-argv.json"), struct {
 		model.Record
-		Args []string `json:"args"`
-	}{model.NewRecord(), args}); e != nil {
+		Program string   `json:"program"`
+		Args    []string `json:"args"`
+	}{model.NewRecord(), c.host.program(), args}); e != nil {
 		return v, e
 	}
 	pidfile := filepath.Join(runtime, "hypervisor.pid")
-	daemonArgs := []string{"-f", "-p", pidfile, "-o", filepath.Join(runtime, "hypervisor.log"), c.helper(supervisorProgram), "--status", exitPath, "--", bhyve}
-	daemonArgs = append(daemonArgs, args...)
-	if _, e = c.run(daemonProgram, daemonArgs...); e != nil {
+	// A pidfile left by a previous run must not be mistaken for this one.
+	if e = os.Remove(pidfile); e != nil && !os.IsNotExist(e) {
+		return v, e
+	}
+	supervise := append([]string{"--status", exitPath}, c.host.supervisorFlags(v)...)
+	supervise = append(append(supervise, "--", c.host.program()), args...)
+	if e = c.helperCommand(supervisorProgram, pidfile, filepath.Join(runtime, "hypervisor.log"), supervise...); e != nil {
 		return v, e
 	}
 	launched = true
@@ -234,8 +237,7 @@ func (c *Controller) start(name string) (v model.VM, err error) {
 			c.Clock.Sleep(10 * time.Millisecond)
 		}
 		if pid == 0 {
-			// daemon(8) removes its pidfile when the child exits, so a missing
-			// or dead PID means bhyve is not running.
+			// A missing or dead PID means the hypervisor is not running.
 			if n, e := readPID(pidfile); e != nil || !c.Processes.Live(n) {
 				launched = false
 			}
@@ -248,6 +250,8 @@ func (c *Controller) start(name string) (v model.VM, err error) {
 	v.StartedAt = &stamp
 	v.StoppedAt = nil
 	v.ExitStatus = nil
+	v.ExitReason = ""
+	v.GuestState = ""
 	return v, c.save(v)
 }
 func (c *Controller) stop(name string, force bool) (model.VM, error) {
@@ -256,12 +260,9 @@ func (c *Controller) stop(name string, force bool) (model.VM, error) {
 		return v, e
 	}
 	if force {
-		_, e = c.run(bhyvectl, "--vm="+name, "--force-poweroff")
-	} else if !c.Config.DryRun {
-		if !c.owned(v.PID, name) {
-			return v, fmt.Errorf("supervisor identity mismatch")
-		}
-		e = c.Processes.Signal(*v.PID)
+		e = c.host.powerOff(v)
+	} else {
+		e = c.host.requestStop(v)
 	}
 	if e != nil {
 		return v, e
@@ -271,20 +272,16 @@ func (c *Controller) stop(name string, force bool) (model.VM, error) {
 			c.Clock.Sleep(100 * time.Millisecond)
 		}
 		if c.owned(v.PID, name) {
-			return v, fmt.Errorf("VM did not stop within 10 seconds")
+			return v, fmt.Errorf("VM did not stop within 10 seconds; use --force")
 		}
 	}
 	v.Phase = model.Stopped
 	stamp := c.now()
 	v.StoppedAt = &stamp
 	v.PID = nil
-	exitPath := filepath.Join(c.runtime(name), "exit.json")
-	if exists(exitPath) {
-		var exit model.ExitRecord
-		if e = store.Read(exitPath, &exit); e != nil {
-			return v, e
-		}
-		v.ExitStatus = exit.ExitStatus
+	v.GuestState = ""
+	if e = c.recordExit(&v); e != nil {
+		return v, e
 	}
 	if e = c.stopConsole(name); e != nil {
 		return v, e
@@ -305,30 +302,24 @@ func (c *Controller) destroy(name string, confirm bool) error {
 	if e = c.stopConsole(name); e != nil {
 		return e
 	}
-	// A reboot/reset exit can leave the kernel VMM object behind even after
-	// bhyve has exited. Release it before disks/state so ownership is retained
-	// if this step fails.
-	if c.Config.DryRun || exists(filepath.Join("/dev/vmm", v.Name)) {
-		if _, e = c.run(bhyvectl, "--vm="+v.Name, "--destroy"); e != nil {
-			return e
-		}
+	// Release hypervisor kernel state before disks/state so ownership is
+	// retained if this step fails.
+	if e = c.host.release(v); e != nil {
+		return e
 	}
 	if e = c.removeDisks(v); e != nil {
 		return e
 	}
-	// Leave a tap owned by someone else in place; the VM's disks are already
-	// gone, so failing here would strand its state.
-	if !c.Config.DryRun {
-		if tapStatus, e := c.run(ifconfig, v.Tap); e == nil {
-			bridgeStatus, _ := c.run(ifconfig, c.Config.Bridge)
-			if c.tapOwned(v, tapStatus, bridgeStatus) {
-				if _, e = c.run(ifconfig, v.Tap, "destroy"); e != nil {
-					return e
-				}
-			}
-		}
+	if e = c.host.releaseTap(v); e != nil {
+		return e
 	}
 	if e = os.RemoveAll(c.runtime(name)); e != nil {
+		return e
+	}
+	if e = c.removeSeeds(v); e != nil {
+		return e
+	}
+	if e = os.Remove(filepath.Join(c.Config.StateRoot, "nvram", name+".fd")); e != nil && !os.IsNotExist(e) {
 		return e
 	}
 	if v.Share9P {
@@ -351,78 +342,4 @@ func (c *Controller) logs(name string, n uint64) (map[string][]string, error) {
 		out[key] = lines
 	}
 	return out, nil
-}
-func (c *Controller) bhyveArgs(v model.VM) []string {
-	args := []string{"-c", fmt.Sprint(v.CPUs), "-m", v.Memory, "-H", "-P", "-D", "-s", "0,hostbridge", "-s", "2,virtio-blk," + v.Disk, "-s", "3,virtio-blk," + v.DumpDevice, "-s", "4,virtio-net," + v.Tap, "-s", "31,lpc", "-l", "com1," + v.ConsoleGuest(), "-l", "bootrom," + c.Config.Firmware}
-	if v.Share9P {
-		args = append(args, "-s", "30,virtio-9p,labshare="+c.share(v.Name))
-	}
-	for i, p := range v.Passthrough {
-		args = append(args, "-S", "-s", fmt.Sprintf("%d,passthru,%s", 5+i, p))
-	}
-	if v.GDBPort != nil {
-		args = append(args, "-G", fmt.Sprintf("127.0.0.1:%d", *v.GDBPort))
-	}
-	return append(args, v.Name)
-}
-
-// tapOwned reports whether an existing tap belongs to v: it carries v's owner
-// description, or it has no description because an earlier release created
-// it, and is already a member of the lab bridge, which only the lab populates.
-func (c *Controller) tapOwned(v model.VM, tapStatus, bridgeStatus string) bool {
-	switch interfaceDescription(tapStatus) {
-	case tapOwnerPrefix + v.Name, legacyTapOwnerPrefix + v.Name:
-		return true
-	case "":
-		return bridgeMember(bridgeStatus, v.Tap)
-	}
-	return false
-}
-
-// network reports whether it created the tap, and destroys a tap it created
-// if a later step fails.
-func (c *Controller) network(v model.VM) (createdTap bool, err error) {
-	defer func() {
-		if err != nil && createdTap {
-			_, _ = c.run(ifconfig, v.Tap, "destroy")
-			createdTap = false
-		}
-	}()
-	bridgeStatus := ""
-	if !c.Config.DryRun {
-		var e error
-		bridgeStatus, e = c.run(ifconfig, c.Config.Bridge)
-		if e != nil {
-			if _, e = c.run(ifconfig, "bridge", "create", "name", c.Config.Bridge); e != nil {
-				return false, e
-			}
-			gateway, e := addressFor(c.Config.LabCIDR, 1)
-			if e != nil {
-				return false, e
-			}
-			_, prefix, _ := strings.Cut(c.Config.LabCIDR, "/")
-			if _, e = c.run(ifconfig, c.Config.Bridge, "inet", gateway+"/"+prefix); e != nil {
-				return false, e
-			}
-		}
-		tapStatus, e := c.run(ifconfig, v.Tap)
-		if e != nil {
-			if _, e = c.run(ifconfig, "tap", "create", "name", v.Tap); e != nil {
-				return false, e
-			}
-			createdTap = true
-		} else if !c.tapOwned(v, tapStatus, bridgeStatus) {
-			return false, fmt.Errorf("%s exists and is not owned by VM %s", v.Tap, v.Name)
-		}
-		if _, e = c.run(ifconfig, v.Tap, "description", tapOwnerPrefix+v.Name); e != nil {
-			return createdTap, e
-		}
-	}
-	if !bridgeMember(bridgeStatus, v.Tap) {
-		if _, e := c.run(ifconfig, c.Config.Bridge, "addm", v.Tap, "up"); e != nil {
-			return createdTap, e
-		}
-	}
-	_, e := c.run(ifconfig, v.Tap, "up")
-	return createdTap, e
 }

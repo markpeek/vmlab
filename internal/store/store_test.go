@@ -38,7 +38,7 @@ func TestVersionsAndAtomicReplacement(t *testing.T) {
 		}()
 	}
 	wg.Wait()
-	for _, body := range []string{`{"name":"legacy"}`, `{"schema_version":2}`, `{`} {
+	for _, body := range []string{`{"name":"legacy"}`, `{"schema_version":3}`, `{`} {
 		if e := os.WriteFile(p, []byte(body), 0600); e != nil {
 			t.Fatal(e)
 		}
@@ -49,6 +49,22 @@ func TestVersionsAndAtomicReplacement(t *testing.T) {
 		if e != nil || string(b) != body {
 			t.Fatal("rejected state modified")
 		}
+	}
+}
+func TestReadsVersionOneRecordsWithDefaults(t *testing.T) {
+	p := filepath.Join(t.TempDir(), "vm.json")
+	if e := os.WriteFile(p, []byte(`{"schema_version":1,"name":"old","tap":"tap0"}`), 0600); e != nil {
+		t.Fatal(e)
+	}
+	var v model.VM
+	if e := Read(p, &v); e != nil {
+		t.Fatal(e)
+	}
+	if v.SchemaVersion != model.SchemaVersion || v.GuestOS() != model.FreeBSD || v.Hypervisor() != "bhyve" || v.Provisioning() != model.ProvisionMount {
+		t.Fatalf("%+v", v)
+	}
+	if e := Write(p, v); e != nil {
+		t.Fatal("upgraded record not writable:", e)
 	}
 }
 func TestFailedWriteLeavesDestination(t *testing.T) {

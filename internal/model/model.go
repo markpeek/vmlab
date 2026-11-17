@@ -1,13 +1,54 @@
 // Package model contains versioned durable lab records.
 package model
 
-const SchemaVersion = 1
+// SchemaVersion 2 adds guest operating systems, hypervisors and provisioning.
+// Version 1 records remain readable: their absent fields mean a FreeBSD guest
+// on bhyve, prepared by mounting its disk.
+const SchemaVersion = 2
+
+// MinSchemaVersion is the oldest record version that can still be read.
+const MinSchemaVersion = 1
 
 type Record struct {
 	SchemaVersion int `json:"schema_version"`
 }
 
 func NewRecord() Record { return Record{SchemaVersion: SchemaVersion} }
+
+// UpgradeRecord marks a record read from an older schema as current. Fields
+// added since then are interpreted through defaults by their accessors.
+func (r *Record) UpgradeRecord() { r.SchemaVersion = SchemaVersion }
+
+// Guest operating systems.
+const (
+	FreeBSD = "freebsd"
+	Linux   = "linux"
+)
+
+// Guest preparation modes. Mount edits a FreeBSD UFS root from the host and
+// needs a FreeBSD host; seed attaches a generated configuration disk that the
+// guest applies at boot, and works on any host.
+const (
+	ProvisionMount = "mount"
+	ProvisionSeed  = "seed"
+)
+
+// Crash capture methods.
+const (
+	// DumpDisk is a FreeBSD kernel dump to the dedicated dump disk.
+	DumpDisk = "dump-disk"
+	// DumpGuestMemory is a QEMU dump-guest-memory of a panicked guest.
+	DumpGuestMemory = "guest-memory"
+	// DumpKdump is a Linux kdump vmcore written to the dump disk's filesystem.
+	DumpKdump = "kdump"
+)
+
+func osOrDefault(s string) string {
+	if s == "" {
+		return FreeBSD
+	}
+	return s
+}
 
 type Template struct {
 	Record
@@ -19,7 +60,13 @@ type Template struct {
 	Source         string `json:"source"`
 	Bytes          uint64 `json:"bytes"`
 	CreatedAt      uint64 `json:"created_at"`
+	GuestOSName    string `json:"guest_os,omitempty"`
+	// RootDevice is the Linux root= argument for direct kernel boot.
+	RootDevice string `json:"root_device,omitempty"`
 }
+
+func (t Template) GuestOS() string { return osOrDefault(t.GuestOSName) }
+
 type SymbolFile struct {
 	Path   string `json:"path"`
 	SHA256 string `json:"sha256"`
@@ -34,7 +81,13 @@ type SymbolSet struct {
 	Files          []SymbolFile `json:"files"`
 	ManifestSHA256 string       `json:"manifest_sha256"`
 	CreatedAt      uint64       `json:"created_at"`
+	GuestOSName    string       `json:"guest_os,omitempty"`
+	// Release is the Linux kernel release (uname -r) of the modules.
+	Release string `json:"release,omitempty"`
 }
+
+func (s SymbolSet) GuestOS() string { return osOrDefault(s.GuestOSName) }
+
 type Phase string
 
 const (
@@ -69,17 +122,90 @@ type VM struct {
 	StartedAt      *uint64  `json:"started_at"`
 	StoppedAt      *uint64  `json:"stopped_at"`
 	ExitStatus     *int32   `json:"exit_status"`
+	GuestOSName    string   `json:"guest_os,omitempty"`
+	HypervisorName string   `json:"hypervisor,omitempty"`
+	ProvisionMode  string   `json:"provisioning,omitempty"`
+	MAC            string   `json:"mac,omitempty"`
+	KernelArgs     string   `json:"kernel_args,omitempty"`
+	RootDevice     string   `json:"root_device,omitempty"`
+	Seed           string   `json:"seed,omitempty"`
+	Payload        string   `json:"payload,omitempty"`
+	ExitReason     string   `json:"exit_reason,omitempty"`
+	DumpMethod     string   `json:"dump_method,omitempty"`
+	// PayloadManifest identifies the kernel delivered on the payload disk;
+	// PayloadInstalled is the manifest a guest has already installed, so a
+	// later start needs no installation reboot.
+	PayloadManifest  string `json:"payload_manifest,omitempty"`
+	PayloadInstalled string `json:"payload_installed,omitempty"`
+	// GuestState is the hypervisor's view of a running guest, such as
+	// "guest-panicked" for a QEMU guest paused by pvpanic.
+	GuestState string `json:"guest_state,omitempty"`
 }
 
 func (v VM) ConsoleHost() string  { return consoleDevice(v.ConsoleUnit, "B") }
 func (v VM) ConsoleGuest() string { return consoleDevice(v.ConsoleUnit, "A") }
+func (v VM) GuestOS() string      { return osOrDefault(v.GuestOSName) }
+func (v VM) Hypervisor() string {
+	if v.HypervisorName == "" {
+		return "bhyve"
+	}
+	return v.HypervisorName
+}
+func (v VM) DumpMethodName() string {
+	if v.DumpMethod == "" {
+		return DumpDisk
+	}
+	return v.DumpMethod
+}
+func (v VM) Provisioning() string {
+	if v.ProvisionMode == "" {
+		return ProvisionMount
+	}
+	return v.ProvisionMode
+}
 
 type ExitRecord struct {
 	Record
 	ExitStatus *int32 `json:"exit_status"`
 	Signal     *int32 `json:"signal"`
 	StoppedAt  uint64 `json:"stopped_at"`
+	// Reason is the portable cause of the exit: poweroff, reboot, halt,
+	// crash, panic, forced, signal or error.
+	Reason string `json:"reason,omitempty"`
+	// Reboots is the number of allowed provisioning reboots the guest made.
+	Reboots int `json:"reboots,omitempty"`
 }
+
+// Exit reasons.
+const (
+	ExitPoweroff = "poweroff"
+	ExitReboot   = "reboot"
+	ExitHalt     = "halt"
+	ExitCrash    = "crash"
+	ExitPanic    = "panic"
+	ExitForced   = "forced"
+	ExitSignal   = "signal"
+	ExitSuspend  = "suspend"
+	ExitError    = "error"
+)
+
+// BhyveExitReason maps bhyve(8) exit statuses to portable reasons.
+func BhyveExitReason(status int32) string {
+	switch status {
+	case 0:
+		return ExitReboot
+	case 1:
+		return ExitPoweroff
+	case 2:
+		return ExitHalt
+	case 3:
+		return ExitCrash
+	case 5:
+		return ExitSuspend
+	}
+	return ExitError
+}
+
 type AnalysisModule struct {
 	Source       string `json:"source"`
 	DebugSource  string `json:"debug_source"`

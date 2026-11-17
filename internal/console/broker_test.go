@@ -132,3 +132,72 @@ func TestCaptureExclusiveClientAndSlowReader(t *testing.T) {
 		t.Fatal("broker did not stop")
 	}
 }
+
+func TestSerialSocketBroker(t *testing.T) {
+	dir := t.TempDir()
+	private := filepath.Join(dir, PrivateDir)
+	if e := os.Mkdir(private, 0750); e != nil {
+		t.Fatal(e)
+	}
+	serial, socket, logPath := filepath.Join(private, SerialSocket), filepath.Join(dir, "console.sock"), filepath.Join(dir, "serial.log")
+	if ValidateSerialSocket(serial, socket) == nil {
+		t.Fatal("accepted a group-accessible private directory")
+	}
+	if e := os.Chmod(private, 0700); e != nil {
+		t.Fatal(e)
+	}
+	if ValidateSerialSocket(filepath.Join(dir, SerialSocket), socket) == nil || ValidateSerialSocket(filepath.Join(private, "other.sock"), socket) == nil {
+		t.Fatal("accepted serial socket outside the VM runtime")
+	}
+	ctx, cancel := context.WithCancel(context.Background())
+	done := make(chan error, 1)
+	go func() { done <- RunSerialSocket(ctx, serial, socket, logPath) }()
+	var guest net.Conn
+	var e error
+	for i := 0; i < 200; i++ {
+		// Both sockets exist before the guest connects; the serial socket is
+		// unlinked once the hypervisor's connection is accepted.
+		if info, err := os.Stat(socket); err == nil && info.Mode()&os.ModeSocket != 0 {
+			if info, e = os.Stat(serial); e != nil || info.Mode().Perm() != 0600 {
+				t.Fatal("serial socket is not private", e)
+			}
+			if guest, e = net.Dial("unix", serial); e == nil {
+				break
+			}
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+	if e != nil || guest == nil {
+		t.Fatal("guest could not connect", e)
+	}
+	if _, e = guest.Write([]byte("boot message\n")); e != nil {
+		t.Fatal(e)
+	}
+	client, e := net.Dial("unix", socket)
+	if e != nil {
+		t.Fatal(e)
+	}
+	if _, e = client.Write([]byte("typed\n")); e != nil {
+		t.Fatal(e)
+	}
+	buf := make([]byte, 6)
+	_ = guest.SetReadDeadline(time.Now().Add(2 * time.Second))
+	if _, e = io.ReadFull(guest, buf); e != nil || string(buf) != "typed\n" {
+		t.Fatal(string(buf), e)
+	}
+	for i := 0; i < 200; i++ {
+		if b, _ := os.ReadFile(logPath); strings.Contains(string(b), "boot message") {
+			break
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+	if b, _ := os.ReadFile(logPath); !strings.Contains(string(b), "boot message") {
+		t.Fatal("serial output not logged:", string(b))
+	}
+	_ = client.Close()
+	_ = guest.Close()
+	cancel()
+	if e = <-done; e != nil {
+		t.Fatal(e)
+	}
+}

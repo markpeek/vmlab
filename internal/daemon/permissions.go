@@ -68,8 +68,28 @@ func tightenTree(top string, skip ...string) error {
 		if kind == unix.S_IFLNK || kind == unix.S_IFSOCK || mode&0022 == 0 {
 			return nil
 		}
-		return unix.Fchmodat(unix.AT_FDCWD, path, mode&^0022, unix.AT_SYMLINK_NOFOLLOW)
+		if kind == unix.S_IFCHR || kind == unix.S_IFBLK {
+			return nil
+		}
+		return chmodNoFollow(path, mode&^0022)
 	})
+}
+
+// chmodNoFollow changes a mode without following a symlink swapped in after
+// the walk examined path. Linux kernels before 6.6 reject fchmodat with
+// AT_SYMLINK_NOFOLLOW, so there the entry is opened without following links
+// and changed through its descriptor.
+func chmodNoFollow(path string, mode uint32) error {
+	e := unix.Fchmodat(unix.AT_FDCWD, path, mode, unix.AT_SYMLINK_NOFOLLOW)
+	if e != unix.EOPNOTSUPP && e != unix.ENOTSUP && e != unix.ENOSYS {
+		return e
+	}
+	fd, e := unix.Open(path, unix.O_RDONLY|unix.O_NOFOLLOW|unix.O_NONBLOCK|unix.O_CLOEXEC|unix.O_NOCTTY, 0)
+	if e != nil {
+		return e
+	}
+	defer func() { _ = unix.Close(fd) }()
+	return unix.Fchmod(fd, mode)
 }
 
 // prepareDirectories also migrates a file storage root outside state_root.

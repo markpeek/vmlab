@@ -18,6 +18,13 @@ import (
 	"vmlab/internal/store"
 )
 
+func bhyveArgs(c *Controller, v model.VM) []string {
+	args, e := (&bhyveHost{c}).args(v)
+	if e != nil {
+		panic(e)
+	}
+	return args
+}
 func writeTest(t *testing.T, path, body string) {
 	t.Helper()
 	if e := os.MkdirAll(filepath.Dir(path), 0700); e != nil {
@@ -35,6 +42,7 @@ func testController(t *testing.T) (string, *runner.Real, *Controller) {
 	cfg.StateRoot = filepath.Join(dir, "state")
 	cfg.ArtifactRoot = filepath.Join(dir, "artifacts")
 	cfg.ZFSRoot = "tank/vmlab"
+	cfg.Hypervisor = config.Bhyve
 	cfg.DryRun = true
 	cfg.Firmware = filepath.Join(dir, "firmware")
 	cfg.AllowedImportRoots = []string{dir}
@@ -96,8 +104,8 @@ func TestNinePShareIsConfinedToVMState(t *testing.T) {
 	if e != nil || info.Mode().Perm() != 0700 {
 		t.Fatal(info, e)
 	}
-	if !slices.Contains(c.bhyveArgs(v), "30,virtio-9p,labshare="+share) {
-		t.Fatal(c.bhyveArgs(v))
+	if !slices.Contains(bhyveArgs(c, v), "30,virtio-9p,labshare="+share) {
+		t.Fatal(bhyveArgs(c, v))
 	}
 	writeTest(t, filepath.Join(share, "guest-dir/nested-file"), "data")
 	if e = c.destroy(v.Name, false); e != nil {
@@ -133,7 +141,7 @@ func TestBhyveDebugServerIsLoopbackOnly(t *testing.T) {
 	if e != nil {
 		t.Fatal(e)
 	}
-	args := c.bhyveArgs(v)
+	args := bhyveArgs(c, v)
 	if !slices.Contains(args, "127.0.0.1:2345") {
 		t.Fatal(args)
 	}
@@ -268,7 +276,7 @@ func TestAnalysisModulesAndKgdbOrdering(t *testing.T) {
 	writeTest(t, source, "module")
 	writeTest(t, source+".debug", "debug")
 	run := filepath.Join(dir, "analysis-run")
-	m, e := c.snapshotModule(run, source)
+	m, e := c.snapshotModule(run, source, true)
 	if e != nil {
 		t.Fatal(e)
 	}
@@ -291,13 +299,13 @@ func TestAnalysisModulesAndKgdbOrdering(t *testing.T) {
 	if e = os.Remove(source + ".debug"); e != nil {
 		t.Fatal(e)
 	}
-	if _, e = c.snapshotModule(run, source); e == nil {
+	if _, e = c.snapshotModule(run, source, true); e == nil {
 		t.Fatal("accepted missing debug")
 	}
 	outside := filepath.Join(t.TempDir(), "outside.ko")
 	writeTest(t, outside, "module")
 	writeTest(t, outside+".debug", "debug")
-	if _, e = c.snapshotModule(run, outside); e == nil {
+	if _, e = c.snapshotModule(run, outside, true); e == nil {
 		t.Fatal("accepted outside module")
 	}
 }
@@ -321,12 +329,12 @@ func TestImportConfinement(t *testing.T) {
 func TestDryRunLifecycle(t *testing.T) {
 	dir, r, c := testController(t)
 	seed(t, c, dir)
-	response := c.Handle(context.Background(), protocol.Request{Version: 1, Operation: "run_start", Name: "case", Template: "base", Symbols: "debug"})
+	response := c.Handle(context.Background(), protocol.Request{Version: protocol.Version, Operation: "run_start", Name: "case", Template: "base", Symbols: "debug"})
 	if !response.OK {
 		t.Fatal(response.Message)
 	}
 	for _, op := range []string{"run_status", "vm_reset", "vm_console", "vm_logs", "vm_stop", "run_clean"} {
-		response = c.Handle(context.Background(), protocol.Request{Version: 1, Operation: op, Name: "case", Lines: 200})
+		response = c.Handle(context.Background(), protocol.Request{Version: protocol.Version, Operation: op, Name: "case", Lines: 200})
 		if !response.OK {
 			t.Fatal(op, response.Message)
 		}
@@ -445,7 +453,7 @@ func TestCollectionFailuresPreserveEvidence(t *testing.T) {
 				}
 				found := false
 				for _, cmd := range r.records {
-					if cmd.Program == kgdb {
+					if cmd.Program == c.Config.KGDB {
 						found = true
 						if len(cmd.Args) != 3 || cmd.Args[0] != "-q" {
 							t.Fatal("unsupported native kgdb arguments", cmd.Args)
@@ -489,13 +497,13 @@ func TestHostInitIsScopedAndRequiresConfirmation(t *testing.T) {
 	_, _, c := testController(t)
 	r := &failingRunner{fail: "list"}
 	c.Runner = r
-	if response := c.Handle(context.Background(), protocol.Request{Version: 1, Operation: "host_init"}); response.OK {
+	if response := c.Handle(context.Background(), protocol.Request{Version: protocol.Version, Operation: "host_init"}); response.OK {
 		t.Fatal("unconfirmed initialization succeeded")
 	}
 	if len(r.records) != 0 {
 		t.Fatal("unconfirmed initialization ran commands")
 	}
-	if response := c.Handle(context.Background(), protocol.Request{Version: 1, Operation: "host_init", Confirm: true}); !response.OK {
+	if response := c.Handle(context.Background(), protocol.Request{Version: protocol.Version, Operation: "host_init", Confirm: true}); !response.OK {
 		t.Fatal(response.Message)
 	}
 	last := r.records[len(r.records)-1]
@@ -757,10 +765,10 @@ func TestFailedStartReleasesConsoleAndTap(t *testing.T) {
 					}
 				case joined == ifconfig+" "+v.Tap:
 					return runner.Output{}, fmt.Errorf("interface %s does not exist", v.Tap)
-				case program == daemonProgram && slices.Contains(args, c.helper(consoleProgram)):
+				case program == c.helper(consoleProgram):
 					writeTest(t, filepath.Join(c.runtime(v.Name), "console.pid"), "50\n")
 					writeTest(t, filepath.Join(c.runtime(v.Name), "console.sock"), "")
-				case program == daemonProgram && scenario.bhyveMayRun:
+				case program == c.helper(supervisorProgram) && scenario.bhyveMayRun:
 					writeTest(t, filepath.Join(c.runtime(v.Name), "hypervisor.pid"), "60\n")
 				}
 				return runner.Output{}, nil
@@ -930,7 +938,7 @@ func TestTapOwnershipAtStartAndDestroy(t *testing.T) {
 				h.members = []string{v.Tap}
 			}
 			c.Runner = h
-			_, e := c.network(v)
+			_, e := c.host.network(v)
 			if (e == nil) != scenario.owned {
 				t.Fatal("network:", e)
 			}

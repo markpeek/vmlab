@@ -8,12 +8,46 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"runtime"
+	"slices"
 	"strings"
 
 	"github.com/pelletier/go-toml/v2"
 )
 
 const DefaultSocket = "/var/run/vmlab/control.sock"
+
+// Hypervisors. Each implies its host platform: bhyve runs on FreeBSD with
+// ifconfig, mdconfig and procstat; qemu runs on Linux/KVM with iproute2,
+// losetup and /proc.
+const (
+	Bhyve = "bhyve"
+	QEMU  = "qemu"
+)
+
+// Default firmware for each hypervisor.
+const (
+	BhyveFirmware    = "/usr/local/share/edk2-bhyve/BHYVE_UEFI_CODE.fd"
+	OVMFCode         = "/usr/share/OVMF/OVMF_CODE_4M.fd"
+	OVMFVars         = "/usr/share/OVMF/OVMF_VARS_4M.fd"
+	DefaultQEMU      = "/usr/bin/qemu-system-x86_64"
+	DefaultKGDB      = "/usr/local/bin/kgdb"
+	DefaultCrash     = "/usr/bin/crash"
+	DefaultLinuxGDB  = "/usr/bin/gdb"
+	defaultDumpSize  = "4G"
+	defaultGuestCPUs = 2
+)
+
+// QEMUPrograms are the only QEMU binaries the supervisor executes.
+var QEMUPrograms = []string{"/usr/bin/qemu-system-x86_64", "/usr/local/bin/qemu-system-x86_64", "/usr/libexec/qemu-kvm"}
+
+// DefaultHypervisor is the hypervisor native to the build platform.
+func DefaultHypervisor() string {
+	if runtime.GOOS == "linux" {
+		return QEMU
+	}
+	return Bhyve
+}
 
 type Config struct {
 	HelperRoot         string   `toml:"helper_root"`
@@ -23,9 +57,14 @@ type Config struct {
 	ZFSRoot            string   `toml:"zfs_root"`
 	StorageBackend     string   `toml:"storage_backend"`
 	StorageRoot        string   `toml:"storage_root"`
+	Hypervisor         string   `toml:"hypervisor"`
+	QEMUBinary         string   `toml:"qemu_binary"`
 	Bridge             string   `toml:"bridge"`
 	LabCIDR            string   `toml:"lab_cidr"`
 	Firmware           string   `toml:"firmware"`
+	FirmwareVars       string   `toml:"firmware_vars"`
+	KGDB               string   `toml:"kgdb"`
+	Crash              string   `toml:"crash"`
 	SSHAuthorizedKey   string   `toml:"ssh_authorized_key,omitempty"`
 	DumpSize           string   `toml:"dump_size"`
 	DefaultMemory      string   `toml:"default_memory"`
@@ -38,7 +77,7 @@ type Config struct {
 }
 
 func Default() Config {
-	return Config{HelperRoot: "/usr/local/libexec", SocketPath: DefaultSocket, StateRoot: "/var/db/vmlab", ZFSRoot: "zroot/vmlab", Bridge: "bridge99", LabCIDR: "192.0.2.0/24", Firmware: "/usr/local/share/edk2-bhyve/BHYVE_UEFI_CODE.fd", DumpSize: "4G", DefaultMemory: "2G", DefaultCPUs: 2, SocketGroup: "vmlab", AllowedImportRoots: []string{"/usr/obj", "/var/tmp/vmlab-imports"}, AllowedPassthrough: []string{}, AllowedUplinks: []string{}}
+	return Config{HelperRoot: "/usr/local/libexec", SocketPath: DefaultSocket, StateRoot: "/var/db/vmlab", ZFSRoot: "zroot/vmlab", Bridge: "bridge99", LabCIDR: "192.0.2.0/24", DumpSize: defaultDumpSize, DefaultMemory: "2G", DefaultCPUs: defaultGuestCPUs, SocketGroup: "vmlab", AllowedImportRoots: []string{"/usr/obj", "/var/tmp/vmlab-imports"}, AllowedPassthrough: []string{}, AllowedUplinks: []string{}}
 }
 func Load(path string) (Config, error) {
 	b, e := os.ReadFile(path)
@@ -53,7 +92,30 @@ func Load(path string) (Config, error) {
 	c.Normalize()
 	return c, c.Validate()
 }
+
+// Normalize fills settings whose defaults depend on other settings, such as
+// the firmware and analyzers for the selected hypervisor.
 func (c *Config) Normalize() {
+	if c.Hypervisor == "" {
+		c.Hypervisor = DefaultHypervisor()
+	}
+	if c.Firmware == "" {
+		c.Firmware = map[string]string{Bhyve: BhyveFirmware, QEMU: OVMFCode}[c.Hypervisor]
+	}
+	if c.Hypervisor == QEMU {
+		if c.FirmwareVars == "" {
+			c.FirmwareVars = OVMFVars
+		}
+		if c.QEMUBinary == "" {
+			c.QEMUBinary = DefaultQEMU
+		}
+	}
+	if c.KGDB == "" {
+		c.KGDB = DefaultKGDB
+	}
+	if c.Crash == "" {
+		c.Crash = DefaultCrash
+	}
 	if c.StorageBackend == "" {
 		c.StorageBackend = "zfs"
 	}
@@ -73,6 +135,9 @@ var datasetRE = regexp.MustCompile(`^[A-Za-z0-9_:.-]+(?:/[A-Za-z0-9_:.-]+)*$`)
 var interfaceRE = regexp.MustCompile(`^[A-Za-z0-9_]{1,15}$`)
 var groupRE = regexp.MustCompile(`^[A-Za-z0-9_-]{1,32}$`)
 var pciRE = regexp.MustCompile(`^[A-Fa-f0-9]{1,4}[/:.][A-Fa-f0-9]{1,4}[/:.][A-Fa-f0-9]{1,4}$`)
+
+// Linux PCI addresses as sysfs and vfio-pci name them: DDDD:BB:SS.F.
+var linuxPCIRE = regexp.MustCompile(`^[0-9a-f]{4}:[0-9a-f]{2}:[01][0-9a-f]\.[0-7]$`)
 var sizeRE = regexp.MustCompile(`^[1-9][0-9]*[kKmMgGtT]?$`)
 
 func Name(s string) error {
@@ -93,11 +158,29 @@ func Interface(s string) error {
 	}
 	return nil
 }
+
+// PCI validates a bhyve passthru selector (B/S/F, B:S:F or B.S.F).
 func PCI(s string) error {
 	if !pciRE.MatchString(s) {
 		return fmt.Errorf("invalid PCI selector %q", s)
 	}
 	return nil
+}
+
+// LinuxPCI validates a full lowercase Linux PCI address for vfio-pci.
+func LinuxPCI(s string) error {
+	if !linuxPCIRE.MatchString(s) {
+		return fmt.Errorf("invalid PCI address %q; use DDDD:BB:SS.F", s)
+	}
+	return nil
+}
+
+// PassthroughSelector validates a passthrough device for the hypervisor.
+func PassthroughSelector(hypervisor, s string) error {
+	if hypervisor == QEMU {
+		return LinuxPCI(s)
+	}
+	return PCI(s)
 }
 func Size(s string) error {
 	if !sizeRE.MatchString(s) {
@@ -113,10 +196,25 @@ func CIDR(s string) (netip.Prefix, error) {
 	return p.Masked(), nil
 }
 func (c Config) Validate() error {
-	for key, p := range map[string]string{"helper_root": c.HelperRoot, "state_root": c.StateRoot, "artifact_root": c.ArtifactRoot, "socket_path": c.SocketPath, "firmware": c.Firmware} {
+	for key, p := range map[string]string{"helper_root": c.HelperRoot, "state_root": c.StateRoot, "artifact_root": c.ArtifactRoot, "socket_path": c.SocketPath, "firmware": c.Firmware, "kgdb": c.KGDB, "crash": c.Crash} {
 		if !filepath.IsAbs(p) || strings.ContainsAny(p, "\x00\r\n") {
 			return fmt.Errorf("%s must be an absolute path", key)
 		}
+	}
+	switch c.Hypervisor {
+	case Bhyve:
+		if c.QEMUBinary != "" || c.FirmwareVars != "" {
+			return fmt.Errorf("qemu_binary and firmware_vars apply only to hypervisor = \"qemu\"")
+		}
+	case QEMU:
+		if !slices.Contains(QEMUPrograms, c.QEMUBinary) {
+			return fmt.Errorf("qemu_binary must be one of %s", strings.Join(QEMUPrograms, ", "))
+		}
+		if !filepath.IsAbs(c.FirmwareVars) || strings.ContainsAny(c.FirmwareVars, "\x00\r\n") {
+			return fmt.Errorf("firmware_vars must be an absolute path")
+		}
+	default:
+		return fmt.Errorf("hypervisor must be bhyve or qemu")
 	}
 	switch c.StorageBackend {
 	case "", "zfs":
@@ -157,7 +255,7 @@ func (c Config) Validate() error {
 		}
 	}
 	for _, s := range c.AllowedPassthrough {
-		if e := PCI(s); e != nil {
+		if e := PassthroughSelector(c.Hypervisor, s); e != nil {
 			return e
 		}
 	}

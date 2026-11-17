@@ -79,7 +79,7 @@ func TestCLIMapsEveryOperation(t *testing.T) {
 				t.Fatal(args, e)
 			}
 			r := <-seen
-			if r.Operation != op || r.Version != 1 {
+			if r.Operation != op || r.Version != protocol.Version {
 				t.Fatal(r)
 			}
 		})

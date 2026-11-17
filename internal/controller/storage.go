@@ -12,12 +12,11 @@ import (
 	"syscall"
 
 	"vmlab/internal/config"
+	"vmlab/internal/kerneldump"
 	"vmlab/internal/model"
 
 	"golang.org/x/sys/unix"
 )
-
-const mdconfig = "/sbin/mdconfig"
 
 // An absent backend in schema-v1 records means ZFS. Never reinterpret existing
 // resources when an administrator changes the selected backend.
@@ -394,8 +393,9 @@ func (c *Controller) removeDisks(v model.VM) error {
 	return err
 }
 
-// Query by backing filename, never trust a saved md unit: units are reused.
-// Recover a previous interrupted preparation only when its mount is ours.
+// releaseImage detaches every device backed by path. Devices are found by
+// backing filename, never from saved state, because units are reused. A
+// previous interrupted preparation is recovered only when its mount is ours.
 func (c *Controller) releaseImage(path, mountpoint string) error {
 	if err := c.checkFile(path); err != nil {
 		return err
@@ -414,44 +414,27 @@ func (c *Controller) releaseImage(path, mountpoint string) error {
 			return err
 		}
 	}
-	text, err := c.run(mdconfig, "-l", "-v")
+	units, err := c.host.attachedImages(path)
 	if err != nil {
 		return err
 	}
-	for _, line := range strings.Split(text, "\n") {
-		fields := strings.Fields(line)
-		if len(fields) < 4 || fields[1] != "vnode" || fields[3] != path {
-			continue
-		}
-		unit := fields[0]
-		if !strings.HasPrefix(unit, "md") {
-			return fmt.Errorf("unexpected md device %q", unit)
-		}
-		n, e := strconv.ParseUint(strings.TrimPrefix(unit, "md"), 10, 32)
-		if e != nil || unit != fmt.Sprintf("md%d", n) {
-			return fmt.Errorf("unexpected md device %q", unit)
-		}
-		mounts, e := c.run("/sbin/mount", "-p")
+	for _, unit := range units {
+		mounts, e := c.host.mounts()
 		if e != nil {
 			return e
 		}
-		for _, line := range strings.Split(mounts, "\n") {
-			fields := strings.Fields(line)
-			if len(fields) < 2 {
+		for _, m := range mounts {
+			if m.device != unit && !strings.HasPrefix(m.device, unit+"p") {
 				continue
 			}
-			device := strings.TrimPrefix(fields[0], "/dev/")
-			if device != unit && !strings.HasPrefix(device, unit+"p") {
-				continue
-			}
-			if fields[1] != mountpoint {
+			if m.mountpoint != mountpoint {
 				return fmt.Errorf("%s mounted outside VM mountpoint; refusing recovery", unit)
 			}
-			if _, e = c.run("/sbin/umount", mountpoint); e != nil {
+			if e = c.host.unmount(mountpoint); e != nil {
 				return e
 			}
 		}
-		if _, e = c.run(mdconfig, "-d", "-u", unit); e != nil {
+		if e = c.host.detachImage(unit); e != nil {
 			return e
 		}
 	}
@@ -469,23 +452,13 @@ func (c *Controller) withImageMode(path, mountpoint string, readOnly bool, fn fu
 	if c.Config.DryRun {
 		return fn(path)
 	}
-	args := []string{"-a", "-t", "vnode"}
-	if readOnly {
-		args = append(args, "-o", "readonly")
-	}
-	args = append(args, "-f", path)
-	unit, err := c.run(mdconfig, args...)
+	device, err := c.host.attachImage(path, readOnly)
 	if err != nil {
 		return err
 	}
-	unit = strings.TrimSpace(unit)
-	n, e := strconv.ParseUint(strings.TrimPrefix(unit, "md"), 10, 32)
-	if e != nil || unit != fmt.Sprintf("md%d", n) {
-		return fmt.Errorf("unexpected mdconfig response %q", unit)
-	}
 	// releaseImage also recovers a failed unmount without forcing a detach.
 	defer func() { err = errors.Join(err, c.releaseImage(path, mountpoint)) }()
-	return fn("/dev/" + unit)
+	return fn(device)
 }
 
 func (c *Controller) checkFileStorage() error {
@@ -549,19 +522,138 @@ func (c *Controller) preserveDump(v model.VM, output string) (snapshot, backup s
 	err = syncDirectory(output)
 	return
 }
+
+// extractDump copies a FreeBSD kernel dump out of the dump disk: with
+// savecore on a FreeBSD host, or with the built-in reader elsewhere.
 func (c *Controller) extractDump(v model.VM, output, backup string) error {
+	if c.host.name() == config.QEMU {
+		if c.Config.DryRun {
+			return nil
+		}
+		source := v.DumpDevice
+		if v.StorageBackend == "file" {
+			source = backup
+		}
+		_, _, err := kerneldump.Extract(source, output)
+		return err
+	}
 	if v.StorageBackend != "file" {
 		_, err := c.run(savecore, "-k", output, v.DumpDevice)
 		return err
 	}
 	return c.withImageMode(backup, "", true, func(device string) error { _, err := c.run(savecore, "-k", output, device); return err })
 }
-func (c *Controller) clearDump(v model.VM) error {
-	if v.StorageBackend != "file" {
+func (c *Controller) clearDump(v model.VM, method string) error {
+	switch {
+	case method != model.DumpDisk:
+		// Guest memory needs no clearing; kdump collection only accepts
+		// vmcores written after the VM last started.
+		return nil
+	case c.host.name() == config.QEMU:
+		if c.Config.DryRun {
+			return nil
+		}
+		return kerneldump.Clear(v.DumpDevice)
+	case v.StorageBackend != "file":
 		_, err := c.run(savecore, "-c", v.DumpDevice)
 		return err
 	}
 	return c.withImage(v.DumpDevice, "", func(device string) error { _, err := c.run(savecore, "-c", device); return err })
+}
+
+// extractKdump copies the newest vmcore directory from a Linux guest's
+// ext4 dump disk, mounted read-only, into output/kdump.
+func (c *Controller) extractKdump(v model.VM, output, backup string) error {
+	mountpoint := filepath.Join(c.runtime(v.Name), "mount-dump")
+	if err := os.MkdirAll(mountpoint, 0700); err != nil {
+		return err
+	}
+	if info, err := os.Lstat(mountpoint); err != nil || !info.IsDir() {
+		return fmt.Errorf("dump mount point %s is not a directory", mountpoint)
+	}
+	copyNewest := func(device string) (err error) {
+		if err = c.host.mount(c.host.fsType("ext4"), device, mountpoint, true); err != nil {
+			return err
+		}
+		defer func() { err = errors.Join(err, c.host.unmount(mountpoint)) }()
+		var since uint64
+		if v.StartedAt != nil {
+			since = *v.StartedAt
+		}
+		return copyKdump(mountpoint, filepath.Join(output, "kdump"), since)
+	}
+	if c.Config.DryRun {
+		return copyKdump(mountpoint, filepath.Join(output, "kdump"), 0)
+	}
+	if v.StorageBackend == "file" {
+		return c.withImageMode(backup, mountpoint, true, copyNewest)
+	}
+	return copyNewest(v.DumpDevice)
+}
+
+// copyKdump copies the vmcore and dmesg of the newest crash directory that
+// was written since the VM started, through os.Root so a guest-controlled
+// file system cannot redirect the copy with symlinks.
+func copyKdump(mountpoint, dest string, since uint64) error {
+	root, err := os.OpenRoot(mountpoint)
+	if err != nil {
+		return err
+	}
+	defer func() { _ = root.Close() }()
+	dir, err := root.Open(".")
+	if err != nil {
+		return err
+	}
+	entries, err := dir.ReadDir(-1)
+	_ = dir.Close()
+	if err != nil {
+		return err
+	}
+	newest, newestTime := "", int64(0)
+	for _, item := range entries {
+		info, e := root.Lstat(item.Name())
+		if e != nil || !info.IsDir() || item.Name() == "lost+found" {
+			continue
+		}
+		if t := info.ModTime().Unix(); t >= int64(since) && t >= newestTime {
+			newest, newestTime = item.Name(), t
+		}
+	}
+	if newest == "" {
+		return fmt.Errorf("no kdump vmcore written since the VM started")
+	}
+	crash, err := root.OpenRoot(newest)
+	if err != nil {
+		return err
+	}
+	defer func() { _ = crash.Close() }()
+	d, err := crash.Open(".")
+	if err != nil {
+		return err
+	}
+	files, err := d.ReadDir(-1)
+	_ = d.Close()
+	if err != nil {
+		return err
+	}
+	if err = os.MkdirAll(dest, 0750); err != nil {
+		return err
+	}
+	copied := 0
+	for _, f := range files {
+		n := f.Name()
+		if !f.Type().IsRegular() || !(n == "vmcore" || strings.HasPrefix(n, "dump.") || strings.HasPrefix(n, "dmesg.") || strings.HasPrefix(n, "vmcore-dmesg")) {
+			continue
+		}
+		if _, _, err = copyFromRoot(crash, n, filepath.Join(dest, n)); err != nil {
+			return err
+		}
+		copied++
+	}
+	if copied == 0 {
+		return fmt.Errorf("crash directory %s has no vmcore", newest)
+	}
+	return nil
 }
 
 // openImage pins a checked internal image for the lifetime of a copy. Source

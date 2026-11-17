@@ -8,11 +8,13 @@ import (
 	"io"
 	"net"
 	"os"
+	"path/filepath"
 	"regexp"
 	"sync"
 	"time"
 
 	"vmlab/internal/daemon"
+	"vmlab/internal/model"
 
 	"golang.org/x/sys/unix"
 	"golang.org/x/term"
@@ -26,6 +28,33 @@ func ValidateDevice(path string) error {
 	}
 	return nil
 }
+
+// SerialSocket is the socket a QEMU guest serial port connects to, in the
+// root-only PrivateDir beside the client socket, so lab users cannot
+// impersonate the guest.
+const (
+	SerialSocket = model.SerialSocket
+	PrivateDir   = model.QEMUPrivateDir
+)
+
+// ValidateSerialSocket accepts only the VM's serial socket in the private
+// directory beside its client socket, so the broker never binds elsewhere.
+func ValidateSerialSocket(path, socket string) error {
+	if !filepath.IsAbs(path) || filepath.Base(path) != SerialSocket || filepath.Dir(path) != filepath.Join(filepath.Dir(socket), PrivateDir) {
+		return fmt.Errorf("serial socket must be %s/%s beside the console socket", PrivateDir, SerialSocket)
+	}
+	info, e := os.Lstat(filepath.Dir(path))
+	if e != nil {
+		return e
+	}
+	if !info.IsDir() || info.Mode().Perm()&0077 != 0 {
+		return fmt.Errorf("%s must be a private directory", filepath.Dir(path))
+	}
+	return nil
+}
+
+// Run brokers an nmdm device (bhyve). RunSerialSocket brokers a QEMU serial
+// chardev that connects to the broker.
 func Run(ctx context.Context, device, socket, logPath string) error {
 	if e := ValidateDevice(device); e != nil {
 		return e
@@ -44,20 +73,69 @@ func Run(ctx context.Context, device, socket, logPath string) error {
 		return e
 	}
 	defer func() { _ = term.Restore(fd, original) }()
+	log, listener, e := openClient(socket, logPath)
+	if e != nil {
+		return e
+	}
+	defer func() { _ = log.Close(); _ = listener.Close() }()
+	return Serve(ctx, listener, f, f, log)
+}
+
+func openClient(socket, logPath string) (*os.File, *net.UnixListener, error) {
 	log, e := os.OpenFile(logPath, os.O_CREATE|os.O_WRONLY|os.O_APPEND|unix.O_NOFOLLOW, 0640)
 	if e != nil {
+		return nil, nil, e
+	}
+	listener, e := net.ListenUnix("unix", &net.UnixAddr{Name: socket, Net: "unix"})
+	if e != nil {
+		_ = log.Close()
+		return nil, nil, e
+	}
+	if e = os.Chmod(socket, 0660); e != nil {
+		_ = log.Close()
+		_ = listener.Close()
+		return nil, nil, e
+	}
+	return log, listener, nil
+}
+
+// RunSerialSocket listens on serial for the hypervisor's serial port before
+// the hypervisor starts, so no early boot output is lost, then brokers the
+// first connection exactly as an nmdm device. The client socket is ready
+// immediately; input sent before the guest connects is discarded.
+func RunSerialSocket(ctx context.Context, serial, socket, logPath string) error {
+	if e := ValidateSerialSocket(serial, socket); e != nil {
 		return e
 	}
-	defer func() { _ = log.Close() }()
-	listener, e := net.ListenUnix("unix", &net.UnixAddr{Name: socket, Net: "unix"})
+	for _, p := range []string{serial, socket} {
+		if e := daemon.PrepareSocket(p); e != nil {
+			return e
+		}
+	}
+	device, e := net.ListenUnix("unix", &net.UnixAddr{Name: serial, Net: "unix"})
 	if e != nil {
 		return e
 	}
-	defer func() { _ = listener.Close() }()
-	if e = os.Chmod(socket, 0660); e != nil {
+	defer func() { _ = device.Close() }()
+	if e = os.Chmod(serial, 0600); e != nil {
 		return e
 	}
-	return Serve(ctx, listener, f, f, log)
+	log, listener, e := openClient(socket, logPath)
+	if e != nil {
+		return e
+	}
+	defer func() { _ = log.Close(); _ = listener.Close() }()
+	stop := context.AfterFunc(ctx, func() { _ = device.Close() })
+	defer stop()
+	conn, e := device.AcceptUnix()
+	if e != nil {
+		if ctx.Err() != nil {
+			return nil
+		}
+		return e
+	}
+	_ = device.Close()
+	return Serve(ctx, listener, conn, conn, log)
 }
 
 type session struct {

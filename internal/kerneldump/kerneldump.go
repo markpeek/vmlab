@@ -1,0 +1,305 @@
+// Package kerneldump reads and clears FreeBSD kernel dumps on a raw dump
+// device, as savecore(8) does, so a host without FreeBSD tools can collect a
+// FreeBSD guest's crash dump.
+//
+// A dump occupies the end of the device: a leading header, an optional
+// encryption key, the dump data, and a trailing copy of the header in the
+// last sector. Header fields are big-endian. The parser accepts a dump only
+// when the header magic, version and parity are valid and the leading and
+// trailing headers are identical, which also proves the computed offsets.
+package kerneldump
+
+import (
+	"bytes"
+	"encoding/binary"
+	"fmt"
+	"io"
+	"os"
+	"path/filepath"
+	"strconv"
+	"strings"
+	"time"
+)
+
+const (
+	HeaderSize    = 512
+	MagicDump     = "FreeBSD Kernel Dump"
+	MagicText     = "FreeBSD Text Dump"
+	MagicCleared  = "Cleared Kernel Dump"
+	Version       = 4
+	maxBlockSize  = 1 << 20
+	compressNone  = 0
+	compressGzip  = 1
+	compressZstd  = 2
+	magicLength   = 20
+	offArch       = 20
+	offVersion    = 32
+	offArchVer    = 36
+	offLength     = 40
+	offExtent     = 48
+	offTime       = 56
+	offKeySize    = 64
+	offBlockSize  = 68
+	offCompress   = 72
+	offHostname   = 73
+	offVersionStr = 137
+	offPanic      = 329
+	offParity     = 508
+)
+
+// Header is a decoded struct kerneldumpheader (version 4).
+type Header struct {
+	Magic         string
+	Architecture  string
+	Version       uint32
+	ArchVersion   uint32
+	DumpLength    uint64
+	DumpExtent    uint64
+	DumpTime      uint64
+	KeySize       uint32
+	BlockSize     uint32
+	Compression   uint8
+	Hostname      string
+	VersionString string
+	PanicString   string
+	Parity        uint32
+}
+
+func cstring(b []byte) string {
+	if i := bytes.IndexByte(b, 0); i >= 0 {
+		b = b[:i]
+	}
+	return string(b)
+}
+
+// Parity is the XOR of the header's 32-bit words; a valid header XORs to 0.
+func Parity(b []byte) uint32 {
+	var p uint32
+	for i := 0; i+4 <= len(b); i += 4 {
+		p ^= binary.BigEndian.Uint32(b[i:])
+	}
+	return p
+}
+
+// Parse decodes one 512-byte header without judging whether it is valid.
+func Parse(b []byte) (Header, error) {
+	if len(b) != HeaderSize {
+		return Header{}, fmt.Errorf("kernel dump header must be %d bytes", HeaderSize)
+	}
+	be := binary.BigEndian
+	return Header{
+		Magic:         cstring(b[:magicLength]),
+		Architecture:  cstring(b[offArch:offVersion]),
+		Version:       be.Uint32(b[offVersion:]),
+		ArchVersion:   be.Uint32(b[offArchVer:]),
+		DumpLength:    be.Uint64(b[offLength:]),
+		DumpExtent:    be.Uint64(b[offExtent:]),
+		DumpTime:      be.Uint64(b[offTime:]),
+		KeySize:       be.Uint32(b[offKeySize:]),
+		BlockSize:     be.Uint32(b[offBlockSize:]),
+		Compression:   b[offCompress],
+		Hostname:      cstring(b[offHostname:offVersionStr]),
+		VersionString: cstring(b[offVersionStr:offPanic]),
+		PanicString:   cstring(b[offPanic:offParity]),
+		Parity:        be.Uint32(b[offParity:]),
+	}, nil
+}
+
+// Dump locates a verified dump on a device.
+type Dump struct {
+	Header Header
+	// Trailer is the offset of the trailing header; Data and Extent locate
+	// the dump bytes.
+	Trailer int64
+	Data    int64
+	Extent  int64
+}
+
+// ErrNoDump reports a device without an uncleared kernel dump.
+var ErrNoDump = fmt.Errorf("no kernel dump on device")
+
+// Locate finds and verifies the dump at the end of a device of the given size.
+func Locate(r io.ReaderAt, size int64) (Dump, error) {
+	var last error = ErrNoDump
+	// The trailer is in the device's last sector; try common sector sizes.
+	for _, sector := range []int64{512, 4096} {
+		if size < 2*sector {
+			continue
+		}
+		d, err := locateSector(r, size, sector)
+		if err == nil {
+			return d, nil
+		}
+		if err != ErrNoDump {
+			last = err
+		}
+	}
+	return Dump{}, last
+}
+
+func locateSector(r io.ReaderAt, size, sector int64) (Dump, error) {
+	trailer := size - sector
+	b := make([]byte, HeaderSize)
+	if _, err := r.ReadAt(b, trailer); err != nil {
+		return Dump{}, err
+	}
+	h, err := Parse(b)
+	if err != nil {
+		return Dump{}, err
+	}
+	if h.Magic != MagicDump && h.Magic != MagicText {
+		return Dump{}, ErrNoDump
+	}
+	if Parity(b) != 0 {
+		return Dump{}, fmt.Errorf("kernel dump trailer parity mismatch")
+	}
+	if h.Version != Version {
+		return Dump{}, fmt.Errorf("unsupported kernel dump version %d", h.Version)
+	}
+	if int64(h.BlockSize) != sector || h.BlockSize&(h.BlockSize-1) != 0 || h.BlockSize > maxBlockSize {
+		return Dump{}, fmt.Errorf("kernel dump block size %d does not match sector %d", h.BlockSize, sector)
+	}
+	if h.KeySize != 0 {
+		return Dump{}, fmt.Errorf("encrypted kernel dumps are not supported")
+	}
+	extent := h.DumpExtent
+	if extent == 0 {
+		extent = h.DumpLength
+	}
+	if extent == 0 || extent > uint64(size) {
+		return Dump{}, fmt.Errorf("kernel dump extent %d exceeds device", extent)
+	}
+	leader := trailer - int64(extent) - int64(h.KeySize) - sector
+	if leader < 0 {
+		return Dump{}, fmt.Errorf("kernel dump extends before device start")
+	}
+	lb := make([]byte, HeaderSize)
+	if _, err = r.ReadAt(lb, leader); err != nil {
+		return Dump{}, err
+	}
+	if !bytes.Equal(lb, b) {
+		return Dump{}, fmt.Errorf("kernel dump leading and trailing headers differ")
+	}
+	return Dump{Header: h, Trailer: trailer, Data: leader + sector + int64(h.KeySize), Extent: int64(extent)}, nil
+}
+
+func deviceSize(f *os.File) (int64, error) {
+	n, err := f.Seek(0, io.SeekEnd)
+	if err != nil {
+		return 0, err
+	}
+	_, err = f.Seek(0, io.SeekStart)
+	return n, err
+}
+
+func nextIndex(dir string) (int, error) {
+	entries, err := os.ReadDir(dir)
+	if err != nil {
+		return 0, err
+	}
+	n := 0
+	for _, e := range entries {
+		for _, p := range []string{"vmcore.", "info.", "textdump.tar."} {
+			rest, ok := strings.CutPrefix(e.Name(), p)
+			if !ok {
+				continue
+			}
+			digits, _, _ := strings.Cut(rest, ".")
+			if i, err := strconv.Atoi(digits); err == nil && i >= n {
+				n = i + 1
+			}
+		}
+	}
+	return n, nil
+}
+
+// Extract copies a verified dump from device into dir as vmcore.N (or
+// textdump.tar.N) with a savecore-style info.N, leaving the device unchanged.
+func Extract(device, dir string) (core, info string, err error) {
+	f, err := os.Open(device)
+	if err != nil {
+		return "", "", err
+	}
+	defer func() { _ = f.Close() }()
+	size, err := deviceSize(f)
+	if err != nil {
+		return "", "", err
+	}
+	d, err := Locate(f, size)
+	if err != nil {
+		return "", "", err
+	}
+	n, err := nextIndex(dir)
+	if err != nil {
+		return "", "", err
+	}
+	name := fmt.Sprintf("vmcore.%d", n)
+	if d.Header.Magic == MagicText {
+		name = fmt.Sprintf("textdump.tar.%d", n)
+	}
+	switch d.Header.Compression {
+	case compressNone:
+	case compressGzip:
+		name += ".gz"
+	case compressZstd:
+		name += ".zst"
+	default:
+		return "", "", fmt.Errorf("unknown kernel dump compression %d", d.Header.Compression)
+	}
+	core = filepath.Join(dir, name)
+	info = filepath.Join(dir, fmt.Sprintf("info.%d", n))
+	out, err := os.OpenFile(core, os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0640)
+	if err != nil {
+		return "", "", err
+	}
+	_, copyErr := io.Copy(out, io.NewSectionReader(f, d.Data, d.Extent))
+	if copyErr == nil {
+		copyErr = out.Sync()
+	}
+	if closeErr := out.Close(); copyErr == nil {
+		copyErr = closeErr
+	}
+	if copyErr != nil {
+		_ = os.Remove(core)
+		return "", "", copyErr
+	}
+	if err = os.WriteFile(info, []byte(d.Info(device)), 0640); err != nil {
+		_ = os.Remove(core)
+		return "", "", err
+	}
+	return core, info, nil
+}
+
+// Info renders the header like savecore's info file.
+func (d Dump) Info(device string) string {
+	h := d.Header
+	compression := map[uint8]string{compressNone: "none", compressGzip: "gzip", compressZstd: "zstd"}[h.Compression]
+	return fmt.Sprintf("Dump header from device %s\n  Architecture: %s\n  Architecture Version: %d\n  Dump Length: %d\n  Blocksize: %d\n  Compression: %s\n  Dumptime: %s\n  Hostname: %s\n  Magic: %s\n  Version String: %s  Panic String: %s\n  Dump Parity: %d\n  Bounds: 0\n  Dump Status: good\n",
+		device, h.Architecture, h.ArchVersion, h.DumpLength, h.BlockSize, compression,
+		time.Unix(int64(h.DumpTime), 0).UTC().Format(time.RFC1123), h.Hostname, h.Magic,
+		h.VersionString, h.PanicString, h.Parity)
+}
+
+// Clear marks the dump on device as collected, as savecore -c does, by
+// replacing the trailing header's magic.
+func Clear(device string) error {
+	f, err := os.OpenFile(device, os.O_RDWR, 0)
+	if err != nil {
+		return err
+	}
+	defer func() { _ = f.Close() }()
+	size, err := deviceSize(f)
+	if err != nil {
+		return err
+	}
+	d, err := Locate(f, size)
+	if err != nil {
+		return err
+	}
+	magic := make([]byte, magicLength)
+	copy(magic, MagicCleared)
+	if _, err = f.WriteAt(magic, d.Trailer); err != nil {
+		return err
+	}
+	return f.Sync()
+}

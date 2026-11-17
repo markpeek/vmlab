@@ -2,7 +2,7 @@ GO?= go
 PREFIX?= /usr/local
 DESTDIR?=
 
-.PHONY: build fmt test ci test-lab test-storage install install-skill clean
+.PHONY: build fmt test ci test-lab test-storage test-qemu-smoke install install-skill clean
 
 build:
 	mkdir -p bin
@@ -19,6 +19,9 @@ ci:
 
 test-storage:
 	VMLAB_STORAGE_TEST=1 $(GO) test -tags=lab ./internal/controller -run '^TestNativeFileStorage$$' -count=1 -v -timeout 5m
+
+test-qemu-smoke:
+	$(GO) test -tags=lab ./internal/controller -run '^TestNativeQEMULinuxPanic$$' -count=1 -v -timeout 5m
 
 test-lab: build
 	sh scripts/test-lab.sh

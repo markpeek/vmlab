@@ -12,32 +12,28 @@ import (
 	"strings"
 	"unicode"
 
-	"vmlab/internal/config"
 	"vmlab/internal/model"
 	"vmlab/internal/store"
 )
 
 type collectionRecord struct {
 	model.Record
+	Method       string `json:"method,omitempty"`
 	DumpSnapshot string `json:"dump_snapshot,omitempty"`
 	DumpCopy     string `json:"dump_copy,omitempty"`
-	SavecoreOK   bool   `json:"savecore_ok"`
-	Verified     bool   `json:"verified"`
-	ClearOK      bool   `json:"clear_ok"`
-	CollectedAt  uint64 `json:"collected_at"`
+	// SavecoreOK reports that the core was extracted, by savecore or the
+	// method's equivalent; the name is kept for existing records.
+	SavecoreOK  bool   `json:"savecore_ok"`
+	Verified    bool   `json:"verified"`
+	ClearOK     bool   `json:"clear_ok"`
+	CollectedAt uint64 `json:"collected_at"`
 }
 
-func (c *Controller) collect(name string) (string, error) {
-	v, e := c.status(name)
-	if e != nil {
-		return "", e
-	}
-	if v.Phase == model.Running {
-		return "", fmt.Errorf("stop VM before collecting a dump")
-	}
+func (c *Controller) artifactDir(name string) (string, error) {
 	stamp := c.now()
 	base := filepath.Join(c.Config.ArtifactRoot, fmt.Sprintf("%s-%d", name, stamp))
 	output := base
+	var e error
 	for attempt := 0; attempt < 1000000; attempt++ {
 		if attempt > 0 {
 			output = fmt.Sprintf("%s-%06d", base, attempt)
@@ -50,14 +46,64 @@ func (c *Controller) collect(name string) (string, error) {
 	if e != nil {
 		return "", e
 	}
-	if e = syncDirectory(c.Config.ArtifactRoot); e != nil {
-		return "", e
-	}
-	snapshot, backup, e := c.preserveDump(v, output)
+	return output, syncDirectory(c.Config.ArtifactRoot)
+}
+
+func (c *Controller) collect(name string) (string, error) {
+	v, e := c.status(name)
 	if e != nil {
 		return "", e
 	}
-	extractErr := c.extractDump(v, output, backup)
+	method := v.DumpMethodName()
+	if method == model.DumpGuestMemory {
+		if v.Phase != model.Running {
+			return "", fmt.Errorf("guest-memory dumps are taken from the running, panicked guest; VM %s has stopped", name)
+		}
+	} else if v.Phase == model.Running {
+		return "", fmt.Errorf("stop VM before collecting a dump")
+	}
+	stamp := c.now()
+	output, e := c.artifactDir(name)
+	if e != nil {
+		return "", e
+	}
+	record := collectionRecord{Record: model.NewRecord(), Method: method, CollectedAt: stamp}
+	var extractErr, verifyErr, clearErr error
+	switch method {
+	case model.DumpGuestMemory:
+		core := filepath.Join(output, guestMemoryCore)
+		extractErr = c.host.dumpMemory(v, core)
+		// The core is complete, or failed, before the guest is released.
+		if _, e = c.stop(name, true); e != nil {
+			return "", e
+		}
+		if v, e = c.load(name); e != nil {
+			return "", e
+		}
+		if extractErr == nil {
+			verifyErr = verifyKdumpCore(core)
+		}
+	default:
+		snapshot, backup, e := c.preserveDump(v, output)
+		if e != nil {
+			return "", e
+		}
+		record.DumpSnapshot, record.DumpCopy = snapshot, backup
+		if method == model.DumpKdump {
+			extractErr = c.extractKdump(v, output, backup)
+			if extractErr == nil {
+				verifyErr = verifyLinuxCore(output)
+			}
+		} else {
+			extractErr = c.extractDump(v, output, backup)
+			if extractErr == nil {
+				verifyErr = verifyCore(output)
+			}
+		}
+	}
+	if extractErr != nil {
+		verifyErr = fmt.Errorf("extraction failed before verification")
+	}
 	for _, file := range []string{"serial.log", "hypervisor.log", "hypervisor-argv.json"} {
 		src := filepath.Join(c.runtime(name), file)
 		if exists(src) {
@@ -76,19 +122,15 @@ func (c *Controller) collect(name string) (string, error) {
 	if e = store.Write(filepath.Join(output, "symbols.json"), symbols); e != nil {
 		return "", e
 	}
-	verifyErr := fmt.Errorf("savecore failed before verification")
-	if extractErr == nil {
-		verifyErr = verifyCore(output)
-	}
-	clearErr := fmt.Errorf("dump header retained because collection was not verified")
+	clearErr = fmt.Errorf("dump header retained because collection was not verified")
 	if extractErr == nil && verifyErr == nil {
-		clearErr = c.clearDump(v)
+		clearErr = c.clearDump(v, method)
 	}
-	record := collectionRecord{Record: model.NewRecord(), DumpSnapshot: snapshot, DumpCopy: backup, SavecoreOK: extractErr == nil, Verified: verifyErr == nil, ClearOK: clearErr == nil, CollectedAt: stamp}
+	record.SavecoreOK, record.Verified, record.ClearOK = extractErr == nil, verifyErr == nil, clearErr == nil
 	if e = store.Write(filepath.Join(output, "collection.json"), record); e != nil {
 		return "", e
 	}
-	if _, e = c.run("/bin/chmod", "-R", "g+rX,o-rwx", output); e != nil {
+	if e = c.chmodTree(output, "g+rX,o-rwx"); e != nil {
 		return "", e
 	}
 	for _, e = range []error{extractErr, verifyErr, clearErr} {
@@ -98,6 +140,60 @@ func (c *Controller) collect(name string) (string, error) {
 	}
 	v.Phase = model.Collected
 	return output, c.save(v)
+}
+
+// chmodTree applies a symbolic mode to a collected artifact tree.
+func (c *Controller) chmodTree(dir, mode string) error {
+	_, e := c.run("/bin/chmod", "-R", mode, dir)
+	return e
+}
+
+// guestMemoryCore is the kdump-compressed core QEMU writes.
+const guestMemoryCore = "vmcore.kdump"
+
+// verifyKdumpCore checks the kdump-compressed signature QEMU writes.
+func verifyKdumpCore(path string) error {
+	f, e := os.Open(path)
+	if e != nil {
+		return e
+	}
+	defer func() { _ = f.Close() }()
+	b := make([]byte, 8)
+	if _, e = io.ReadFull(f, b); e != nil || (string(b) != "KDUMP   " && !strings.HasPrefix(string(b), "\x7fELF")) {
+		return fmt.Errorf("%s is not a kdump or ELF core", path)
+	}
+	return nil
+}
+
+// verifyLinuxCore requires a nonempty vmcore copied from the guest.
+func verifyLinuxCore(dir string) error {
+	core, e := linuxCore(dir)
+	if e != nil {
+		return e
+	}
+	s, e := os.Lstat(core)
+	if e != nil || !s.Mode().IsRegular() || s.Size() == 0 {
+		return fmt.Errorf("%s is missing, empty, or not regular", core)
+	}
+	return nil
+}
+
+// linuxCore finds the vmcore in a collection: QEMU's guest-memory core, a
+// kdump-tools dump.STAMP, or a kexec-tools vmcore.
+func linuxCore(dir string) (string, error) {
+	if p := filepath.Join(dir, guestMemoryCore); exists(p) {
+		return p, nil
+	}
+	entries, e := os.ReadDir(filepath.Join(dir, "kdump"))
+	if e != nil {
+		return "", fmt.Errorf("no Linux vmcore in %s", dir)
+	}
+	for _, item := range entries {
+		if n := item.Name(); n == "vmcore" || strings.HasPrefix(n, "dump.") {
+			return filepath.Join(dir, "kdump", n), nil
+		}
+	}
+	return "", fmt.Errorf("no Linux vmcore in %s", dir)
 }
 
 // replaceFile writes a new file and renames it into place, replacing rather
@@ -182,10 +278,26 @@ func latestRun(root, name string) (string, error) {
 
 var artifactName = regexp.MustCompile(`^[A-Za-z0-9._-]{1,255}$`)
 
-func (c *Controller) snapshotModule(dir, path string) (model.AnalysisModule, error) {
+// snapshotModule copies an analysis module, and its sibling .ko.debug, into
+// the run. FreeBSD modules require the debug sibling; a Linux module carries
+// its own debug information, so its sibling is optional.
+func (c *Controller) snapshotModule(dir, path string, requireDebug bool) (model.AnalysisModule, error) {
 	var m model.AnalysisModule
+	debug := requireDebug
+	if !requireDebug {
+		if s, e := os.Lstat(path + ".debug"); e == nil || !os.IsNotExist(e) {
+			debug = true
+			if e == nil && !s.Mode().IsRegular() {
+				return m, fmt.Errorf("analysis module must be regular: %s.debug", path)
+			}
+		}
+	}
+	paths := []string{path}
+	if debug {
+		paths = append(paths, path+".debug")
+	}
 	// Reject symlinked modules, including the debug sibling, before resolving imports.
-	for _, p := range []string{path, path + ".debug"} {
+	for _, p := range paths {
 		s, e := os.Lstat(p)
 		if e != nil {
 			return m, e
@@ -210,8 +322,12 @@ func (c *Controller) snapshotModule(dir, path string) (model.AnalysisModule, err
 			_ = f.Close()
 		}
 	}()
+	names := []string{rel}
+	if debug {
+		names = append(names, rel+".debug")
+	}
 	hashes := []string{}
-	for _, name := range []string{rel, rel + ".debug"} {
+	for _, name := range names {
 		f, e := root.Open(name)
 		if e != nil {
 			return m, e
@@ -226,10 +342,20 @@ func (c *Controller) snapshotModule(dir, path string) (model.AnalysisModule, err
 		}
 		hashes = append(hashes, hex.EncodeToString(h.Sum(nil)))
 	}
-	mh, dh := hashes[0], hashes[1]
-	dest := filepath.Join(dir, "modules", mh[:16]+"-"+dh[:16])
-	m = model.AnalysisModule{Source: source, DebugSource: source + ".debug", Module: filepath.Join(dest, filepath.Base(source)), Debug: filepath.Join(dest, filepath.Base(source)+".debug"), ModuleSHA256: mh, DebugSHA256: dh}
-	for i, to := range []string{m.Module, m.Debug} {
+	mh, dh := hashes[0], ""
+	id := mh[:16]
+	if debug {
+		dh = hashes[1]
+		id += "-" + dh[:16]
+	}
+	dest := filepath.Join(dir, "modules", id)
+	m = model.AnalysisModule{Source: source, Module: filepath.Join(dest, filepath.Base(source)), ModuleSHA256: mh}
+	targets := []string{m.Module}
+	if debug {
+		m.DebugSource, m.Debug, m.DebugSHA256 = source+".debug", filepath.Join(dest, filepath.Base(source)+".debug"), dh
+		targets = append(targets, m.Debug)
+	}
+	for i, to := range targets {
 		got, _, e := copyFrom(files[i], to)
 		if e != nil {
 			return m, e
@@ -240,16 +366,46 @@ func (c *Controller) snapshotModule(dir, path string) (model.AnalysisModule, err
 	}
 	return m, nil
 }
+
+func unsafeScriptPath(p string) bool {
+	return strings.ContainsAny(p, "\"'\\;|<>$`") || strings.IndexFunc(p, func(r rune) bool { return unicode.IsSpace(r) || unicode.IsControl(r) }) >= 0
+}
+
 func kgdbCommands(modules []model.AnalysisModule) (string, error) {
 	s := "set pagination off\n"
 	for _, m := range modules {
-		if strings.ContainsAny(m.Module, "\"'\\;") || strings.IndexFunc(m.Module, func(r rune) bool { return unicode.IsSpace(r) || unicode.IsControl(r) }) >= 0 {
+		if unsafeScriptPath(m.Module) {
 			return "", fmt.Errorf("unsafe kgdb module path")
 		}
 		s += "add-kld " + m.Module + "\n"
 	}
 	return s + "printf \"\\n=== panic ===\\n\"\np panicstr\ninfo threads\nthread apply all bt full\nquit\n", nil
 }
+
+// crashCommands is the batch script for crash(8). Modules from the symbol
+// set are loaded with mod -S; explicit analysis modules replace them.
+func crashCommands(modules []model.AnalysisModule, moduleTree string) (string, error) {
+	s := "set scroll off\nsys\nbt\n"
+	if moduleTree != "" {
+		if unsafeScriptPath(moduleTree) {
+			return "", fmt.Errorf("unsafe crash module path")
+		}
+		s += "mod -S " + moduleTree + "\n"
+	}
+	for _, m := range modules {
+		p := m.Module
+		if m.Debug != "" {
+			p = m.Debug
+		}
+		if unsafeScriptPath(p) {
+			return "", fmt.Errorf("unsafe crash module path")
+		}
+		name := strings.ReplaceAll(strings.TrimSuffix(filepath.Base(m.Module), ".ko"), "-", "_")
+		s += "mod -s " + name + " " + p + "\n"
+	}
+	return s + "bt\nlog\nps\nbt -a\nexit\n", nil
+}
+
 func (c *Controller) analyze(name string, paths []string) (string, error) {
 	v, e := c.load(name)
 	if e != nil {
@@ -270,69 +426,97 @@ func (c *Controller) analyze(name string, paths []string) (string, error) {
 	if e = store.Read(filepath.Join(dir, "symbols.json"), &symbols); e != nil {
 		return "", e
 	}
-
-	if e = config.Name(symbols.Name); e != nil {
+	files, e := c.verifiedSymbols(symbols)
+	if e != nil {
 		return "", e
 	}
-	if symbols.StoredAt != filepath.Join(c.Config.StateRoot, "symbol-files", symbols.Name) {
-		return "", fmt.Errorf("invalid recorded symbol storage")
+	linux := symbols.GuestOS() == model.Linux
+	debugName, analyzer, report := "kernel.debug", c.Config.KGDB, "kgdb.txt"
+	if linux {
+		debugName, analyzer, report = linuxDebug, c.Config.Crash, "crash.txt"
 	}
 	kernel := ""
-	for _, f := range symbols.Files {
-		if !filepath.IsLocal(f.Path) {
-			return "", fmt.Errorf("unsafe symbol path")
-		}
-		if filepath.Base(f.Path) == "kernel.debug" {
-			kernel = filepath.Join(symbols.StoredAt, f.Path)
-			hash, e := hashFile(kernel)
-			if e != nil {
-				return "", e
-			}
-			if hash != f.SHA256 {
-				return "", fmt.Errorf("kernel checksum mismatch")
-			}
+	for _, f := range files {
+		if filepath.Base(f.rel) == debugName {
+			kernel = f.abs
 			break
 		}
 	}
 	if kernel == "" {
-		return "", fmt.Errorf("symbol manifest has no kernel.debug")
+		return "", fmt.Errorf("symbol manifest has no %s", debugName)
 	}
-	core, e := firstMatching(dir, "vmcore.")
+	if !c.Config.DryRun && !regularFile(analyzer) {
+		return "", fmt.Errorf("%s is not installed on this host; the collected run in %s is ready for offline analysis with %s", analyzer, dir, debugName)
+	}
+	var core string
+	if linux {
+		core, e = linuxCore(dir)
+	} else {
+		core, e = firstMatching(dir, "vmcore.")
+	}
 	if e != nil {
 		return "", e
 	}
 	modules := []model.AnalysisModule{}
 	for _, p := range paths {
-		m, e := c.snapshotModule(dir, p)
+		m, e := c.snapshotModule(dir, p, !linux)
 		if e != nil {
 			return "", e
 		}
 		modules = append(modules, m)
 	}
-	commands, e := kgdbCommands(modules)
+	var commands string
+	var args []string
+	if linux {
+		tree := ""
+		if symbols.Release != "" && len(paths) == 0 {
+			if t := filepath.Join(symbols.StoredAt, "lib", "modules", symbols.Release); exists(t) {
+				tree = t
+			}
+		}
+		commands, e = crashCommands(modules, tree)
+		args = []string{"-s", kernel, core}
+	} else {
+		commands, e = kgdbCommands(modules)
+		args = []string{"-q", kernel, core}
+	}
 	if e != nil {
 		return "", e
 	}
-	out, e := c.Runner.Run(c.ctx, kgdb, []string{"-q", kernel, core}, []byte(commands))
+	out, e := c.Runner.Run(c.ctx, analyzer, args, []byte(commands))
 	if e != nil {
 		return "", e
 	}
-	report := filepath.Join(dir, "kgdb.txt")
-	if e = replaceFile(report, append(out.Stdout, out.Stderr...)); e != nil {
+	text := append(out.Stdout, out.Stderr...)
+	reportPath := filepath.Join(dir, report)
+	if e = replaceFile(reportPath, text); e != nil {
 		return "", e
 	}
+	conclusive := conclusiveReport(linux, string(text))
 	record := struct {
 		model.Record
 		VM         string                 `json:"vm"`
+		GuestOS    string                 `json:"guest_os"`
+		Analyzer   string                 `json:"analyzer"`
 		Kernel     string                 `json:"kernel"`
 		Core       string                 `json:"core"`
 		Report     string                 `json:"report"`
+		Conclusive bool                   `json:"conclusive"`
 		Modules    []model.AnalysisModule `json:"modules"`
 		AnalyzedAt uint64                 `json:"analyzed_at"`
-	}{model.NewRecord(), v.Name, kernel, core, report, modules, c.now()}
+	}{model.NewRecord(), v.Name, symbols.GuestOS(), filepath.Base(analyzer), kernel, core, reportPath, conclusive, modules, c.now()}
 	if e = store.Write(filepath.Join(dir, "analysis.json"), record); e != nil {
 		return "", e
 	}
-	_, e = c.run("/bin/chmod", "-R", "a-w,g+rX,o-rwx", dir)
-	return report, e
+	return reportPath, c.chmodTree(dir, "a-w,g+rX,o-rwx")
+}
+
+// conclusiveReport reports whether an analyzer found the panic: kgdb must
+// print a panicstr, and crash its PANIC line.
+func conclusiveReport(linux bool, text string) bool {
+	if linux {
+		return strings.Contains(text, "PANIC:")
+	}
+	_, after, ok := strings.Cut(text, "=== panic ===")
+	return ok && strings.Contains(after, "$1 = ") && !strings.Contains(after, "$1 = 0x0")
 }

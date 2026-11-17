@@ -228,7 +228,28 @@ func (c *Controller) load(name string) (model.VM, error) {
 	if e := config.Interface(v.Tap); e != nil {
 		return v, e
 	}
+	// State files are not trusted to carry policy decisions made at creation.
+	if e := c.validateDevices(v.Passthrough, v.Share9P, v.GDBPort); e != nil {
+		return v, e
+	}
 	return v, nil
+}
+func (c *Controller) validateDevices(passthrough []string, share9P bool, gdbPort *uint16) error {
+	for _, p := range passthrough {
+		if e := config.PCI(p); e != nil {
+			return e
+		}
+		if !slices.Contains(c.Config.AllowedPassthrough, p) {
+			return fmt.Errorf("PCI device %s is not allowlisted", p)
+		}
+	}
+	if len(passthrough) > 26 || (share9P && len(passthrough) > 25) {
+		return fmt.Errorf("PCI passthrough slots exhausted")
+	}
+	if gdbPort != nil && *gdbPort < 1024 {
+		return fmt.Errorf("GDB port must be unprivileged")
+	}
+	return nil
 }
 func (c *Controller) datasetChild(s string) error {
 	if e := config.Dataset(s); e != nil {
@@ -288,19 +309,8 @@ func (c *Controller) create(r protocol.Request) (v model.VM, err error) {
 	if e := store.Read(c.path("symbols", r.Symbols), &symbols); e != nil {
 		return v, e
 	}
-	for _, p := range r.Passthrough {
-		if e := config.PCI(p); e != nil {
-			return v, e
-		}
-		if !slices.Contains(c.Config.AllowedPassthrough, p) {
-			return v, fmt.Errorf("PCI device %s is not allowlisted", p)
-		}
-	}
-	if len(r.Passthrough) > 26 || (r.Share9P && len(r.Passthrough) > 25) {
-		return v, fmt.Errorf("PCI passthrough slots exhausted")
-	}
-	if r.GDBPort != nil && *r.GDBPort < 1024 {
-		return v, fmt.Errorf("GDB port must be unprivileged")
+	if e := c.validateDevices(r.Passthrough, r.Share9P, r.GDBPort); e != nil {
+		return v, e
 	}
 	mem := c.Config.DefaultMemory
 	if r.Memory != nil {

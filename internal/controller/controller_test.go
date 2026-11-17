@@ -578,6 +578,22 @@ func TestGuestPreparationKeepsConsoleParentAccessibleToLabGroup(t *testing.T) {
 		t.Fatal("mount directory is not private", e)
 	}
 }
+func TestLoadRejectsTamperedPassthrough(t *testing.T) {
+	dir, _, c := testController(t)
+	seed(t, c, dir)
+	v := createTest(t, c, "tampered", false, true)
+	v.Passthrough = []string{"0/1/0"}
+	if e := c.save(v); e != nil {
+		t.Fatal(e)
+	}
+	if _, e := c.start(v.Name); e == nil || !strings.Contains(e.Error(), "not allowlisted") {
+		t.Fatal("started VM with tampered passthrough", e)
+	}
+	info, e := os.Stat(c.path("vms", v.Name))
+	if e != nil || info.Mode().Perm() != 0640 {
+		t.Fatal("VM state is writable by the lab group", info.Mode(), e)
+	}
+}
 func plantSymlink(t *testing.T) (dir, target, link string) {
 	t.Helper()
 	dir = t.TempDir()

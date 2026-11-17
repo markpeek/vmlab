@@ -33,7 +33,7 @@ func Write(path string, value any) error {
 		return e
 	}
 	defer func() { _ = f.Close(); _ = os.Remove(f.Name()) }()
-	if e = f.Chmod(0660); e != nil {
+	if e = f.Chmod(0640); e != nil {
 		return e
 	}
 	if _, e = f.Write(append(b, '\n')); e != nil {

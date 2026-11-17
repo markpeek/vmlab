@@ -235,9 +235,12 @@ func (c *Controller) load(name string) (model.VM, error) {
 	return v, nil
 }
 func (c *Controller) validateDevices(passthrough []string, share9P bool, gdbPort *uint16) error {
-	for _, p := range passthrough {
+	for i, p := range passthrough {
 		if e := config.PCI(p); e != nil {
 			return e
+		}
+		if slices.Contains(passthrough[:i], p) {
+			return fmt.Errorf("PCI device %s is listed twice", p)
 		}
 		if !slices.Contains(c.Config.AllowedPassthrough, p) {
 			return fmt.Errorf("PCI device %s is not allowlisted", p)
@@ -332,6 +335,15 @@ func (c *Controller) create(r protocol.Request) (v model.VM, err error) {
 	}
 	units, taps := map[uint16]bool{}, map[uint16]bool{}
 	for _, vm := range used {
+		// A device or port held by another VM would only fail later, in bhyve.
+		for _, p := range r.Passthrough {
+			if slices.Contains(vm.Passthrough, p) {
+				return v, fmt.Errorf("PCI device %s is assigned to VM %s", p, vm.Name)
+			}
+		}
+		if r.GDBPort != nil && vm.GDBPort != nil && *r.GDBPort == *vm.GDBPort {
+			return v, fmt.Errorf("GDB port %d is assigned to VM %s", *r.GDBPort, vm.Name)
+		}
 		units[vm.ConsoleUnit] = true
 		var n uint16
 		if _, e = fmt.Sscanf(vm.Tap, "tap%d", &n); e == nil {

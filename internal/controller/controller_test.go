@@ -772,3 +772,31 @@ func TestFailedStartReleasesConsoleAndTap(t *testing.T) {
 		})
 	}
 }
+func TestCreateRejectsDeviceAndPortClashes(t *testing.T) {
+	dir, _, c := testController(t)
+	seed(t, c, dir)
+	c.Config.AllowedPassthrough = []string{"0/1/0", "0/2/0"}
+	port := uint16(2345)
+	request := func(name string, pci []string, gdb *uint16) protocol.Request {
+		return protocol.Request{Name: name, Template: "base", Symbols: "debug", Passthrough: pci, GDBPort: gdb}
+	}
+	if _, e := c.create(request("first", []string{"0/1/0"}, &port)); e != nil {
+		t.Fatal(e)
+	}
+	for _, r := range []protocol.Request{
+		request("twice", []string{"0/2/0", "0/2/0"}, nil),
+		request("device", []string{"0/1/0"}, nil),
+		request("port", nil, &port),
+	} {
+		if _, e := c.create(r); e == nil {
+			t.Fatal("accepted clash for", r.Name)
+		}
+		if exists(c.path("vms", r.Name)) {
+			t.Fatal("left state for", r.Name)
+		}
+	}
+	other := uint16(2346)
+	if _, e := c.create(request("second", []string{"0/2/0"}, &other)); e != nil {
+		t.Fatal(e)
+	}
+}

@@ -194,8 +194,32 @@ func TestSerialSocketBroker(t *testing.T) {
 	if b, _ := os.ReadFile(logPath); !strings.Contains(string(b), "boot message") {
 		t.Fatal("serial output not logged:", string(b))
 	}
-	_ = client.Close()
+	// A restarted hypervisor reconnects and the log continues.
 	_ = guest.Close()
+	var again net.Conn
+	for i := 0; i < 200; i++ {
+		if again, e = net.Dial("unix", serial); e == nil {
+			break
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+	if e != nil {
+		t.Fatal("hypervisor could not reconnect:", e)
+	}
+	if _, e = again.Write([]byte("second boot\n")); e != nil {
+		t.Fatal(e)
+	}
+	for i := 0; i < 200; i++ {
+		if b, _ := os.ReadFile(logPath); strings.Contains(string(b), "second boot") {
+			break
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+	if b, _ := os.ReadFile(logPath); !strings.Contains(string(b), "boot message\nsecond boot") {
+		t.Fatal("log did not continue after reconnect:", string(b))
+	}
+	_ = again.Close()
+	_ = client.Close()
 	cancel()
 	if e = <-done; e != nil {
 		t.Fatal(e)

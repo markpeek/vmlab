@@ -14,8 +14,9 @@ edits a Linux root file system.
   `LABEL=rootfs`.
 - For `--dump-method kdump`: `kdump-tools` (Debian/Ubuntu) or `kexec-tools`
   (Fedora), installed in advance, because lab guests have no internet access.
-- For guests on bhyve: `kexec-tools`, used to switch into the delivered
-  kernel without a reboot, which would end a bhyve VM.
+- For guests on bhyve: GRUB with `update-grub` and `grub-set-default`
+  (Debian/Ubuntu) or `grubby` (Fedora), to make the delivered kernel the
+  default before the provisioning reboot.
 
 ```sh
 vmlab template import debian /var/tmp/vmlab-imports/debian-13-genericcloud-amd64.raw \
@@ -53,20 +54,19 @@ a static address matched by MAC. Its `bootcmd` then runs
    kdump-tools or kexec-tools there;
 2. installs `lib/modules/RELEASE` from the payload disk (label `VMLABPAYLD`)
    and runs `depmod`;
-3. on bhyve, installs the delivered kernel as `/boot/vmlinuz-RELEASE`, builds
-   an initrd with update-initramfs or dracut when none is delivered, and
-   kexecs into it if it is not already running.
+3. on bhyve, if it is not already running the delivered kernel:
+   - installs it as `/boot/vmlinuz-RELEASE`;
+   - builds an initrd with update-initramfs or dracut when none is
+     delivered;
+   - makes it the boot loader's default;
+   - writes the reboot marker to the dump disk and reboots once.
+
+   bhyve cannot boot a kernel directly, and an unmarked reboot ends the VM.
 
 The dump disk is created as ext4 without a journal, so a FreeBSD host can
 mount it with ext2fs even after an unclean stop. kdump-tools writes
 makedumpfile's flattened format; collection keeps that file and adds a
 reassembled `dump.STAMP.kdump` that crash reads.
-
-Known issue: under nested virtualization (bhyve inside KVM), kexec into a
-different kernel triple-faulted on the third boot of a VM in testing; the
-first two boots worked. With the template's own kernel as the symbol set, no
-kexec happens and the full workflow passes. Prefer that, or a bare-metal
-bhyve host, until this is understood.
 
 ## Crash capture
 

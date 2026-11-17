@@ -21,13 +21,14 @@ func main() {
 	flags := flag.NewFlagSet("vmlab-supervise", flag.ExitOnError)
 	status := flags.String("status", "", "Durable exit record path")
 	events := flags.String("qmp-events", "", "QEMU QMP socket for exit reasons")
-	reboots := flags.Int("reboots", 0, "Guest reboots that continue the VM")
+	reboots := flags.Int("reboots", 0, "Marked guest reboots that continue the VM")
+	rebootDisk := flags.String("reboot-disk", "", "Disk whose first sector marks a provisioning reboot")
 	_ = flags.Parse(args)
 	if *status == "" {
 		_, _ = fmt.Fprintln(os.Stderr, "--status is required")
 		os.Exit(125)
 	}
-	code, e := supervisor.Run(supervisor.Options{Status: *status, QMPEvents: *events, Reboots: *reboots, Command: flags.Args()})
+	code, e := supervisor.Run(supervisor.Options{Status: *status, QMPEvents: *events, Reboots: *reboots, RebootDisk: *rebootDisk, Command: flags.Args()})
 	if e != nil {
 		_, _ = fmt.Fprintln(os.Stderr, "vmlab-supervise:", e)
 	}

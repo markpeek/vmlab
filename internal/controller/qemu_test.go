@@ -248,7 +248,7 @@ func TestLinuxSeedAndPayload(t *testing.T) {
 		t.Fatal(user)
 	}
 	script := readFAT(t, v.Seed, "vmlab/linux-guest.sh")
-	if !strings.Contains(script, `release="6.12.0-vmlab"`) || !strings.Contains(script, "kdump=true") || !strings.Contains(script, "kexec=false") {
+	if !strings.Contains(script, `release="6.12.0-vmlab"`) || !strings.Contains(script, "kdump=true") || !strings.Contains(script, "install=false") {
 		t.Fatal(script)
 	}
 	archive := readFAT(t, v.Payload, "modules/6.12.0-vmlab.tar")
@@ -314,17 +314,15 @@ func TestFreeBSDGuestOnQEMU(t *testing.T) {
 	if readFAT(t, v.Payload, "boot/kernel/kernel") != "kernel" || readFAT(t, v.Payload, "boot/kernel/panic_open.ko") != "module" {
 		t.Fatal("FreeBSD payload")
 	}
-	// The kernel is installed by one reboot, which the VM survives.
+	// Every guest reboot ends QEMU; the supervisor restarts it once, and only
+	// when the guest marked the reboot on its dump disk.
 	args := qemuArgs(t, c, v)
-	if argAfter(args, "-action", "reboot=") != "reboot=reset,shutdown=poweroff" || slices.Contains(args, "-kernel") || slices.Contains(args, "pvpanic") {
+	if argAfter(args, "-action", "reboot=") != "reboot=shutdown,shutdown=poweroff" || slices.Contains(args, "-kernel") || slices.Contains(args, "pvpanic") {
 		t.Fatal(args)
 	}
-	if flags := c.host.supervisorFlags(v); !slices.Contains(flags, "--reboots") {
+	flags := c.host.supervisorFlags(v)
+	if i := slices.Index(flags, "--reboot-disk"); !slices.Contains(flags, "--reboots") || i < 0 || flags[i+1] != v.DumpDevice {
 		t.Fatal(flags)
-	}
-	v.PayloadInstalled = v.PayloadManifest
-	if flags := c.host.supervisorFlags(v); slices.Contains(flags, "--reboots") {
-		t.Fatal("reinstalled an installed kernel", flags)
 	}
 }
 
@@ -588,7 +586,15 @@ func TestProcIdentity(t *testing.T) {
 	if e = os.Symlink(self, filepath.Join(dir, "exe")); e != nil {
 		t.Fatal(e)
 	}
-	p := procProcesses{root: root}
+	p := procProcesses{root: root, uid: 0}
+	if p.Owned(context.Background(), pid, self, "/run/vm/exit.json") {
+		t.Fatal("accepted a process without root credentials")
+	}
+	writeTest(t, filepath.Join(dir, "status"), "Name:\tvmlab-supervise\nUid:\t1000\t0\t0\t0\n")
+	if p.Owned(context.Background(), pid, self, "/run/vm/exit.json") {
+		t.Fatal("accepted a non-root real UID")
+	}
+	writeTest(t, filepath.Join(dir, "status"), "Name:\tvmlab-supervise\nUid:\t0\t0\t0\t0\n")
 	if !p.Owned(context.Background(), pid, self, "/run/vm/exit.json") {
 		t.Fatal("own process not recognized")
 	}
@@ -674,5 +680,30 @@ func TestKdumpCollectionReassemblesFlattenedCores(t *testing.T) {
 	}
 	if b, _ := os.ReadFile(core); string(b) != "KDUMP   body" {
 		t.Fatalf("%q", b)
+	}
+}
+
+func TestLinuxGuestScriptOnBhyve(t *testing.T) {
+	v := model.VM{Name: "case", GuestOSName: model.Linux, HypervisorName: config.Bhyve, Payload: "/p", DumpMethod: model.DumpKdump, KernelArgs: "oops=panic", DumpDevice: "/dev/zvol/tank/vmlab/vms/case/dump"}
+	script := linuxGuestScript(v, model.SymbolSet{Release: "6.12.117+deb13-amd64"})
+	for _, want := range []string{"install=true", `extra="oops=panic"`, "grub-set-default", "grubby --set-default", `printf 'VMLAB-REBOOT %s\n' "$release" | dd of="$dump"`, `echo "GRUB_CMDLINE_LINUX=\"\$GRUB_CMDLINE_LINUX $extra\""`} {
+		if !strings.Contains(script, want) {
+			t.Errorf("script lacks %q", want)
+		}
+	}
+	if strings.Contains(script, "kexec") || strings.Contains(script, "%!") {
+		t.Fatal("script uses kexec or has a formatting error")
+	}
+	path := filepath.Join(t.TempDir(), "linux-guest.sh")
+	writeTest(t, path, script)
+	if out, e := exec.Command("/bin/sh", "-n", path).CombinedOutput(); e != nil {
+		t.Fatalf("shell syntax: %v %s", e, out)
+	}
+	if flags := rebootFlags(nil, v); !slices.Equal(flags, []string{"--reboots", "1", "--reboot-disk", v.DumpDevice}) {
+		t.Fatal(flags)
+	}
+	v.HypervisorName = config.QEMU
+	if flags := rebootFlags(nil, v); flags != nil {
+		t.Fatal("QEMU boots Linux kernels directly and needs no reboot", flags)
 	}
 }

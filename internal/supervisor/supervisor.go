@@ -9,6 +9,7 @@ import (
 	"os"
 	"os/exec"
 	"os/signal"
+	"path/filepath"
 	"slices"
 	"strings"
 	"sync"
@@ -34,10 +35,39 @@ type Options struct {
 	// QMPEvents is an optional QEMU QMP socket used only to learn why the
 	// guest stopped.
 	QMPEvents string
-	// Reboots is how many guest reboots continue the VM, so a guest can
-	// reboot into a kernel it installed; later reboots end it.
-	Reboots int
-	Command []string
+	// Reboots is how many marked guest reboots continue the VM, so a guest
+	// can reboot into a kernel it installed. A reboot continues only when
+	// the guest wrote RebootMarker to the first sector of RebootDisk first;
+	// every other reboot, such as one after a panic, ends the VM.
+	Reboots    int
+	RebootDisk string
+	Command    []string
+}
+
+// RebootMarker begins the first sector of the dump disk when a guest asks
+// for a provisioning reboot. Neither FreeBSD dumps, written at the end of the
+// disk, nor ext4, whose superblock starts at byte 1024, use that sector.
+const RebootMarker = "VMLAB-REBOOT"
+
+// takeRebootMarker reports whether the disk holds a reboot marker and
+// clears it, so each marker allows one reboot.
+func takeRebootMarker(disk string) (bool, error) {
+	f, err := os.OpenFile(disk, os.O_RDWR, 0)
+	if err != nil {
+		return false, err
+	}
+	defer func() { _ = f.Close() }()
+	sector := make([]byte, 512)
+	if _, err = f.ReadAt(sector, 0); err != nil {
+		return false, err
+	}
+	if !strings.HasPrefix(string(sector), RebootMarker) {
+		return false, nil
+	}
+	if _, err = f.WriteAt(make([]byte, 512), 0); err != nil {
+		return false, err
+	}
+	return true, f.Sync()
 }
 
 func Run(o Options) (int, error) {
@@ -47,8 +77,17 @@ func Run(o Options) (int, error) {
 	if o.QMPEvents != "" && o.Command[0] == BhyveProgram {
 		return 125, fmt.Errorf("QMP events apply only to QEMU")
 	}
-	if o.Reboots < 0 || o.Reboots > 3 || (o.Reboots > 0 && o.Command[0] != BhyveProgram && o.QMPEvents == "") {
-		return 125, fmt.Errorf("reboots must be 0 to 3, and QEMU reboots need QMP events")
+	if o.Reboots < 0 || o.Reboots > 3 || (o.Reboots > 0) != (o.RebootDisk != "") || (o.RebootDisk != "" && !filepath.IsAbs(o.RebootDisk)) {
+		return 125, fmt.Errorf("reboots must be 0 to 3 and need an absolute --reboot-disk")
+	}
+	if o.Reboots > 0 && o.Command[0] != BhyveProgram && o.QMPEvents == "" {
+		return 125, fmt.Errorf("QEMU reboots need QMP events to recognize a guest reboot")
+	}
+	// A marker left by an earlier run never allows a reboot in this one.
+	if o.RebootDisk != "" {
+		if _, e := takeRebootMarker(o.RebootDisk); e != nil {
+			return 125, e
+		}
 	}
 	signals := make(chan os.Signal, 8)
 	signal.Notify(signals, syscall.SIGTERM, syscall.SIGINT, syscall.SIGHUP)
@@ -61,8 +100,6 @@ type reasons struct {
 	mu       sync.Mutex
 	shutdown string
 	panicked bool
-	reboots  int
-	allowed  int
 }
 
 func (r *reasons) get() (string, bool) {
@@ -99,18 +136,6 @@ func (r *reasons) watch(ctx context.Context, path string) {
 			}
 		case "GUEST_PANICKED":
 			r.panicked = true
-		case "RESET":
-			var d struct {
-				Guest bool `json:"guest"`
-			}
-			// QEMU starts with reboot=reset while reboots are allowed; once
-			// they are used, a guest reboot ends the VM again.
-			if json.Unmarshal(e.Data, &d) == nil && d.Guest && r.reboots < r.allowed {
-				r.reboots++
-				if r.reboots == r.allowed {
-					_, _ = c.Execute(ctx, "set-action", map[string]any{"reboot": "shutdown"})
-				}
-			}
 		}
 		r.mu.Unlock()
 	}
@@ -148,21 +173,42 @@ func qemuReason(shutdown string, panicked bool, code int) string {
 }
 
 func runChild(ctx context.Context, o Options, signals <-chan os.Signal) (int, error) {
-	command := o.Command
-	bhyveReboots := 0
+	reboots := 0
 	for {
 		code, cmd, r, e := runOnce(ctx, o, signals)
 		if e != nil {
 			return code, e
 		}
-		// bhyve exits with status 0 when its guest reboots; rerun it while
-		// reboots are allowed.
-		if command[0] == BhyveProgram && cmd.ProcessState.ExitCode() == 0 && bhyveReboots < o.Reboots {
-			bhyveReboots++
+		rerun, e := allowReboot(o, cmd, r, reboots)
+		if e != nil {
+			return 125, e
+		}
+		if rerun {
+			reboots++
 			continue
 		}
-		return finish(o, cmd, r, bhyveReboots)
+		return finish(o, cmd, r, reboots)
 	}
+}
+
+// guestRebooted reports whether the hypervisor exited because its guest
+// rebooted: bhyve exits with status 0, and QEMU, run with reboot=shutdown,
+// reports a guest-reset shutdown.
+func guestRebooted(program string, code int, shutdown string) bool {
+	if program == BhyveProgram {
+		return code == 0
+	}
+	return code == 0 && shutdown == "guest-reset"
+}
+
+// allowReboot decides whether to start the hypervisor again: the guest
+// rebooted, an allowed reboot remains, and the guest marked the reboot.
+func allowReboot(o Options, cmd *exec.Cmd, r *reasons, used int) (bool, error) {
+	shutdown, _ := r.get()
+	if used >= o.Reboots || cmd.ProcessState.ExitCode() < 0 || !guestRebooted(o.Command[0], cmd.ProcessState.ExitCode(), shutdown) {
+		return false, nil
+	}
+	return takeRebootMarker(o.RebootDisk)
 }
 
 func runOnce(ctx context.Context, o Options, signals <-chan os.Signal) (int, *exec.Cmd, *reasons, error) {
@@ -176,7 +222,7 @@ func runOnce(ctx context.Context, o Options, signals <-chan os.Signal) (int, *ex
 	}
 	watchCtx, stopWatch := context.WithCancel(ctx)
 	defer stopWatch()
-	r := &reasons{allowed: o.Reboots}
+	r := &reasons{}
 	watched := make(chan struct{})
 	if o.QMPEvents != "" {
 		go func() { defer close(watched); r.watch(watchCtx, o.QMPEvents) }()
@@ -217,7 +263,7 @@ func runOnce(ctx context.Context, o Options, signals <-chan os.Signal) (int, *ex
 	return 0, cmd, r, nil
 }
 
-func finish(o Options, cmd *exec.Cmd, r *reasons, bhyveReboots int) (int, error) {
+func finish(o Options, cmd *exec.Cmd, r *reasons, reboots int) (int, error) {
 	command := o.Command
 	record := model.ExitRecord{Record: model.NewRecord(), StoppedAt: uint64(time.Now().Unix())}
 	code := cmd.ProcessState.ExitCode()
@@ -238,9 +284,7 @@ func finish(o Options, cmd *exec.Cmd, r *reasons, bhyveReboots int) (int, error)
 		shutdown, panicked := r.get()
 		record.Reason = qemuReason(shutdown, panicked, code)
 	}
-	r.mu.Lock()
-	record.Reboots = bhyveReboots + r.reboots
-	r.mu.Unlock()
+	record.Reboots = reboots
 	if e := store.Write(o.Status, record); e != nil {
 		return 125, e
 	}

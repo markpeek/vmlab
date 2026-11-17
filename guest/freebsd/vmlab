@@ -75,8 +75,12 @@ vmlab_start()
 	if [ -n "$manifest" ] && [ -f "$pmnt/boot/kernel/kernel" ] &&
 	    [ "$manifest" != "$(cat /boot/kernel/.vmlab-manifest 2>/dev/null)" ]; then
 		echo "vmlab: installing kernel $manifest"
+		# Mark the reboot on the dump disk (vtbd1, sector 0, unused by
+		# dumps) so the host continues the VM; unmarked reboots end it.
 		cp "$pmnt"/boot/kernel/* /boot/kernel/ &&
 		    echo "$manifest" > /boot/kernel/.vmlab-manifest &&
+		    printf 'VMLAB-REBOOT %s\n' "$manifest" |
+		    dd of=/dev/vtbd1 bs=512 count=1 conv=sync 2>/dev/null &&
 		    sync && umount "$pmnt" && reboot
 	fi
 	umount "$pmnt"

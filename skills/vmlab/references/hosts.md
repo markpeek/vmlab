@@ -7,7 +7,7 @@ on both hosts; the behavior below differs.
 |---|---|---|
 | Guest serial | COM1 on an nmdm pair | 16550 UART on a chardev socket |
 | Guest preparation | FreeBSD: UFS root edited from the host. Linux: seed disk | Seed disk for every guest |
-| Linux kernel boot | Template's boot loader, then kexec into the delivered kernel | Direct kernel boot of `bzImage` |
+| Linux kernel boot | Installed as the boot loader's default, then one provisioning reboot | Direct kernel boot of `bzImage` |
 | Default dump method | FreeBSD `dump-disk`, Linux `kdump` | FreeBSD `dump-disk`, Linux `guest-memory` |
 | Panicked guest | Dumps, reboots, and the VM stops | With `guest-memory`, the VM pauses (`guest_state: "guest-panicked"`); otherwise as on bhyve |
 | Graceful stop | SIGTERM to bhyve (ACPI power button) | QMP `system_powerdown` |
@@ -38,10 +38,12 @@ on both hosts; the behavior below differs.
 
 ## Provisioning reboot
 
-A FreeBSD guest on QEMU installs a changed kernel from its payload disk at
-the first boot and reboots once. The supervisor allows exactly that reboot.
-`vm status` stays `running` throughout. Expect the serial log to show two
-boots the first time a symbol set is used with a VM.
+A guest that must boot a delivered kernel through its own boot loader installs
+it and reboots once. That is a FreeBSD guest on QEMU, or a Linux guest on
+bhyve. The guest marks this reboot on its dump disk, and the supervisor
+continues the VM for a marked reboot only. `vm status` stays `running`
+throughout. Expect the serial log to show two boots when the kernel changes.
+Any other reboot, such as after a panic, still ends the VM.
 
 ## Live debugging notes
 

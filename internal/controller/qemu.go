@@ -161,13 +161,10 @@ func qemuValue(s string) string { return strings.ReplaceAll(s, ",", ",,") }
 func (h *qemuHost) args(v model.VM) ([]string, error) {
 	c := h.c
 	q := qemuValue
-	// Reboots end the VM, as they do with bhyve, so a panic that reboots is
+	// Reboots end QEMU, as they end bhyve, so a panic that reboots is
 	// observed; panics pause so the crashed guest can be dumped or debugged.
-	// A provisioning reboot is allowed by the supervisor through set-action.
+	// The supervisor starts QEMU again only for a marked provisioning reboot.
 	action := "reboot=shutdown,shutdown=poweroff"
-	if len(rebootFlags(c, v)) > 0 {
-		action = "reboot=reset,shutdown=poweroff"
-	}
 	if v.DumpMethodName() == model.DumpGuestMemory {
 		action += ",panic=pause"
 	}
@@ -585,8 +582,12 @@ func (h *qemuHost) fsType(name string) string {
 	return map[string]string{"ufs": "ufs", "ext4": "ext4", "msdos": "vfat"}[name]
 }
 
-// procProcesses verifies process identity through /proc.
-type procProcesses struct{ root string }
+// procProcesses verifies process identity through /proc. uid is the
+// controller's user, which every helper it starts runs as.
+type procProcesses struct {
+	root string
+	uid  int
+}
 
 func (p procProcesses) Owned(_ context.Context, pid uint32, program, identity string) bool {
 	if !p.Live(pid) {
@@ -604,6 +605,11 @@ func (p procProcesses) Owned(_ context.Context, pid uint32, program, identity st
 	if strings.TrimSuffix(exe, " (deleted)") != want {
 		return false
 	}
+	// Helpers run as the controller's user (root in production).
+	status, e := os.ReadFile(filepath.Join(dir, "status"))
+	if e != nil || !statusUID(string(status), p.uid) {
+		return false
+	}
 	f, e := os.Open(filepath.Join(dir, "cmdline"))
 	if e != nil {
 		return false
@@ -615,5 +621,18 @@ func (p procProcesses) Owned(_ context.Context, pid uint32, program, identity st
 	}
 	return slices.Contains(strings.Split(string(b), "\x00"), identity)
 }
+
+// statusUID reports /proc/PID/status whose real and effective UIDs are uid.
+func statusUID(text string, uid int) bool {
+	want := strconv.Itoa(uid)
+	for _, line := range strings.Split(text, "\n") {
+		if rest, ok := strings.CutPrefix(line, "Uid:"); ok {
+			f := strings.Fields(rest)
+			return len(f) >= 2 && f[0] == want && f[1] == want
+		}
+	}
+	return false
+}
+
 func (procProcesses) Live(pid uint32) bool    { return processLive(pid) }
 func (procProcesses) Signal(pid uint32) error { return signalProcess(pid) }

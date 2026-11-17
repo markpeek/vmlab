@@ -319,8 +319,12 @@ func (h *bhyveHost) fsType(name string) string {
 	return map[string]string{"ufs": "ufs", "ext4": "ext2fs", "msdos": "msdosfs"}[name]
 }
 
-// procstatProcesses verifies process identity with procstat(1).
-type procstatProcesses struct{ r runner.Runner }
+// procstatProcesses verifies process identity with procstat(1). uid is the
+// controller's user, which every helper it starts runs as.
+type procstatProcesses struct {
+	r   runner.Runner
+	uid int
+}
 
 func (p procstatProcesses) Owned(ctx context.Context, pid uint32, program, identity string) bool {
 	if !p.Live(pid) {
@@ -339,7 +343,15 @@ func (p procstatProcesses) Owned(ctx context.Context, pid uint32, program, ident
 	// An upgrade replaces the helper binary under running helpers, and the
 	// kernel then cannot report its path. Accept the command name and argv[0]
 	// in that case only.
-	if !identityMatches(binary, program) && !(pathUnavailable(binary) && argvProgram(args, program)) {
+	replaced := pathUnavailable(binary) && argvProgram(args, program)
+	if !identityMatches(binary, program) && !replaced {
+		return false
+	}
+	// Helpers run as the controller's user (root in production), so a lab
+	// user's process never passes as one, even with a reused PID and copied
+	// arguments.
+	o, e = p.r.Run(ctx, procstat, []string{"-s", strconv.FormatUint(uint64(pid), 10)}, nil)
+	if e != nil || !credentialsMatch(string(o.Stdout), p.uid) {
 		return false
 	}
 	for _, line := range strings.Split(args, "\n") {
@@ -347,6 +359,19 @@ func (p procstatProcesses) Owned(ctx context.Context, pid uint32, program, ident
 			if field == identity {
 				return true
 			}
+		}
+	}
+	return false
+}
+
+// credentialsMatch reports procstat -s output whose effective and real user
+// are uid.
+func credentialsMatch(text string, uid int) bool {
+	want := strconv.Itoa(uid)
+	for _, line := range strings.Split(text, "\n")[1:] {
+		f := strings.Fields(line)
+		if len(f) >= 4 {
+			return f[2] == want && f[3] == want
 		}
 	}
 	return false

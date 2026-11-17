@@ -100,9 +100,11 @@ func openClient(socket, logPath string) (*os.File, *net.UnixListener, error) {
 }
 
 // RunSerialSocket listens on serial for the hypervisor's serial port before
-// the hypervisor starts, so no early boot output is lost, then brokers the
-// first connection exactly as an nmdm device. The client socket is ready
-// immediately; input sent before the guest connects is discarded.
+// the hypervisor starts, so no early boot output is lost, and brokers it
+// exactly as an nmdm device. When the supervisor restarts QEMU for a
+// provisioning reboot, the new QEMU reconnects and the log continues. The
+// client socket is ready immediately; input sent while no hypervisor is
+// connected is discarded.
 func RunSerialSocket(ctx context.Context, serial, socket, logPath string) error {
 	if e := ValidateSerialSocket(serial, socket); e != nil {
 		return e
@@ -125,17 +127,69 @@ func RunSerialSocket(ctx context.Context, serial, socket, logPath string) error 
 		return e
 	}
 	defer func() { _ = log.Close(); _ = listener.Close() }()
-	stop := context.AfterFunc(ctx, func() { _ = device.Close() })
+	stream := &reconnecting{listener: device}
+	stop := context.AfterFunc(ctx, func() { _ = stream.Close() })
 	defer stop()
-	conn, e := device.AcceptUnix()
-	if e != nil {
-		if ctx.Err() != nil {
-			return nil
-		}
-		return e
+	e = Serve(ctx, listener, stream, stream, log)
+	if ctx.Err() != nil {
+		return nil
 	}
-	_ = device.Close()
-	return Serve(ctx, listener, conn, conn, log)
+	return e
+}
+
+// reconnecting is a serial stream across successive hypervisor connections.
+type reconnecting struct {
+	listener *net.UnixListener
+	mu       sync.Mutex
+	conn     net.Conn
+}
+
+func (r *reconnecting) current() net.Conn {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	return r.conn
+}
+
+func (r *reconnecting) Read(p []byte) (int, error) {
+	for {
+		conn := r.current()
+		if conn == nil {
+			c, e := r.listener.Accept()
+			if e != nil {
+				return 0, e
+			}
+			r.mu.Lock()
+			r.conn = c
+			r.mu.Unlock()
+			continue
+		}
+		n, e := conn.Read(p)
+		if n > 0 || e == nil {
+			return n, nil
+		}
+		// The hypervisor exited; wait for its successor.
+		_ = conn.Close()
+		r.mu.Lock()
+		if r.conn == conn {
+			r.conn = nil
+		}
+		r.mu.Unlock()
+	}
+}
+
+func (r *reconnecting) Write(p []byte) (int, error) {
+	if conn := r.current(); conn != nil {
+		return conn.Write(p)
+	}
+	return len(p), nil
+}
+
+func (r *reconnecting) Close() error {
+	e := r.listener.Close()
+	if conn := r.current(); conn != nil {
+		_ = conn.Close()
+	}
+	return e
 }
 
 type session struct {

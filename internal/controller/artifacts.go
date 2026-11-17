@@ -179,7 +179,7 @@ func verifyLinuxCore(dir string) error {
 }
 
 // linuxCore finds the vmcore in a collection: QEMU's guest-memory core, a
-// kdump-tools dump.STAMP, or a kexec-tools vmcore.
+// kdump-tools dump.STAMP, or a Fedora kexec-tools vmcore.
 func linuxCore(dir string) (string, error) {
 	if p := filepath.Join(dir, guestMemoryCore); exists(p) {
 		return p, nil

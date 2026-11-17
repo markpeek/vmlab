@@ -67,7 +67,7 @@ The supported host and guest matrix is:
 
 | Host \ Guest | FreeBSD guest | Linux guest |
 |---|---|---|
-| FreeBSD/amd64, bhyve | mount provisioning; dump disk, `savecore`, kgdb | seed provisioning, kexec into the delivered kernel; kdump, crash |
+| FreeBSD/amd64, bhyve | mount provisioning; dump disk, `savecore`, kgdb | seed provisioning, one provisioning reboot into the delivered kernel; kdump, crash |
 | Linux/amd64, QEMU/KVM | seed provisioning, one provisioning reboot; dump disk, built-in reader, kgdb | seed provisioning, direct kernel boot; guest memory or kdump, crash |
 
 On FreeBSD, required facilities are bhyve/vmm, nmdm, bridge, and tuntap. The

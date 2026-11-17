@@ -327,8 +327,9 @@ vmlab template import debian-13 \
 ```
 
 Install `kdump-tools` or `kexec-tools` in the image beforehand when using the
-`kdump` dump method, and `kexec-tools` for guests on bhyve; lab guests have
-no Internet access. See `/usr/local/share/vmlab/guest/linux/README.md`.
+`kdump` dump method; lab guests have no Internet access. Guests on bhyve
+need GRUB with `grub-set-default` (Debian/Ubuntu) or `grubby` (Fedora) to
+boot a delivered kernel. See `/usr/local/share/vmlab/guest/linux/README.md`.
 
 ## 7. Register a matching kernel build
 
@@ -433,10 +434,10 @@ guest disk to the template.
 
 How the kernel boots depends on the pairing. A Linux guest on QEMU boots the
 symbol set's `bzImage` directly with `root=DEVICE ro console=ttyS0,115200
-panic=10` plus any `--kernel-args`. A Linux guest on bhyve boots its own
-kernel, then kexecs into the delivered one. A FreeBSD guest on QEMU reboots
-once, the first time a symbol set is used, to install the delivered kernel;
-the serial log shows two boots and `vm status` stays `running`.
+panic=10` plus any `--kernel-args`. A Linux guest on bhyve, and a
+FreeBSD guest on QEMU, install the delivered kernel and reboot once when it
+differs from the running one. The serial log shows two boots and `vm status`
+stays `running`.
 
 ### 8.2 Stop and remove a VM
 

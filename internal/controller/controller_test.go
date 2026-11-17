@@ -967,24 +967,31 @@ func TestProcstatIdentityAfterUpgrade(t *testing.T) {
 	const program = "/usr/local/libexec/vmlab-console"
 	header := "  PID COMM                OSREL PATH\n"
 	args := "  PID COMM             ARGS\n 9032 vmlab-console    " + program + " --socket /run/vm/console.sock\n"
+	root := "  PID COMM EUID RUID SVUID EGID RGID SVGID UMASK FLAGS GROUPS\n 9032 vmlab-console 0 0 0 0 0 0 022 - 0\n"
+	user := strings.Replace(root, " 0 0 0 0 0 0 ", " 1001 1001 1001 1001 1001 1001 ", 1)
 	for _, c := range []struct {
-		name, binary, args string
-		owned              bool
+		name, binary, args, creds string
+		owned                     bool
 	}{
-		{"path known", header + " 9032 vmlab-console 1501000 " + program + "\n", args, true},
-		{"binary replaced", header, args, true},
-		{"other program, binary replaced", header, "  PID COMM ARGS\n 9032 sh /bin/sh " + program + " /run/vm/console.sock\n", false},
-		{"other path", header + " 9032 vmlab-console 1501000 /tmp/vmlab-console\n", args, false},
-		{"other identity", header, strings.Replace(args, "/run/vm/", "/run/other/", 1), false},
+		{"path known", header + " 9032 vmlab-console 1501000 " + program + "\n", args, root, true},
+		{"binary replaced", header, args, root, true},
+		{"binary replaced, lab user", header, args, user, false},
+		{"path known, lab user", header + " 9032 vmlab-console 1501000 " + program + "\n", args, user, false},
+		{"other program, binary replaced", header, "  PID COMM ARGS\n 9032 sh /bin/sh " + program + " /run/vm/console.sock\n", root, false},
+		{"other path", header + " 9032 vmlab-console 1501000 /tmp/vmlab-console\n", args, root, false},
+		{"other identity", header, strings.Replace(args, "/run/vm/", "/run/other/", 1), root, false},
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			r := functionRunner(func(_ context.Context, _ string, a []string, _ []byte) (runner.Output, error) {
-				if a[0] == "-b" {
+				switch a[0] {
+				case "-b":
 					return runner.Output{Stdout: []byte(c.binary)}, nil
+				case "-s":
+					return runner.Output{Stdout: []byte(c.creds)}, nil
 				}
 				return runner.Output{Stdout: []byte(c.args)}, nil
 			})
-			p := procstatProcesses{r}
+			p := procstatProcesses{r: r, uid: 0}
 			if got := p.Owned(context.Background(), uint32(os.Getpid()), program, "/run/vm/console.sock"); got != c.owned {
 				t.Fatal(got)
 			}

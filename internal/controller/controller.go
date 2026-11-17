@@ -72,9 +72,9 @@ func New(cfg config.Config, r runner.Runner) (*Controller, error) {
 	c := &Controller{Config: cfg, Runner: r, Statistics: nativeStats{}, Clock: realClock{}, ctx: context.Background()}
 	c.host = newHost(c)
 	if cfg.Hypervisor == config.QEMU {
-		c.Processes = procProcesses{root: "/proc"}
+		c.Processes = procProcesses{root: "/proc", uid: os.Geteuid()}
 	} else {
-		c.Processes = procstatProcesses{r}
+		c.Processes = procstatProcesses{r: r, uid: os.Geteuid()}
 	}
 	return c, nil
 }

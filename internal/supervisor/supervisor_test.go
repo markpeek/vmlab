@@ -73,3 +73,40 @@ func TestQEMUReasons(t *testing.T) {
 		}
 	}
 }
+
+func TestRebootNeedsMarker(t *testing.T) {
+	disk := filepath.Join(t.TempDir(), "dump.raw")
+	if e := os.WriteFile(disk, make([]byte, 4096), 0600); e != nil {
+		t.Fatal(e)
+	}
+	if ok, e := takeRebootMarker(disk); ok || e != nil {
+		t.Fatal("unmarked disk allowed a reboot", ok, e)
+	}
+	f, _ := os.OpenFile(disk, os.O_WRONLY, 0)
+	_, _ = f.WriteAt([]byte(RebootMarker+" abc\n"), 0)
+	_ = f.Close()
+	if ok, e := takeRebootMarker(disk); !ok || e != nil {
+		t.Fatal("marked reboot refused", ok, e)
+	}
+	if ok, _ := takeRebootMarker(disk); ok {
+		t.Fatal("one marker allowed two reboots")
+	}
+	for _, c := range []struct {
+		program, shutdown string
+		code              int
+		want              bool
+	}{
+		{BhyveProgram, "", 0, true},
+		{BhyveProgram, "", 1, false},
+		{"/usr/bin/qemu-system-x86_64", "guest-reset", 0, true},
+		{"/usr/bin/qemu-system-x86_64", "guest-shutdown", 0, false},
+		{"/usr/bin/qemu-system-x86_64", "host-qmp-system-reset", 0, false},
+	} {
+		if got := guestRebooted(c.program, c.code, c.shutdown); got != c.want {
+			t.Error(c, got)
+		}
+	}
+	if _, e := Run(Options{Status: filepath.Join(t.TempDir(), "s"), Reboots: 1, Command: []string{BhyveProgram}}); e == nil {
+		t.Fatal("accepted reboots without a marker disk")
+	}
+}

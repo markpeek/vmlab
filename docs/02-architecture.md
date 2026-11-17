@@ -147,11 +147,16 @@ and maps the last `SHUTDOWN` reason and any `GUEST_PANICKED` event to
 `poweroff`, `reboot`, `panic`, `forced`, `signal` or `error`. A child killed
 by a signal records `signal`.
 
-With `--reboots 1` the supervisor lets one guest reboot continue the VM: it
-reruns bhyve after a reboot exit, or, on QEMU, starts with `reboot=reset` and
-switches to `reboot=shutdown` through QMP `set-action` after the allowed
-reset. The controller uses this only for a FreeBSD guest's provisioning
-reboot (section 6.3).
+With `--reboots 1 --reboot-disk DUMP`, the supervisor starts the hypervisor
+once more after a guest reboot, which is bhyve exit status 0 or a QEMU
+`guest-reset` shutdown, but only if the guest first wrote `VMLAB-REBOOT` to
+the first sector of its dump disk. FreeBSD dumps are written at the end of
+the disk and ext4's superblock starts at byte 1024, so that sector is free.
+The supervisor clears the marker before rerunning, and clears any stale
+marker at startup. Every unmarked reboot, including one after a panic, ends
+the VM as before. The controller grants this for guests that install a
+delivered kernel through their own boot loader (section 6.3). QEMU restarts
+reconnect to the console broker, which keeps logging across them.
 
 ### 3.4 `vmlab-console`
 
@@ -404,12 +409,12 @@ new symbol set is applied as a new cloud-init instance.
 | FreeBSD on bhyve | copied into `/boot/kernel` by mount provisioning |
 | FreeBSD on QEMU | payload `boot/kernel/`; the rc.d hook installs it when `MANIFEST` differs and reboots once, which the supervisor allows (`--reboots 1`) |
 | Linux on QEMU | direct kernel boot: `-kernel bzImage [-initrd]` with `root=DEVICE ro console=ttyS0,115200 panic=10`, `crashkernel=256M` for kdump, and any `--kernel-args`; payload carries `lib/modules/RELEASE`, installed with `depmod` |
-| Linux on bhyve | the guest boots its own kernel, then the guest script kexecs into the payload's `bzImage` (and initrd) when `uname -r` differs; modules as above |
+| Linux on bhyve | when `uname -r` differs, the guest script installs the payload's `bzImage` as `/boot/vmlinuz-RELEASE`, builds an initrd (update-initramfs or dracut) unless one is delivered, makes it the default with `grub-set-default` (Debian/Ubuntu, `GRUB_DEFAULT=saved`) or `grubby` (Fedora), and reboots once, marked; modules as above |
 
-The provisioning reboot is needed only until the guest reports it; after an
-exit that used it, the VM records the payload as installed and later starts
-need no reboot. A Linux guest on bhyve uses kexec because any reboot ends a
-bhyve VM.
+Only the guest knows whether it must reboot, so it marks the reboot itself.
+A guest already running the delivered kernel writes no marker, and a later
+panic still ends the VM. bhyve cannot boot a Linux kernel directly, so Linux
+on bhyve needs this reboot where QEMU uses direct kernel boot.
 
 For `kdump`, the guest script formats the dump disk
 (`/dev/disk/by-id/virtio-vmlab-dump`) as ext4 on first use, mounts it at

@@ -2,7 +2,7 @@ GO?= go
 PREFIX?= /usr/local
 DESTDIR?=
 
-.PHONY: build fmt test ci test-lab test-storage test-qemu-smoke install install-skill clean
+.PHONY: build fmt test ci test-lab test-storage test-qemu-smoke test-qemu-freebsd install install-skill clean
 
 build:
 	mkdir -p bin
@@ -22,6 +22,9 @@ test-storage:
 
 test-qemu-smoke:
 	$(GO) test -tags=lab ./internal/controller -run '^TestNativeQEMULinuxPanic$$' -count=1 -v -timeout 5m
+
+test-qemu-freebsd:
+	$(GO) test -tags=lab ./internal/controller -run '^TestNativeQEMUFreeBSDGuest$$' -count=1 -v -timeout 20m
 
 test-lab: build
 	sh scripts/test-lab.sh

@@ -338,9 +338,9 @@ func dumpImage(t *testing.T, path string, data []byte) {
 	copy(h, kerneldump.MagicDump)
 	copy(h[20:], "amd64")
 	binary.BigEndian.PutUint32(h[32:], kerneldump.Version)
-	binary.BigEndian.PutUint64(h[40:], uint64(len(data)))
-	binary.BigEndian.PutUint64(h[48:], uint64(len(data)))
-	binary.BigEndian.PutUint32(h[68:], 512)
+	binary.BigEndian.PutUint64(h[40:], uint64(len(data)))  // dumplength
+	binary.BigEndian.PutUint32(h[60:], 512)                // blocksize
+	binary.BigEndian.PutUint64(h[496:], uint64(len(data))) // dumpextent
 	binary.BigEndian.PutUint32(h[508:], kerneldump.Parity(h))
 	f, e := os.OpenFile(path, os.O_WRONLY, 0)
 	if e != nil {

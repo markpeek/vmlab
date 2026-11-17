@@ -96,6 +96,27 @@ VMLAB_QEMU_KERNEL=/boot/vmlinuz-$(uname -r) make test-qemu-smoke
 It skips when the variable is unset or `/dev/kvm` is not accessible, and is
 excluded from `make test` and `make ci`.
 
+`make test-qemu-freebsd` runs a FreeBSD guest on QEMU the same way, without
+root. QEMU user networking on the lab subnet replaces the tap and forwards a
+local port to the guest's SSH. It verifies:
+
+- seed provisioning;
+- the marked provisioning reboot that installs the payload kernel, which the
+  supervisor continues by restarting QEMU while the console log carries on;
+- a second start that needs no reboot;
+- a panic whose unmarked reboot ends the VM;
+- collection of `vmcore.N` and `info.N` with the built-in reader.
+
+The template must contain the vmlab rc.d hook (`guest/freebsd/README.md`).
+The symbols are a directory with `kernel` and `kernel.debug`.
+`VMLAB_QEMU_KEEP_CORE=PATH` keeps the core, for example to check it with
+`kgdb` on a FreeBSD host.
+
+```sh
+VMLAB_QEMU_FREEBSD_IMAGE=/path/freebsd-seed.raw \
+VMLAB_QEMU_FREEBSD_SYMBOLS=/path/generic make test-qemu-freebsd
+```
+
 ## Native acceptance
 
 Use a dedicated FreeBSD/amd64 (bhyve) or Linux/amd64 (QEMU/KVM) host with no

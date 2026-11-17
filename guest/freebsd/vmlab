@@ -8,8 +8,8 @@
 # Install as /etc/rc.d/vmlab (mode 0555) and enable with: sysrc vmlab_enable=YES
 
 # PROVIDE: vmlab
-# REQUIRE: mountcritlocal
-# BEFORE: hostname netif sshd dumpon savecore
+# REQUIRE: FILESYSTEMS
+# BEFORE: hostname netif sshd savecore
 # KEYWORD: nojail
 
 . /etc/rc.subr
@@ -64,6 +64,9 @@ vmlab_start()
 	[ -f "$mnt/vmlab/sshd_config" ] && replace_block /etc/ssh/sshd_config "$mnt/vmlab/sshd_config" first
 	umount "$mnt"
 	rmdir "$mnt"
+	# dumpon ran before the root file system was writable; configure the
+	# dump device named in the new settings now.
+	/etc/rc.d/dumpon start
 
 	[ -e "$payload" ] || return 0
 	pmnt=$(mktemp -d /tmp/vmlab-payload.XXXXXX) || return 1

@@ -22,28 +22,29 @@ import (
 )
 
 const (
-	HeaderSize    = 512
-	MagicDump     = "FreeBSD Kernel Dump"
-	MagicText     = "FreeBSD Text Dump"
-	MagicCleared  = "Cleared Kernel Dump"
-	Version       = 4
-	maxBlockSize  = 1 << 20
-	compressNone  = 0
-	compressGzip  = 1
-	compressZstd  = 2
+	HeaderSize   = 512
+	MagicDump    = "FreeBSD Kernel Dump"
+	MagicText    = "FreeBSD Text Dump"
+	MagicCleared = "Cleared Kernel Dump"
+	Version      = 4
+	maxBlockSize = 1 << 20
+	compressNone = 0
+	compressGzip = 1
+	compressZstd = 2
+	// Offsets in struct kerneldumpheader from <sys/kerneldump.h>.
 	magicLength   = 20
 	offArch       = 20
 	offVersion    = 32
 	offArchVer    = 36
 	offLength     = 40
-	offExtent     = 48
-	offTime       = 56
-	offKeySize    = 64
-	offBlockSize  = 68
-	offCompress   = 72
-	offHostname   = 73
-	offVersionStr = 137
-	offPanic      = 329
+	offTime       = 48
+	offKeySize    = 56
+	offBlockSize  = 60
+	offHostname   = 64
+	offVersionStr = 128
+	offPanic      = 320
+	offCompress   = 495
+	offExtent     = 496
 	offParity     = 508
 )
 
@@ -100,7 +101,7 @@ func Parse(b []byte) (Header, error) {
 		Compression:   b[offCompress],
 		Hostname:      cstring(b[offHostname:offVersionStr]),
 		VersionString: cstring(b[offVersionStr:offPanic]),
-		PanicString:   cstring(b[offPanic:offParity]),
+		PanicString:   cstring(b[offPanic:offCompress]),
 		Parity:        be.Uint32(b[offParity:]),
 	}, nil
 }

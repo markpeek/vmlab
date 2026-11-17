@@ -701,3 +701,74 @@ func TestWriteVolumeCopiesWholeImage(t *testing.T) {
 		t.Fatal("created a missing device node")
 	}
 }
+
+type programProcesses struct {
+	owned    map[string]bool
+	live     bool
+	signaled []uint32
+}
+
+func (p *programProcesses) Owned(_ context.Context, _ uint32, program, _ string) bool {
+	return p.live && p.owned[program]
+}
+func (p *programProcesses) Live(uint32) bool { return p.live }
+func (p *programProcesses) Signal(pid uint32) error {
+	p.signaled = append(p.signaled, pid)
+	p.live = false
+	return nil
+}
+func TestFailedStartReleasesConsoleAndTap(t *testing.T) {
+	for _, scenario := range []struct {
+		name          string
+		consoleReady  bool
+		bhyveMayRun   bool
+		wantSignal    bool
+		wantTapDelete bool
+	}{
+		{"console never ready", false, false, false, true},
+		{"supervisor exited", true, false, true, true},
+		{"supervisor unverified but alive", true, true, false, false},
+	} {
+		t.Run(scenario.name, func(t *testing.T) {
+			dir, _, c := testController(t)
+			seed(t, c, dir)
+			v := createTest(t, c, "failing", false, true)
+			c.Config.DryRun = false
+			c.Clock = fakeClock{}
+			p := &programProcesses{owned: map[string]bool{c.helper(consoleProgram): scenario.consoleReady}, live: true}
+			c.Processes = p
+			var records []string
+			c.Runner = functionRunner(func(_ context.Context, program string, args []string, _ []byte) (runner.Output, error) {
+				joined := program + " " + strings.Join(args, " ")
+				records = append(records, joined)
+				switch {
+				case program == "/sbin/gpart":
+					return runner.Output{Stdout: []byte("40 100 " + strings.TrimPrefix(v.Disk, "/dev/") + "p2 freebsd-ufs\n")}, nil
+				case program == "/sbin/mount":
+					for _, d := range []string{"etc", "boot"} {
+						if e := os.MkdirAll(filepath.Join(args[len(args)-1], d), 0700); e != nil {
+							return runner.Output{}, e
+						}
+					}
+				case joined == ifconfig+" "+v.Tap:
+					return runner.Output{}, fmt.Errorf("interface %s does not exist", v.Tap)
+				case program == daemonProgram && slices.Contains(args, c.helper(consoleProgram)):
+					writeTest(t, filepath.Join(c.runtime(v.Name), "console.pid"), "50\n")
+					writeTest(t, filepath.Join(c.runtime(v.Name), "console.sock"), "")
+				case program == daemonProgram && scenario.bhyveMayRun:
+					writeTest(t, filepath.Join(c.runtime(v.Name), "bhyve.pid"), "60\n")
+				}
+				return runner.Output{}, nil
+			})
+			if _, e := c.start(v.Name); e == nil {
+				t.Fatal("start succeeded")
+			}
+			if got := len(p.signaled) > 0; got != scenario.wantSignal {
+				t.Fatal("console signaled:", p.signaled)
+			}
+			if got := slices.Contains(records, ifconfig+" "+v.Tap+" destroy"); got != scenario.wantTapDelete {
+				t.Fatal("tap destroyed:", got, records)
+			}
+		})
+	}
+}

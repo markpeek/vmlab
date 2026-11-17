@@ -124,7 +124,7 @@ func (c *Controller) status(name string) (model.VM, error) {
 	}
 	return v, e
 }
-func (c *Controller) start(name string) (model.VM, error) {
+func (c *Controller) start(name string) (v model.VM, err error) {
 	v, e := c.status(name)
 	if e != nil {
 		return v, e
@@ -155,9 +155,24 @@ func (c *Controller) start(name string) (model.VM, error) {
 	if e = c.prepareGuest(v); e != nil {
 		return v, e
 	}
-	if e = c.network(v); e != nil {
+	createdTap, e := c.network(v)
+	if e != nil {
 		return v, e
 	}
+	// Undo what this start set up unless a supervisor may be running bhyve,
+	// which would still be using the console and tap.
+	consoleStarted, launched := false, false
+	defer func() {
+		if err == nil || launched {
+			return
+		}
+		if consoleStarted {
+			_ = c.stopConsole(name)
+		}
+		if createdTap {
+			_, _ = c.run(ifconfig, v.Tap, "destroy")
+		}
+	}()
 	exitPath := filepath.Join(runtime, "exit.json")
 	if e = os.Remove(exitPath); e != nil && !os.IsNotExist(e) {
 		return v, e
@@ -170,7 +185,7 @@ func (c *Controller) start(name string) (model.VM, error) {
 	if e != nil {
 		return v, e
 	}
-	cleanup := func() { _ = c.stopConsole(name) }
+	consoleStarted = true
 	if !c.Config.DryRun {
 		ready := false
 		for i := 0; i < 200; i++ {
@@ -182,7 +197,6 @@ func (c *Controller) start(name string) (model.VM, error) {
 			c.Clock.Sleep(10 * time.Millisecond)
 		}
 		if !ready {
-			cleanup()
 			return v, fmt.Errorf("console broker did not become ready")
 		}
 	}
@@ -191,16 +205,15 @@ func (c *Controller) start(name string) (model.VM, error) {
 		model.Record
 		Args []string `json:"args"`
 	}{model.NewRecord(), args}); e != nil {
-		cleanup()
 		return v, e
 	}
 	pidfile := filepath.Join(runtime, "bhyve.pid")
 	daemonArgs := []string{"-f", "-p", pidfile, "-o", filepath.Join(runtime, "bhyve.log"), c.helper(supervisorProgram), "--status", exitPath, "--", bhyve}
 	daemonArgs = append(daemonArgs, args...)
 	if _, e = c.run(daemonProgram, daemonArgs...); e != nil {
-		cleanup()
 		return v, e
 	}
+	launched = true
 	var pid uint32
 	if c.Config.DryRun {
 		pid = 1
@@ -214,6 +227,11 @@ func (c *Controller) start(name string) (model.VM, error) {
 			c.Clock.Sleep(10 * time.Millisecond)
 		}
 		if pid == 0 {
+			// daemon(8) removes its pidfile when the child exits, so a missing
+			// or dead PID means bhyve is not running.
+			if n, e := readPID(pidfile); e != nil || !c.Processes.Live(n) {
+				launched = false
+			}
 			return v, fmt.Errorf("supervisor did not become ready; inspect %s", runtime)
 		}
 	}
@@ -338,35 +356,45 @@ func (c *Controller) bhyveArgs(v model.VM) []string {
 	}
 	return append(args, v.Name)
 }
-func (c *Controller) network(v model.VM) error {
+
+// network reports whether it created the tap, and destroys a tap it created
+// if a later step fails.
+func (c *Controller) network(v model.VM) (createdTap bool, err error) {
+	defer func() {
+		if err != nil && createdTap {
+			_, _ = c.run(ifconfig, v.Tap, "destroy")
+			createdTap = false
+		}
+	}()
 	bridgeStatus := ""
 	if !c.Config.DryRun {
 		var e error
 		bridgeStatus, e = c.run(ifconfig, c.Config.Bridge)
 		if e != nil {
 			if _, e = c.run(ifconfig, "bridge", "create", "name", c.Config.Bridge); e != nil {
-				return e
+				return false, e
 			}
 			gateway, e := addressFor(c.Config.LabCIDR, 1)
 			if e != nil {
-				return e
+				return false, e
 			}
 			_, prefix, _ := strings.Cut(c.Config.LabCIDR, "/")
 			if _, e = c.run(ifconfig, c.Config.Bridge, "inet", gateway+"/"+prefix); e != nil {
-				return e
+				return false, e
 			}
 		}
 		if _, e = c.run(ifconfig, v.Tap); e != nil {
 			if _, e = c.run(ifconfig, "tap", "create", "name", v.Tap); e != nil {
-				return e
+				return false, e
 			}
+			createdTap = true
 		}
 	}
 	if !bridgeMember(bridgeStatus, v.Tap) {
 		if _, e := c.run(ifconfig, c.Config.Bridge, "addm", v.Tap, "up"); e != nil {
-			return e
+			return createdTap, e
 		}
 	}
 	_, e := c.run(ifconfig, v.Tap, "up")
-	return e
+	return createdTap, e
 }

@@ -23,6 +23,9 @@ managed_start="# BEGIN vmlab managed settings"
 managed_end="# END vmlab managed settings"
 
 # replace_block FILE BODY_FILE [first]: replace the managed block in FILE.
+# The file is replaced only when its content changes, so later boots leave
+# /etc untouched and a hard reset or panic soon after boot cannot catch a
+# half-written file.
 replace_block()
 {
 	local file body tmp
@@ -41,12 +44,25 @@ replace_block()
 		if [ "$3" != first ]; then
 			echo "$managed_start"; cat "$body"; echo "$managed_end"
 		fi
-	} > "$tmp" && chmod 0644 "$tmp" && mv "$tmp" "$file"
+	} > "$tmp" || { rm -f "$tmp"; return 1; }
+	if cmp -s "$tmp" "$file"; then
+		rm -f "$tmp"
+		return 0
+	fi
+	chmod 0644 "$tmp" && fsync "$tmp" && mv "$tmp" "$file" && changed=1
+}
+
+# install_file SOURCE DEST MODE: install only when the content differs.
+install_file()
+{
+	cmp -s "$1" "$2" && return 0
+	install -m "$3" "$1" "$2" && fsync "$2" && changed=1
 }
 
 vmlab_start()
 {
 	local seed payload mnt pmnt manifest
+	changed=0
 	seed=/dev/msdosfs/CIDATA
 	payload=/dev/msdosfs/VMLABPAYLD
 	[ -e "$seed" ] || return 0
@@ -59,11 +75,12 @@ vmlab_start()
 	[ -f "$mnt/vmlab/rc.conf" ] && replace_block /etc/rc.conf.local "$mnt/vmlab/rc.conf"
 	if [ -f "$mnt/vmlab/authorized_keys" ]; then
 		install -d -m 0700 /root/.ssh
-		install -m 0600 "$mnt/vmlab/authorized_keys" /root/.ssh/authorized_keys
+		install_file "$mnt/vmlab/authorized_keys" /root/.ssh/authorized_keys 0600
 	fi
 	[ -f "$mnt/vmlab/sshd_config" ] && replace_block /etc/ssh/sshd_config "$mnt/vmlab/sshd_config" first
 	umount "$mnt"
 	rmdir "$mnt"
+	[ "$changed" = 1 ] && sync
 	# dumpon ran before the root file system was writable; configure the
 	# dump device named in the new settings now.
 	/etc/rc.d/dumpon start

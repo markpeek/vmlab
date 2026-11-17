@@ -153,7 +153,7 @@ When to collect depends on the dump method:
 |--------|--------------|-------------------------|
 | `dump-disk` | serial shows `Dump complete` and the VM has stopped | Snapshots or copies the dump disk, extracts `vmcore.N` and `info.N` (savecore on FreeBSD hosts, the built-in reader on Linux hosts), verifies them, then clears the dump header |
 | `guest-memory` | the VM is still running, normally with `guest_state: "guest-panicked"` | Writes the guest's memory as `vmcore.kdump` over QMP, verifies it, then force-stops the VM |
-| `kdump` | the capture kernel has saved the vmcore and the VM has stopped (it reboots after saving, which ends the VM) | Copies the dump disk, mounts its ext4 file system read-only and copies the newest `/var/crash` directory written since the VM started into `kdump/` |
+| `kdump` | the capture kernel has saved the vmcore and the VM has stopped (it reboots after saving, which ends the VM) | Copies the dump disk, mounts its ext4 file system read-only, copies the newest `/var/crash` directory written since the VM started into `kdump/`, and reassembles a flattened `dump.STAMP` into `dump.STAMP.kdump` |
 
 `run analyze` uses the recorded symbol manifest:
 

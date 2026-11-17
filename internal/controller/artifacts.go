@@ -165,7 +165,7 @@ func verifyKdumpCore(path string) error {
 	return nil
 }
 
-// verifyLinuxCore requires a nonempty vmcore copied from the guest.
+// verifyLinuxCore requires a kdump or ELF vmcore copied from the guest.
 func verifyLinuxCore(dir string) error {
 	core, e := linuxCore(dir)
 	if e != nil {
@@ -175,7 +175,7 @@ func verifyLinuxCore(dir string) error {
 	if e != nil || !s.Mode().IsRegular() || s.Size() == 0 {
 		return fmt.Errorf("%s is missing, empty, or not regular", core)
 	}
-	return nil
+	return verifyKdumpCore(core)
 }
 
 // linuxCore finds the vmcore in a collection: QEMU's guest-memory core, a
@@ -188,9 +188,16 @@ func linuxCore(dir string) (string, error) {
 	if e != nil {
 		return "", fmt.Errorf("no Linux vmcore in %s", dir)
 	}
-	for _, item := range entries {
-		if n := item.Name(); n == "vmcore" || strings.HasPrefix(n, "dump.") {
-			return filepath.Join(dir, "kdump", n), nil
+	// Prefer a core reassembled from makedumpfile's flattened format.
+	for _, reassembled := range []bool{true, false} {
+		for _, item := range entries {
+			n := item.Name()
+			if strings.HasSuffix(n, ".kdump") != reassembled {
+				continue
+			}
+			if base := strings.TrimSuffix(n, ".kdump"); base == "vmcore" || strings.HasPrefix(base, "dump.") {
+				return filepath.Join(dir, "kdump", n), nil
+			}
 		}
 	}
 	return "", fmt.Errorf("no Linux vmcore in %s", dir)

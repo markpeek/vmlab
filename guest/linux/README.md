@@ -53,7 +53,20 @@ a static address matched by MAC. Its `bootcmd` then runs
    kdump-tools or kexec-tools there;
 2. installs `lib/modules/RELEASE` from the payload disk (label `VMLABPAYLD`)
    and runs `depmod`;
-3. on bhyve, kexecs into the delivered kernel if it is not already running.
+3. on bhyve, installs the delivered kernel as `/boot/vmlinuz-RELEASE`, builds
+   an initrd with update-initramfs or dracut when none is delivered, and
+   kexecs into it if it is not already running.
+
+The dump disk is created as ext4 without a journal, so a FreeBSD host can
+mount it with ext2fs even after an unclean stop. kdump-tools writes
+makedumpfile's flattened format; collection keeps that file and adds a
+reassembled `dump.STAMP.kdump` that crash reads.
+
+Known issue: under nested virtualization (bhyve inside KVM), kexec into a
+different kernel triple-faulted on the third boot of a VM in testing; the
+first two boots worked. With the template's own kernel as the symbol set, no
+kexec happens and the full workflow passes. Prefer that, or a bare-metal
+bhyve host, until this is understood.
 
 ## Crash capture
 

@@ -1,11 +1,13 @@
 package controller
 
 import (
+	"archive/tar"
 	"bytes"
 	"context"
 	"encoding/binary"
 	"encoding/json"
 	"fmt"
+	"io"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -69,7 +71,10 @@ func seedLinux(t *testing.T, c *Controller, dir string) {
 		"include/config/kernel.release": "6.12.0-vmlab\n",
 		"lib/modules/6.12.0-vmlab/kernel/drivers/misc/panic_open.ko": "ko",
 		"lib/modules/6.12.0-vmlab/modules.dep":                       "dep",
-		"drivers/misc/panic_open.o":                                  "not copied",
+		// Real module trees have names that differ only in case.
+		"lib/modules/6.12.0-vmlab/kernel/net/netfilter/xt_DSCP.ko": "upper",
+		"lib/modules/6.12.0-vmlab/kernel/net/netfilter/xt_dscp.ko": "lower",
+		"drivers/misc/panic_open.o":                                "not copied",
 	} {
 		writeTest(t, filepath.Join(tree, p), body)
 	}
@@ -110,7 +115,7 @@ func TestLinuxSymbolsFromBuildTree(t *testing.T) {
 	for _, f := range s.Files {
 		paths = append(paths, filepath.ToSlash(f.Path))
 	}
-	want := []string{"System.map", "bzImage", "config", "lib/modules/6.12.0-vmlab/kernel/drivers/misc/panic_open.ko", "lib/modules/6.12.0-vmlab/modules.dep", "vmlinux"}
+	want := []string{"System.map", "bzImage", "config", "lib/modules/6.12.0-vmlab/kernel/drivers/misc/panic_open.ko", "lib/modules/6.12.0-vmlab/kernel/net/netfilter/xt_DSCP.ko", "lib/modules/6.12.0-vmlab/kernel/net/netfilter/xt_dscp.ko", "lib/modules/6.12.0-vmlab/modules.dep", "vmlinux"}
 	if !slices.Equal(paths, want) || s.Release != "6.12.0-vmlab" || s.GuestOS() != model.Linux {
 		t.Fatal(paths, s.Release, s.GuestOS())
 	}
@@ -246,8 +251,19 @@ func TestLinuxSeedAndPayload(t *testing.T) {
 	if !strings.Contains(script, `release="6.12.0-vmlab"`) || !strings.Contains(script, "kdump=true") || !strings.Contains(script, "kexec=false") {
 		t.Fatal(script)
 	}
-	if got := readFAT(t, v.Payload, "lib/modules/6.12.0-vmlab/kernel/drivers/misc/panic_open.ko"); got != "ko" {
-		t.Fatal("payload module", got)
+	archive := readFAT(t, v.Payload, "modules/6.12.0-vmlab.tar")
+	tr := tar.NewReader(strings.NewReader(archive))
+	names := map[string]string{}
+	for {
+		h, e := tr.Next()
+		if e != nil {
+			break
+		}
+		b, _ := io.ReadAll(tr)
+		names[h.Name] = string(b)
+	}
+	if names["kernel/drivers/misc/panic_open.ko"] != "ko" || names["kernel/net/netfilter/xt_DSCP.ko"] != "upper" || names["kernel/net/netfilter/xt_dscp.ko"] != "lower" || len(names) != 4 {
+		t.Fatal("payload module archive", names)
 	}
 	if v.PayloadManifest == "" || strings.TrimSpace(readFAT(t, v.Payload, "MANIFEST")) != v.PayloadManifest {
 		t.Fatal("payload manifest")
@@ -626,5 +642,37 @@ func TestVFIOBinding(t *testing.T) {
 	}
 	if e := c.validateDevices([]string{"0000:03:00.0"}, false, nil); e != nil {
 		t.Fatal(e)
+	}
+}
+
+func TestKdumpCollectionReassemblesFlattenedCores(t *testing.T) {
+	mount, dest := t.TempDir(), t.TempDir()
+	crash := filepath.Join(mount, "202611172131")
+	flat := make([]byte, 4096)
+	copy(flat, "makedumpfile")
+	binary.BigEndian.PutUint64(flat[16:], 1)
+	record := func(off int64, data string) []byte {
+		b := make([]byte, 16)
+		binary.BigEndian.PutUint64(b, uint64(off))
+		binary.BigEndian.PutUint64(b[8:], uint64(len(data)))
+		return append(b, data...)
+	}
+	flat = append(flat, record(0, "KDUMP   body")...)
+	flat = append(flat, record(-1, "")[:8]...)
+	flat = append(flat, bytes.Repeat([]byte{0xff}, 8)...)
+	writeTest(t, filepath.Join(crash, "dump.202611172131"), string(flat))
+	writeTest(t, filepath.Join(crash, "dmesg.202611172131"), "Kernel panic")
+	if e := copyKdump(mount, filepath.Join(dest, "kdump"), 0); e != nil {
+		t.Fatal(e)
+	}
+	core, e := linuxCore(dest)
+	if e != nil || filepath.Base(core) != "dump.202611172131.kdump" {
+		t.Fatal(core, e)
+	}
+	if e = verifyLinuxCore(dest); e != nil {
+		t.Fatal(e)
+	}
+	if b, _ := os.ReadFile(core); string(b) != "KDUMP   body" {
+		t.Fatalf("%q", b)
 	}
 }

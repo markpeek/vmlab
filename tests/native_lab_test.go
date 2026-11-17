@@ -6,6 +6,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"net"
 	"os"
@@ -13,6 +14,7 @@ import (
 	"os/user"
 	"path/filepath"
 	"runtime"
+	"slices"
 	"strconv"
 	"strings"
 	"testing"
@@ -185,14 +187,24 @@ func TestNativeLab(t *testing.T) {
 	}
 	// Bootstrap only the configured namespace, then require doctor to pass.
 	must("host", "init", "--confirm")
-	must("host", "doctor")
+	doctor := must("host", "doctor")
+	var health protocol.Doctor
+	if e = json.Unmarshal(doctor.Data, &health); e != nil {
+		t.Fatal(e)
+	}
+	analyzer := map[string]string{model.FreeBSD: "kgdb", model.Linux: "crash"}[guestOS]
+	canAnalyze := slices.Contains(health.Capabilities.Analyzers, analyzer)
 	t.Log("host doctor passed; importing template and symbols")
 	importArgs := []string{"template", "import", "acceptance-base", image, "--guest-os", guestOS}
 	if rootDevice != "" {
 		importArgs = append(importArgs, "--root-device", rootDevice)
 	}
 	must(importArgs...)
-	must("symbols", "register", "acceptance-debug", symbols, "--kind", "host-build", "--guest-os", guestOS)
+	kind := os.Getenv("VMLAB_TEST_SYMBOLS_KIND")
+	if kind == "" {
+		kind = "host-build"
+	}
+	must("symbols", "register", "acceptance-debug", symbols, "--kind", kind, "--guest-os", guestOS)
 	name := "go-acceptance"
 	must("vm", "create", name, "--template", "acceptance-base", "--symbols", "acceptance-debug", "--disposable", "--share-9p")
 	must("vm", "start", name)
@@ -233,14 +245,22 @@ func TestNativeLab(t *testing.T) {
 	}
 	mount9p := "'kldload p9fs 2>/dev/null || true; kldload virtio_p9fs 2>/dev/null || true; mkdir -p /mnt/labshare; mount -t p9fs labshare /mnt/labshare; echo shared > /mnt/labshare/go-test'"
 	if guestOS == model.Linux {
-		mount9p = "'modprobe 9pnet_virtio 2>/dev/null || true; mkdir -p /mnt/labshare; mount -t 9p -o trans=virtio,version=9p2000.L labshare /mnt/labshare; echo shared > /mnt/labshare/go-test'"
+		// Exit 3 when the guest kernel has no 9p support, such as Debian's
+		// cloud kernel; that is a property of the guest, not of the lab.
+		mount9p = "'modprobe 9p 2>/dev/null; modprobe 9pnet_virtio 2>/dev/null; grep -qw 9p /proc/filesystems || exit 3; mkdir -p /mnt/labshare && mount -t 9p -o trans=virtio,version=9p2000.L labshare /mnt/labshare && echo shared > /mnt/labshare/go-test'"
 	}
-	if b, e := remote("/bin/sh", "-c", mount9p); e != nil {
-		t.Fatalf("9P: %s %v", b, e)
-	}
-	shared, e := os.ReadFile(filepath.Join(cfg.StateRoot, "shares", name, "go-test"))
-	if e != nil || strings.TrimSpace(string(shared)) != "shared" {
-		t.Fatal("9P share did not reach host", e)
+	b9p, e := remote("/bin/sh", "-c", mount9p)
+	var exit *exec.ExitError
+	switch {
+	case guestOS == model.Linux && errors.As(e, &exit) && exit.ExitCode() == 3:
+		t.Log("guest kernel has no 9p support; skipping the share check")
+	case e != nil:
+		t.Fatalf("9P: %s %v", b9p, e)
+	default:
+		shared, e := os.ReadFile(filepath.Join(cfg.StateRoot, "shares", name, "go-test"))
+		if e != nil || strings.TrimSpace(string(shared)) != "shared" {
+			t.Fatal("9P share did not reach host", e)
+		}
 	}
 	// Exercise interactive forwarding while confirming serial logging continues.
 	conn, e := net.Dial("unix", filepath.Join(cfg.RuntimeRoot(), "vms", name, "console.sock"))
@@ -253,6 +273,9 @@ func TestNativeLab(t *testing.T) {
 	_ = conn.Close()
 	must("vm", "logs", name, "--lines", "20")
 	t.Log("SSH/SCP, counters, 9P and console passed; exercising reset")
+	// A reset is a hard power cycle; flush files written since boot, such as
+	// host keys a guest generates on first boot.
+	_, _ = remote("/bin/sync")
 	must("vm", "reset", name)
 	// A reset ends the VM with a reboot exit on both hypervisors.
 	resetStopped := false
@@ -318,6 +341,17 @@ func TestNativeLab(t *testing.T) {
 		}
 		t.Log("dump completed and VM stopped; collecting and analyzing")
 		must("run", "collect", name)
+		if !canAnalyze {
+			// The host has no analyzer for this guest, such as crash on FreeBSD.
+			r, e := cli("run", "analyze", name)
+			if e == nil || !strings.Contains(r.Message, "offline analysis") {
+				t.Fatal("analysis without", analyzer, "did not report offline analysis:", r.Message, e)
+			}
+			t.Log(analyzer, "unavailable; collected run left for offline analysis")
+			must("run", "clean", name)
+			must("template", "remove", "acceptance-base", "--confirm")
+			return
+		}
 		r := must("run", "analyze", name)
 		var report string
 		if e = json.Unmarshal(r.Data, &report); e != nil {

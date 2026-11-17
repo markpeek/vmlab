@@ -1,7 +1,9 @@
 package controller
 
 import (
+	"archive/tar"
 	"fmt"
+	"io"
 	"os"
 	"path"
 	"path/filepath"
@@ -99,7 +101,10 @@ func (c *Controller) writeSeeds(v model.VM) (model.VM, error) {
 			return v, e
 		}
 	}
-	payload := c.payloadFiles(v, symbols, files)
+	payload, e := c.payloadFiles(v, symbols, files)
+	if e != nil {
+		return v, e
+	}
 	v.Payload, v.PayloadManifest = "", ""
 	if len(payload) > 0 {
 		v.Payload = filepath.Join(dir, "payload.img")
@@ -122,8 +127,12 @@ func (c *Controller) writeSeeds(v model.VM) (model.VM, error) {
 // payloadFiles selects what the guest installs. FreeBSD guests receive the
 // kernel and modules for /boot/kernel; Linux guests receive their modules,
 // and on bhyve, which cannot boot a kernel directly, the kernel to kexec.
-func (c *Controller) payloadFiles(v model.VM, s model.SymbolSet, files []symbolFile) []fat.File {
+// Linux module trees contain names that differ only in case, such as
+// xt_dscp.ko and xt_DSCP.ko, which FAT cannot hold, so they travel as one
+// tar archive, modules/RELEASE.tar.
+func (c *Controller) payloadFiles(v model.VM, s model.SymbolSet, files []symbolFile) ([]fat.File, error) {
 	out := []fat.File{}
+	modules := []symbolFile{}
 	for _, f := range files {
 		base := path.Base(f.rel)
 		switch v.GuestOS() {
@@ -133,14 +142,63 @@ func (c *Controller) payloadFiles(v model.VM, s model.SymbolSet, files []symbolF
 			}
 		case model.Linux:
 			switch {
-			case strings.HasPrefix(f.rel, "lib/modules/"):
-				out = append(out, fat.File{Path: f.rel, Source: f.abs})
+			case strings.HasPrefix(f.rel, "lib/modules/"+s.Release+"/") && s.Release != "":
+				modules = append(modules, f)
 			case v.Hypervisor() == config.Bhyve && (f.rel == linuxKernel || f.rel == linuxInitrd):
 				out = append(out, fat.File{Path: "boot/" + f.rel, Source: f.abs})
 			}
 		}
 	}
-	return out
+	if len(modules) > 0 {
+		archive := filepath.Join(c.seedDir(v.Name), "modules.tar")
+		if e := writeModuleArchive(archive, "lib/modules/"+s.Release+"/", modules); e != nil {
+			return nil, e
+		}
+		out = append(out, fat.File{Path: "modules/" + s.Release + ".tar", Source: archive})
+	}
+	return out, nil
+}
+
+// writeModuleArchive writes a module tree as a tar archive with paths
+// relative to the release directory.
+func writeModuleArchive(dest, prefix string, files []symbolFile) (err error) {
+	f, err := os.OpenFile(dest+".new", os.O_CREATE|os.O_TRUNC|os.O_WRONLY, 0600)
+	if err != nil {
+		return err
+	}
+	defer func() {
+		if cerr := f.Close(); err == nil {
+			err = cerr
+		}
+		if err != nil {
+			_ = os.Remove(dest + ".new")
+		}
+	}()
+	tw := tar.NewWriter(f)
+	for _, m := range files {
+		in, e := os.Open(m.abs)
+		if e != nil {
+			return e
+		}
+		info, e := in.Stat()
+		if e == nil {
+			e = tw.WriteHeader(&tar.Header{Typeflag: tar.TypeReg, Name: strings.TrimPrefix(m.rel, prefix), Mode: 0644, Size: info.Size(), Format: tar.FormatPAX})
+		}
+		if e == nil {
+			_, e = io.Copy(tw, in)
+		}
+		_ = in.Close()
+		if e != nil {
+			return e
+		}
+	}
+	if err = tw.Close(); err != nil {
+		return err
+	}
+	if err = f.Sync(); err != nil {
+		return err
+	}
+	return os.Rename(dest+".new", dest)
 }
 
 func (c *Controller) seedFiles(v model.VM, s model.SymbolSet, key string) ([]fat.File, error) {
@@ -201,7 +259,9 @@ payload=/dev/disk/by-label/%[5]s
 dump=/dev/disk/by-id/virtio-%[6]s
 if $kdump && [ -e "$dump" ]; then
 	if ! blkid "$dump" >/dev/null 2>&1; then
-		mkfs.ext4 -q -F -L vmlab-dump "$dump"
+		# No journal or newer ext4 features: a FreeBSD host mounts this
+		# with ext2fs, which refuses a dirty journal (needs_recovery).
+		mkfs.ext4 -q -F -L vmlab-dump -O ^has_journal,^metadata_csum_seed,^orphan_file "$dump"
 	fi
 	mkdir -p /var/crash
 	mountpoint -q /var/crash || mount "$dump" /var/crash
@@ -212,20 +272,43 @@ fi
 [ -e "$payload" ] || exit 0
 mkdir -p /run/vmlab/payload
 mount -o ro "$payload" /run/vmlab/payload || exit 0
-if [ -n "$release" ] && [ -d "/run/vmlab/payload/lib/modules/$release" ]; then
+if [ -n "$release" ] && [ -f "/run/vmlab/payload/modules/$release.tar" ]; then
 	rm -rf "/lib/modules/$release.vmlab-new"
-	cp -R "/run/vmlab/payload/lib/modules/$release" "/lib/modules/$release.vmlab-new" &&
+	mkdir -p "/lib/modules/$release.vmlab-new" &&
+		tar -xf "/run/vmlab/payload/modules/$release.tar" -C "/lib/modules/$release.vmlab-new" &&
 		rm -rf "/lib/modules/$release" &&
 		mv "/lib/modules/$release.vmlab-new" "/lib/modules/$release" &&
 		depmod -a "$release"
 fi
-if $kexec && [ "$(uname -r)" != "$release" ] && [ -f /run/vmlab/payload/boot/bzImage ]; then
-	cmdline=$(sed 's/BOOT_IMAGE=[^ ]* //' /proc/cmdline)
-	$kdump && case "$cmdline" in *crashkernel=*) ;; *) cmdline="$cmdline crashkernel=256M" ;; esac
-	initrd=
-	[ -f /run/vmlab/payload/boot/initrd ] && initrd=--initrd=/run/vmlab/payload/boot/initrd
-	echo "vmlab: switching to kernel $release with kexec" > /dev/console
-	kexec -l /run/vmlab/payload/boot/bzImage $initrd --append="$cmdline %[7]s" && { systemctl kexec || kexec -e; }
+# On bhyve the delivered kernel is installed in /boot, where kdump tools
+# expect the running kernel, and started with kexec. A distribution kernel
+# needs an initrd for its root disk drivers; build one when none is delivered.
+if $kexec && [ -n "$release" ] && [ -f /run/vmlab/payload/boot/bzImage ]; then
+	cmp -s /run/vmlab/payload/boot/bzImage "/boot/vmlinuz-$release" ||
+		install -m 0644 /run/vmlab/payload/boot/bzImage "/boot/vmlinuz-$release"
+	initrd="/boot/initrd.img-$release"
+	if [ -f /run/vmlab/payload/boot/initrd ]; then
+		cmp -s /run/vmlab/payload/boot/initrd "$initrd" || install -m 0644 /run/vmlab/payload/boot/initrd "$initrd"
+	elif [ ! -f "$initrd" ]; then
+		if command -v update-initramfs >/dev/null; then
+			update-initramfs -c -k "$release"
+		elif command -v dracut >/dev/null; then
+			dracut -f "$initrd" "$release"
+		fi
+	fi
+	if $kdump && [ -x /etc/kernel/postinst.d/kdump-tools ] && [ ! -e "/var/lib/kdump/initrd.img-$release" ]; then
+		/etc/kernel/postinst.d/kdump-tools "$release" "/boot/vmlinuz-$release"
+	fi
+	if [ "$(uname -r)" != "$release" ]; then
+		cmdline=$(sed 's/BOOT_IMAGE=[^ ]* //' /proc/cmdline)
+		$kdump && case "$cmdline" in *crashkernel=*) ;; *) cmdline="$cmdline crashkernel=256M" ;; esac
+		load_initrd=
+		[ -f "$initrd" ] && load_initrd="--initrd=$initrd"
+		echo "vmlab: switching to kernel $release with kexec" > /dev/console
+		umount /run/vmlab/payload
+		kexec -l "/boot/vmlinuz-$release" $load_initrd --append="$cmdline %[7]s" && { systemctl kexec || kexec -e; }
+		exit 0
+	fi
 fi
 umount /run/vmlab/payload
 exit 0

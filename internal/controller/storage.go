@@ -12,6 +12,7 @@ import (
 	"syscall"
 
 	"vmlab/internal/config"
+	"vmlab/internal/flatdump"
 	"vmlab/internal/kerneldump"
 	"vmlab/internal/model"
 
@@ -653,6 +654,33 @@ func copyKdump(mountpoint, dest string, since uint64) error {
 	}
 	if copied == 0 {
 		return fmt.Errorf("crash directory %s has no vmcore", newest)
+	}
+	return reassembleFlattened(dest)
+}
+
+// reassembleFlattened converts vmcores that kdump-tools wrote in
+// makedumpfile's flattened format into NAME.kdump, which crash reads; the
+// original is kept.
+func reassembleFlattened(dir string) error {
+	entries, err := os.ReadDir(dir)
+	if err != nil {
+		return err
+	}
+	for _, item := range entries {
+		n := item.Name()
+		if !strings.HasPrefix(n, "dump.") && n != "vmcore" {
+			continue
+		}
+		p := filepath.Join(dir, n)
+		flat, err := flatdump.Is(p)
+		if err != nil {
+			return err
+		}
+		if flat {
+			if err = flatdump.Reassemble(p, p+".kdump"); err != nil {
+				return err
+			}
+		}
 	}
 	return nil
 }

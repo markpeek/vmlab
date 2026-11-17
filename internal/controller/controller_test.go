@@ -304,7 +304,7 @@ func TestImportConfinement(t *testing.T) {
 	if e := os.Symlink(outside, link); e != nil {
 		t.Fatal(e)
 	}
-	if _, e := c.allowedImport(link); e == nil {
+	if _, _, _, e := c.openImport(link); e == nil {
 		t.Fatal("symlink escaped import root")
 	}
 	for _, ds := range []string{"tank/bhyve-lab-other/vms/x", "tank/bhyve-lab/vms/../x", "tank/bhyve-lab/vms/x@snap"} {
@@ -658,5 +658,46 @@ func TestLatestRunIgnoresOtherVMsAndOrdersNumerically(t *testing.T) {
 	}
 	if _, e = latestRun(root, "fo"); e == nil {
 		t.Fatal("matched another VM's runs")
+	}
+}
+func TestImportSwappedForSymlinkCannotEscapeRoot(t *testing.T) {
+	dir, _, c := testController(t)
+	outside := filepath.Join(t.TempDir(), "secret")
+	writeTest(t, outside, "secret")
+	staged := filepath.Join(dir, "stage", "image.raw")
+	writeTest(t, staged, "image")
+	root, rel, _, e := c.openImport(staged)
+	if e != nil {
+		t.Fatal(e)
+	}
+	defer func() { _ = root.Close() }()
+	// Swap a path component after the check, as a racing lab user could.
+	if e = os.Rename(filepath.Join(dir, "stage"), filepath.Join(dir, "stage.old")); e != nil {
+		t.Fatal(e)
+	}
+	if e = os.Symlink(filepath.Dir(outside), filepath.Join(dir, "stage")); e != nil {
+		t.Fatal(e)
+	}
+	if e = os.Rename(outside, filepath.Join(filepath.Dir(outside), "image.raw")); e != nil {
+		t.Fatal(e)
+	}
+	if f, e := root.Open(rel); e == nil {
+		_ = f.Close()
+		t.Fatal("opened a file outside the import root")
+	}
+}
+func TestWriteVolumeCopiesWholeImage(t *testing.T) {
+	dir := t.TempDir()
+	image := strings.Repeat("0123456789abcdef", 100000)
+	device := filepath.Join(dir, "zvol")
+	writeTest(t, device, "")
+	if e := writeVolume(device, strings.NewReader(image)); e != nil {
+		t.Fatal(e)
+	}
+	if b, _ := os.ReadFile(device); string(b) != image {
+		t.Fatal("volume content differs", len(b))
+	}
+	if e := writeVolume(filepath.Join(dir, "missing"), strings.NewReader(image)); e == nil {
+		t.Fatal("created a missing device node")
 	}
 }

@@ -1,7 +1,10 @@
 package controller
 
 import (
+	"crypto/sha256"
+	"encoding/hex"
 	"fmt"
+	"io"
 	"os"
 	"path/filepath"
 	"regexp"
@@ -170,42 +173,47 @@ func (c *Controller) snapshotModule(dir, path string) (model.AnalysisModule, err
 			return m, fmt.Errorf("analysis module must be regular: %s", p)
 		}
 	}
-	source, e := c.allowedImport(path)
+	root, rel, source, e := c.openImport(path)
 	if e != nil {
 		return m, e
 	}
+	defer func() { _ = root.Close() }()
 	if filepath.Ext(source) != ".ko" || !artifactName.MatchString(filepath.Base(source)) {
 		return m, fmt.Errorf("unsafe analysis module name")
 	}
-	debug, e := c.allowedImport(path + ".debug")
-	if e != nil {
-		return m, e
-	}
-	mh, e := hashFile(source)
-	if e != nil {
-		return m, e
-	}
-	dh, e := hashFile(debug)
-	if e != nil {
-		return m, e
-	}
-	dest := filepath.Join(dir, "modules", mh[:16]+"-"+dh[:16])
-	m = model.AnalysisModule{Source: source, DebugSource: debug, Module: filepath.Join(dest, filepath.Base(source)), Debug: filepath.Join(dest, filepath.Base(source)+".debug"), ModuleSHA256: mh, DebugSHA256: dh}
-	if e = copyFile(source, m.Module); e != nil {
-		return m, e
-	}
-	if e = copyFile(debug, m.Debug); e != nil {
-		return m, e
-	}
-
-	// Confirm the content-addressed copies still match the hashes if an import
-	// source changed while it was being read.
-	for path, want := range map[string]string{m.Module: mh, m.Debug: dh} {
-		got, e := hashFile(path)
+	// Hash and copy through one handle per file, so the copy is of the bytes
+	// that were hashed even if the import path is swapped meanwhile.
+	files := []*os.File{}
+	defer func() {
+		for _, f := range files {
+			_ = f.Close()
+		}
+	}()
+	hashes := []string{}
+	for _, name := range []string{rel, rel + ".debug"} {
+		f, e := root.Open(name)
 		if e != nil {
 			return m, e
 		}
-		if got != want {
+		files = append(files, f)
+		h := sha256.New()
+		if _, e = io.Copy(h, f); e != nil {
+			return m, e
+		}
+		if _, e = f.Seek(0, io.SeekStart); e != nil {
+			return m, e
+		}
+		hashes = append(hashes, hex.EncodeToString(h.Sum(nil)))
+	}
+	mh, dh := hashes[0], hashes[1]
+	dest := filepath.Join(dir, "modules", mh[:16]+"-"+dh[:16])
+	m = model.AnalysisModule{Source: source, DebugSource: source + ".debug", Module: filepath.Join(dest, filepath.Base(source)), Debug: filepath.Join(dest, filepath.Base(source)+".debug"), ModuleSHA256: mh, DebugSHA256: dh}
+	for i, to := range []string{m.Module, m.Debug} {
+		got, _, e := copyFrom(files[i], to)
+		if e != nil {
+			return m, e
+		}
+		if got != hashes[i] {
 			return m, fmt.Errorf("analysis module changed during snapshot")
 		}
 	}

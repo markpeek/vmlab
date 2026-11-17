@@ -19,32 +19,46 @@ import (
 	"bhyve-automation-go/internal/store"
 )
 
-func (c *Controller) allowedImport(path string) (string, error) {
+// openImport finds the allowed import root containing path and opens it.
+// Callers open the import through the returned root by its relative name, so
+// a symlink swapped into the path after this check cannot escape the root.
+func (c *Controller) openImport(path string) (root *os.Root, rel, canonical string, err error) {
 	canonical, e := filepath.EvalSymlinks(path)
 	if e != nil {
-		return "", e
+		return nil, "", "", e
 	}
 	canonical, e = filepath.Abs(canonical)
 	if e != nil {
-		return "", e
+		return nil, "", "", e
 	}
-	for _, root := range c.Config.AllowedImportRoots {
-		r, e := filepath.EvalSymlinks(root)
-		if e == nil && withinPath(r, canonical) {
-			return canonical, nil
+	for _, allowed := range c.Config.AllowedImportRoots {
+		r, e := filepath.EvalSymlinks(allowed)
+		if e != nil || !withinPath(r, canonical) {
+			continue
 		}
+		if rel, e = filepath.Rel(r, canonical); e != nil {
+			return nil, "", "", e
+		}
+		root, e = os.OpenRoot(r)
+		return root, rel, canonical, e
 	}
-	return "", fmt.Errorf("import %s outside allowed_import_roots", canonical)
+	return nil, "", "", fmt.Errorf("import %s outside allowed_import_roots", canonical)
 }
 func (c *Controller) importTemplate(r protocol.Request) (t model.Template, err error) {
 	if exists(c.path("templates", r.Name)) {
 		return t, fmt.Errorf("template already exists")
 	}
-	source, e := c.allowedImport(r.Source)
+	root, rel, source, e := c.openImport(r.Source)
 	if e != nil {
 		return t, e
 	}
-	info, e := os.Stat(source)
+	defer func() { _ = root.Close() }()
+	in, e := root.Open(rel)
+	if e != nil {
+		return t, e
+	}
+	defer func() { _ = in.Close() }()
+	info, e := in.Stat()
 	if e != nil {
 		return t, e
 	}
@@ -70,8 +84,10 @@ func (c *Controller) importTemplate(r protocol.Request) (t model.Template, err e
 			_, _ = c.run(zfs, "destroy", "-r", ds)
 		}
 	}()
-	if _, e = c.run("/bin/dd", "if="+source, "of=/dev/zvol/"+ds, "bs=1m"); e != nil {
-		return t, e
+	if !c.Config.DryRun {
+		if e = writeVolume("/dev/zvol/"+ds, in); e != nil {
+			return t, e
+		}
 	}
 	if _, e = c.run(zfs, "snapshot", ds+"@ready"); e != nil {
 		return t, e
@@ -101,14 +117,14 @@ func (c *Controller) removeTemplate(r protocol.Request) error {
 func symbolName(name string) bool {
 	return name == "kernel" || name == "kernel.debug" || strings.HasSuffix(name, ".ko") || strings.HasSuffix(name, ".ko.debug")
 }
-func collectSymbols(root string) ([]string, error) {
+func collectSymbols(fsys fs.FS) ([]string, error) {
 	out := []string{}
-	e := filepath.WalkDir(root, func(path string, d fs.DirEntry, e error) error {
+	e := fs.WalkDir(fsys, ".", func(path string, d fs.DirEntry, e error) error {
 		if e != nil {
 			return e
 		}
 		if d.Type()&os.ModeSymlink != 0 {
-			target, e := os.Stat(path)
+			target, e := fs.Stat(fsys, path)
 			if e == nil && target.IsDir() {
 				return nil
 			}
@@ -125,11 +141,7 @@ func collectSymbols(root string) ([]string, error) {
 			if !info.Mode().IsRegular() {
 				return fmt.Errorf("symbol is not regular")
 			}
-			rel, e := filepath.Rel(root, path)
-			if e != nil {
-				return e
-			}
-			out = append(out, rel)
+			out = append(out, filepath.FromSlash(path))
 		}
 		return nil
 	})
@@ -143,18 +155,24 @@ func (c *Controller) registerSymbols(r protocol.Request) (s model.SymbolSet, err
 	if exists(c.path("symbols", r.Name)) {
 		return s, fmt.Errorf("symbol set already exists")
 	}
-	source, e := c.allowedImport(r.Source)
+	root, rel, source, e := c.openImport(r.Source)
 	if e != nil {
 		return s, e
 	}
-	info, e := os.Stat(source)
+	defer func() { _ = root.Close() }()
+	info, e := root.Stat(rel)
 	if e != nil {
 		return s, e
 	}
 	if !info.IsDir() {
 		return s, fmt.Errorf("symbol source must be a directory")
 	}
-	candidates, e := collectSymbols(source)
+	tree, e := root.OpenRoot(rel)
+	if e != nil {
+		return s, e
+	}
+	defer func() { _ = tree.Close() }()
+	candidates, e := collectSymbols(tree.FS())
 	if e != nil {
 		return s, e
 	}
@@ -180,19 +198,11 @@ func (c *Controller) registerSymbols(r protocol.Request) (s model.SymbolSet, err
 	}()
 	files := []model.SymbolFile{}
 	for _, p := range candidates {
-		to := filepath.Join(dest, p)
-		if e = copyFile(filepath.Join(source, p), to); e != nil {
-			return s, e
-		}
-		hash, e := hashFile(to)
+		hash, n, e := copyFromRoot(tree, p, filepath.Join(dest, p))
 		if e != nil {
 			return s, e
 		}
-		info, e := os.Stat(to)
-		if e != nil {
-			return s, e
-		}
-		files = append(files, model.SymbolFile{Path: p, SHA256: hash, Bytes: uint64(info.Size())})
+		files = append(files, model.SymbolFile{Path: p, SHA256: hash, Bytes: n})
 	}
 	b, e := json.Marshal(files)
 	if e != nil {
@@ -223,21 +233,55 @@ func copyFile(from, to string) error {
 		return e
 	}
 	defer func() { _ = in.Close() }()
+	_, _, e = copyFrom(in, to)
+	return e
+}
+func copyFromRoot(root *os.Root, name, to string) (string, uint64, error) {
+	in, e := root.Open(name)
+	if e != nil {
+		return "", 0, e
+	}
+	defer func() { _ = in.Close() }()
+	return copyFrom(in, to)
+}
+
+// copyFrom copies an open regular file and returns the SHA-256 and size of
+// exactly the bytes written.
+func copyFrom(in *os.File, to string) (string, uint64, error) {
 	info, e := in.Stat()
 	if e != nil {
-		return e
+		return "", 0, e
 	}
 	if !info.Mode().IsRegular() {
-		return fmt.Errorf("not a regular file: %s", from)
+		return "", 0, fmt.Errorf("not a regular file: %s", in.Name())
 	}
 	if e = os.MkdirAll(filepath.Dir(to), 0750); e != nil {
-		return e
+		return "", 0, e
 	}
 	out, e := os.OpenFile(to, os.O_WRONLY|os.O_CREATE|os.O_TRUNC|syscall.O_NOFOLLOW, 0640)
 	if e != nil {
+		return "", 0, e
+	}
+	h := sha256.New()
+	n, copyErr := io.Copy(io.MultiWriter(out, h), in)
+	if e = joinClose(copyErr, out.Close()); e != nil {
+		return "", 0, e
+	}
+	return hex.EncodeToString(h.Sum(nil)), uint64(n), nil
+}
+
+// writeVolume writes an image to an existing zvol in 1 MiB blocks, as
+// dd bs=1m did, from a file the caller has already opened and checked.
+func writeVolume(device string, in io.Reader) error {
+	out, e := os.OpenFile(device, os.O_WRONLY, 0)
+	if e != nil {
 		return e
 	}
-	_, copyErr := io.Copy(out, in)
+	// Hide ReaderFrom/WriterTo so copy_file_range is never tried on a device.
+	_, copyErr := io.CopyBuffer(struct{ io.Writer }{out}, struct{ io.Reader }{in}, make([]byte, 1<<20))
+	if copyErr == nil {
+		copyErr = out.Sync()
+	}
 	return joinClose(copyErr, out.Close())
 }
 func joinClose(e, closeErr error) error {

@@ -9,6 +9,7 @@ import (
 	"strings"
 	"unicode"
 
+	"bhyve-automation-go/internal/config"
 	"bhyve-automation-go/internal/model"
 	"bhyve-automation-go/internal/store"
 )
@@ -83,6 +84,26 @@ func (c *Controller) collect(name string) (string, error) {
 	}
 	v.Phase = model.Collected
 	return output, c.save(v)
+}
+
+// replaceFile writes a new file and renames it into place, replacing rather
+// than following anything already at path.
+func replaceFile(path string, b []byte) error {
+	f, e := os.CreateTemp(filepath.Dir(path), ".report-*.tmp")
+	if e != nil {
+		return e
+	}
+	defer func() { _ = f.Close(); _ = os.Remove(f.Name()) }()
+	if e = f.Chmod(0640); e != nil {
+		return e
+	}
+	if _, e = f.Write(b); e != nil {
+		return e
+	}
+	if e = f.Close(); e != nil {
+		return e
+	}
+	return os.Rename(f.Name(), path)
 }
 func firstMatching(dir, prefix string) (string, error) {
 	entries, e := os.ReadDir(dir)
@@ -213,6 +234,9 @@ func (c *Controller) analyze(name string, paths []string) (string, error) {
 		return "", e
 	}
 
+	if e = config.Name(symbols.Name); e != nil {
+		return "", e
+	}
 	if symbols.StoredAt != filepath.Join(c.Config.StateRoot, "symbol-files", symbols.Name) {
 		return "", fmt.Errorf("invalid recorded symbol storage")
 	}
@@ -257,7 +281,7 @@ func (c *Controller) analyze(name string, paths []string) (string, error) {
 		return "", e
 	}
 	report := filepath.Join(dir, "kgdb.txt")
-	if e = os.WriteFile(report, append(out.Stdout, out.Stderr...), 0660); e != nil {
+	if e = replaceFile(report, append(out.Stdout, out.Stderr...)); e != nil {
 		return "", e
 	}
 	record := struct {

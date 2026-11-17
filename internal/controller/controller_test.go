@@ -602,3 +602,30 @@ func TestCopyRefusesPlantedSymlinks(t *testing.T) {
 		t.Fatal("copied from source symlink")
 	}
 }
+func TestReportReplacesPlantedSymlink(t *testing.T) {
+	_, target, link := plantSymlink(t)
+	if e := replaceFile(link, []byte("report")); e != nil {
+		t.Fatal(e)
+	}
+	if b, _ := os.ReadFile(target); string(b) != "original" {
+		t.Fatal("report followed symlink:", string(b))
+	}
+	if info, e := os.Lstat(link); e != nil || !info.Mode().IsRegular() {
+		t.Fatal("report did not replace symlink", e)
+	}
+}
+func TestAnalyzeRejectsEscapingSymbolName(t *testing.T) {
+	dir, _, c := testController(t)
+	seed(t, c, dir)
+	v := createTest(t, c, "forged", false, true)
+	run := filepath.Join(c.Config.ArtifactRoot, v.Name+"-99999")
+	if e := store.Write(filepath.Join(run, "collection.json"), collectionRecord{Record: model.NewRecord(), SavecoreOK: true, Verified: true, ClearOK: true}); e != nil {
+		t.Fatal(e)
+	}
+	if e := store.Write(filepath.Join(run, "symbols.json"), model.SymbolSet{Record: model.NewRecord(), Name: "../../../elsewhere", StoredAt: filepath.Join(c.Config.StateRoot, "symbol-files", "../../../elsewhere")}); e != nil {
+		t.Fatal(e)
+	}
+	if _, e := c.analyze(v.Name, nil); e == nil || !strings.Contains(e.Error(), "invalid name") {
+		t.Fatal("accepted escaping symbol name", e)
+	}
+}

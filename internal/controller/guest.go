@@ -8,6 +8,7 @@ import (
 	"path/filepath"
 	"strings"
 
+	"bhyve-automation-go/internal/config"
 	"bhyve-automation-go/internal/model"
 	"bhyve-automation-go/internal/store"
 )
@@ -78,6 +79,9 @@ func (c *Controller) configureGuest(v model.VM, symbols model.SymbolSet, path st
 		return e
 	}
 	if e = root.MkdirAll("boot/kernel", 0755); e != nil {
+		return e
+	}
+	if e = config.Name(symbols.Name); e != nil {
 		return e
 	}
 	if symbols.StoredAt != filepath.Join(c.Config.StateRoot, "symbol-files", symbols.Name) {

@@ -120,7 +120,7 @@ var ErrNoDump = fmt.Errorf("no kernel dump on device")
 
 // Locate finds and verifies the dump at the end of a device of the given size.
 func Locate(r io.ReaderAt, size int64) (Dump, error) {
-	var last error = ErrNoDump
+	last := ErrNoDump
 	// The trailer is in the device's last sector; try common sector sizes.
 	for _, sector := range []int64{512, 4096} {
 		if size < 2*sector {

@@ -64,7 +64,7 @@ func (c *Controller) importTemplate(r protocol.Request) (t model.Template, err e
 	}
 	switch {
 	case osName == model.Linux && r.RootDevice == "":
-		return t, fmt.Errorf("Linux templates need --root-device, the root= argument for the guest's root file system")
+		return t, fmt.Errorf("a Linux template needs --root-device, the root= argument for the guest's root file system")
 	case osName != model.Linux && r.RootDevice != "":
 		return t, fmt.Errorf("a root device applies only to Linux templates")
 	case r.RootDevice != "" && !rootDeviceRE.MatchString(r.RootDevice):
@@ -191,7 +191,7 @@ func linuxSymbols(fsys fs.FS, kind string) ([]symbolCopy, string, error) {
 		}
 	}
 	if kernel == "" || pick("vmlinux") == "" {
-		return nil, "", fmt.Errorf("Linux symbol source must contain vmlinux and a bzImage kernel")
+		return nil, "", fmt.Errorf("a Linux symbol source must contain vmlinux and a bzImage kernel")
 	}
 	out := []symbolCopy{{kernel, linuxKernel}, {"vmlinux", linuxDebug}}
 	for from, to := range map[string]string{pick("System.map"): "System.map", pick("config", ".config"): "config", pick("initrd", "initrd.img", "initramfs.img"): linuxInitrd} {

@@ -57,7 +57,7 @@ func (c *Controller) guestSettings(r protocol.Request, t model.Template, s model
 		return g, fmt.Errorf("kernel arguments apply only to Linux guests")
 	}
 	if g.os == model.Linux && t.RootDevice == "" {
-		return g, fmt.Errorf("Linux template %s has no root device; import it with --root-device", t.Name)
+		return g, fmt.Errorf("template %s is a Linux guest without a root device; import it with --root-device", t.Name)
 	}
 	return g, validateKernelArgs(r.KernelArgs)
 }

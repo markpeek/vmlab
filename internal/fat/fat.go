@@ -196,11 +196,17 @@ func validLabel(label string) error {
 		return fmt.Errorf("volume label must be 1 to 11 characters")
 	}
 	for _, c := range label {
-		if !(c >= 'A' && c <= 'Z' || c >= '0' && c <= '9' || c == '_' || c == '-') {
+		if !shortChar(c) {
 			return fmt.Errorf("volume label must use A-Z, 0-9, _ or -")
 		}
 	}
 	return nil
+}
+
+// shortChar reports whether c may appear in a volume label or 8.3 name
+// without a long file name.
+func shortChar(c rune) bool {
+	return c >= 'A' && c <= 'Z' || c >= '0' && c <= '9' || c == '_' || c == '-'
 }
 
 func (n *node) add(f File) error {
@@ -312,7 +318,7 @@ func needsLFN(name string) bool {
 		return true
 	}
 	for _, c := range name {
-		if !(c >= 'A' && c <= 'Z' || c >= '0' && c <= '9' || c == '_' || c == '-' || c == '.') {
+		if !shortChar(c) && c != '.' {
 			return true
 		}
 	}

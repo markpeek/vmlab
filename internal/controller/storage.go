@@ -642,7 +642,8 @@ func copyKdump(mountpoint, dest string, since uint64) error {
 	copied := 0
 	for _, f := range files {
 		n := f.Name()
-		if !f.Type().IsRegular() || !(n == "vmcore" || strings.HasPrefix(n, "dump.") || strings.HasPrefix(n, "dmesg.") || strings.HasPrefix(n, "vmcore-dmesg")) {
+		crashFile := n == "vmcore" || strings.HasPrefix(n, "dump.") || strings.HasPrefix(n, "dmesg.") || strings.HasPrefix(n, "vmcore-dmesg")
+		if !f.Type().IsRegular() || !crashFile {
 			continue
 		}
 		if _, _, err = copyFromRoot(crash, n, filepath.Join(dest, n)); err != nil {

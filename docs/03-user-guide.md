@@ -14,7 +14,7 @@ commands run as a trusted member of the `bhyvelab` group.
 You need:
 
 - An amd64 FreeBSD host with hardware virtualization enabled.
-- ZFS storage.
+- Free space on UFS (file storage), or a ZFS pool.
 - bhyve and the vmm, nmdm, bridge, and tuntap kernel facilities.
 - UEFI firmware for bhyve, such as the `edk2-bhyve` package.
 - `kgdb` suitable for the guest kernel version.
@@ -75,6 +75,7 @@ helper_root = "/usr/local/libexec"
 socket_path = "/var/run/bhyve-lab-go/control.sock"
 state_root = "/var/db/bhyve-lab-go"
 artifact_root = "/var/db/bhyve-lab-go/artifacts"
+storage_backend = "zfs"
 zfs_root = "zroot/bhyve-lab-go"
 bridge = "bridge99"
 lab_cidr = "192.0.2.0/24"
@@ -88,6 +89,49 @@ allowed_passthrough = []
 allowed_uplinks = []
 dry_run = false
 ```
+
+### Storage on an existing UFS filesystem
+
+To use this host's existing UFS disk, set:
+
+```toml
+storage_backend = "file"
+storage_root = "/var/db/bhyve-lab-go/storage"
+```
+
+No ZFS pool or additional disk is required. `storage_root` defaults to
+`state_root/storage`. `zfs_root` is ignored by the file backend. Storage paths
+must be absolute. Administrator-configured root aliases are resolved at startup;
+symlinks below those resolved roots are rejected for image operations. The file
+storage root must have no commas or whitespace, and file-backend artifact paths
+must have no whitespace. Storage cannot reside inside guest-owned 9P shares.
+The controller creates private directories and fully allocated raw images.
+Startup repairs legacy group-writable state and also covers a configured file
+storage root outside `state_root`. Clients retain access through the group-writable
+control socket; directories used by privileged helpers are not group writable.
+Each VM receives a full copy of its template and a separate raw dump image.
+Copies take time and disk space; creation checks free space and fails cleanly
+if allocation cannot finish. Collection additionally needs space for a full dump
+copy plus extracted artifacts. Neither backend grows the guest filesystem when
+an imported disk is padded to a larger size.
+
+`mdconfig` temporarily exposes images as block devices for guest preparation
+and collection. These devices are detached before bhyve opens the raw files.
+Interrupted preparation is recovered using the actual backing-file mapping;
+a foreign mount or failed unmount/detach blocks reuse instead of forcing it.
+GENERIC provides md support; `mdconfig` can load `geom_md` when needed.
+No persistent `mdconfig_*` entries in `/etc/rc.conf` are required.
+
+Keep the host module/service settings from section 3. The controller creates its
+host-only bridge and tap interfaces, so no `cloned_interfaces`, static bridge/tap,
+forwarding, or NAT settings are needed in `/etc/rc.conf` for this configuration.
+Enabling the service starts the controller; VMs are still started explicitly.
+
+The default backend remains ZFS. Existing records without a backend field mean
+ZFS, and changing the configured backend does not migrate them. Use separate
+state and storage roots for a new backend inventory, and import templates again.
+`host init --confirm` initializes the selected storage namespace; `host doctor`
+checks that backend without requiring ZFS for file storage.
 
 ### 4.1 Configure hybrid SSH access
 
@@ -220,10 +264,10 @@ administrator-allowlisted `--passthrough` selector.
 
 | Action | What happens to the VM's files |
 | --- | --- |
-| `vm create` | Creates a writable ZFS clone of the template disk and a separate dump ZVOL. With `--share-9p`, also creates a private host directory under `state_root/shares/NAME`. The template and registered symbol set remain separate. |
+| `vm create` | Creates a writable template copy (file backend) or ZFS clone and a separate dump disk. With `--share-9p`, also creates a private host directory under `state_root/shares/NAME`. The template and registered symbol set remain separate. |
 | `vm start` | Mounts the stopped guest's UFS root on the host, updates managed network, SSH, and dump settings, and copies **every file in the registered symbol set** into guest `/boot/kernel` by filename. Existing files with those names are overwritten on **every start**. It then launches bhyve. Other guest disk changes and 9P share contents persist. |
-| Guest shutdown or `vm stop` | Ends the running VM. The disk clone, dump ZVOL, and 9P share remain for the next start. `vm status` also records a VM that exited on its own as stopped. |
-| `vm destroy` | Requires a stopped VM. Recursively destroys its ZFS dataset, including the disk clone and dump ZVOL; removes its runtime logs and metadata; and, if enabled, recursively removes the private 9P share **and all its contents**. The template, registered symbol set, and separately collected artifacts remain. |
+| Guest shutdown or `vm stop` | Ends the running VM. The system disk, dump disk, and 9P share remain for the next start. `vm status` also records a VM that exited on its own as stopped. |
+| `vm destroy` | Requires a stopped VM. Removes its owned file-storage directory or ZFS dataset, including system and dump disks; removes its runtime logs and metadata; and, if enabled, recursively removes the private 9P share **and all its contents**. The template, registered symbol set, and separately collected artifacts remain. |
 
 `--disposable` allows `vm destroy` without `--confirm`; it does not schedule
 automatic cleanup. A non-disposable VM needs `vm destroy NAME --confirm`.
@@ -376,7 +420,9 @@ bhyve-lab run collect panic-1
 The command returns an artifact directory. Confirm that `collection.json`
 contains `"savecore_ok": true`, `"verified": true`, and `"clear_ok": true`.
 The controller verifies nonempty `vmcore.*` and `info.*` files before clearing
-the dump header. Its pre-`savecore` ZFS snapshot remains preserved.
+the dump header. Its pre-`savecore` ZFS snapshot or file-backend
+`raw/dump.raw` copy remains preserved. `collection.json` records the
+`dump_snapshot` or `dump_copy` location.
 
 Restart the VM and verify it is reachable:
 
@@ -535,8 +581,10 @@ an older installed binary, rebuild, run `sudo make install`, and restart
 ### Collection fails
 
 Do not restart, clean, or reuse the dump device. Preserve `vm logs` output and
-the reported artifact directory. Collection snapshots the dump ZVOL before
-savecore, so the evidence should remain available for diagnosis.
+the reported artifact directory. Collection preserves a ZFS snapshot or a full
+raw file copy before savecore. A failure while making the copy retains the
+original dump and does not clear it. Retrying creates a separate artifact
+directory, including when both attempts occur in the same second.
 
 ### kgdb reports missing symbols or an unreadable core
 
@@ -545,9 +593,9 @@ manifest belongs to the installed guest kernel and retain the raw artifacts.
 
 ## 14. Operational boundaries
 
-The current release supports local amd64 UEFI FreeBSD GPT/UFS guests, ZFS
+The current release supports local amd64 UEFI FreeBSD GPT/UFS guests, file copies or ZFS
 clones, host-only networking, SSH/SCP, brokered nmdm serial, dedicated raw dump
-volumes, and batch kgdb reports.
+disks, and batch kgdb reports.
 
 It does not configure NAT, DHCP, remote controller access, installer ISOs,
 ZFS-root guests, or an MCP transport. PCI passthrough requires both an exact

@@ -1,6 +1,7 @@
 package daemon
 
 import (
+	"bhyve-automation-go/internal/config"
 	"bhyve-automation-go/internal/protocol"
 	"bufio"
 	"context"
@@ -182,6 +183,48 @@ func TestTightenTreeFollowsSymlinkedRoot(t *testing.T) {
 		info, e := os.Stat(filepath.Join(target, p))
 		if e != nil || info.Mode().Perm() != want {
 			t.Fatal(p, info.Mode(), e)
+		}
+	}
+}
+
+func TestPrepareDirectoriesMigratesExternalFileStorage(t *testing.T) {
+	top := t.TempDir()
+	cfg := config.Default()
+	cfg.StateRoot = filepath.Join(top, "state")
+	cfg.ArtifactRoot = filepath.Join(top, "artifacts")
+	cfg.SocketPath = filepath.Join(top, "run/s")
+	cfg.StorageBackend = "file"
+	cfg.StorageRoot = filepath.Join(top, "external-storage")
+	cfg.Normalize()
+	for _, dir := range []string{filepath.Join(cfg.StateRoot, "vms"), filepath.Join(cfg.StateRoot, "shares/guest"), filepath.Join(cfg.StorageRoot, "vms/old")} {
+		if err := os.MkdirAll(dir, 0770); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.Chmod(dir, 0770); err != nil {
+			t.Fatal(err)
+		}
+	}
+	image := filepath.Join(cfg.StorageRoot, "vms/old/disk.raw")
+	if err := os.WriteFile(image, []byte("image"), 0660); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Chmod(image, 0660); err != nil {
+		t.Fatal(err)
+	}
+	share := filepath.Join(cfg.StateRoot, "shares/guest")
+	if err := os.Chmod(share, 0777); err != nil {
+		t.Fatal(err)
+	}
+	if err := prepareDirectories(cfg, os.Getgid()); err != nil {
+		t.Fatal(err)
+	}
+	for path, want := range map[string]os.FileMode{cfg.StateRoot: 0750, cfg.RuntimeRoot(): 0750, cfg.StorageRoot: 0700, filepath.Dir(image): 0750, image: 0640, share: 0777} {
+		info, err := os.Stat(path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if info.Mode().Perm() != want {
+			t.Fatal(path, info.Mode(), want)
 		}
 	}
 }

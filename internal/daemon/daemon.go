@@ -55,6 +55,9 @@ func Run(ctx context.Context, cfg config.Config) error {
 	if e := cfg.Validate(); e != nil {
 		return e
 	}
+	if e := cfg.ResolveStorageRoots(); e != nil {
+		return e
+	}
 	group, e := user.LookupGroup(cfg.SocketGroup)
 	if e != nil {
 		return e
@@ -63,23 +66,8 @@ func Run(ctx context.Context, cfg config.Config) error {
 	if e != nil {
 		return e
 	}
-	for _, p := range []string{cfg.StateRoot, cfg.ArtifactRoot, cfg.RuntimeRoot()} {
-		if e = os.MkdirAll(p, 0750); e != nil {
-			return e
-		}
-		if e = os.Chown(p, -1, gid); e != nil {
-			return e
-		}
-		// The group may read and traverse, never create or rename entries.
-		if e = os.Chmod(p, os.ModeSetgid|0750); e != nil {
-			return e
-		}
-	}
-	// Guests own the contents of their 9P shares.
-	for _, p := range []string{cfg.StateRoot, cfg.ArtifactRoot, cfg.RuntimeRoot()} {
-		if e = tightenTree(p, filepath.Join(cfg.StateRoot, "shares")); e != nil {
-			return e
-		}
+	if e = prepareDirectories(cfg, gid); e != nil {
+		return e
 	}
 	if e = PrepareSocket(cfg.SocketPath); e != nil {
 		return e

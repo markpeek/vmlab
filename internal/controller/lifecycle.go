@@ -155,6 +155,13 @@ func (c *Controller) start(name string) (v model.VM, err error) {
 	if e = c.prepareGuest(v); e != nil {
 		return v, e
 	}
+	if v.StorageBackend == "file" {
+		for _, path := range []string{v.Disk, v.DumpDevice} {
+			if e = c.releaseImage(path, filepath.Join(runtime, "mount")); e != nil {
+				return v, e
+			}
+		}
+	}
 	createdTap, e := c.network(v)
 	if e != nil {
 		return v, e
@@ -295,9 +302,6 @@ func (c *Controller) destroy(name string, confirm bool) error {
 	if !v.Disposable && !confirm {
 		return fmt.Errorf("non-disposable VM destruction requires --confirm")
 	}
-	if e = c.datasetChild(v.Dataset); e != nil {
-		return e
-	}
 	if e = c.stopConsole(name); e != nil {
 		return e
 	}
@@ -309,7 +313,7 @@ func (c *Controller) destroy(name string, confirm bool) error {
 			return e
 		}
 	}
-	if _, e = c.run(zfs, "destroy", "-r", v.Dataset); e != nil {
+	if e = c.removeDisks(v); e != nil {
 		return e
 	}
 	// Leave a tap owned by someone else in place; the VM's disks are already

@@ -67,6 +67,9 @@ func New(cfg config.Config, r runner.Runner) (*Controller, error) {
 	if e := cfg.Validate(); e != nil {
 		return nil, e
 	}
+	if e := cfg.ResolveStorageRoots(); e != nil {
+		return nil, e
+	}
 	for _, dir := range []string{cfg.ArtifactRoot, filepath.Join(cfg.RuntimeRoot(), "vms"), filepath.Join(cfg.StateRoot, "templates"), filepath.Join(cfg.StateRoot, "symbols"), filepath.Join(cfg.StateRoot, "vms")} {
 		if e := os.MkdirAll(dir, 0750); e != nil {
 			return nil, e
@@ -105,7 +108,7 @@ func (c *Controller) Handle(ctx context.Context, r protocol.Request) protocol.Re
 func (c *Controller) dispatch(r protocol.Request) (any, string, error) {
 	switch r.Operation {
 	case "host_init":
-		return nil, "configured ZFS root is ready", c.initHost(r.Confirm)
+		return nil, "configured storage root is ready", c.initHost(r.Confirm)
 	case "host_doctor":
 		checks := c.doctor()
 		message := "host is ready"
@@ -213,8 +216,11 @@ func (c *Controller) load(name string) (model.VM, error) {
 	if e := store.Read(c.path("vms", name), &v); e != nil {
 		return v, e
 	}
-	if v.Name != name || v.Dataset != c.Config.VMDataset(name) || v.Disk != "/dev/zvol/"+v.Dataset+"/disk" || v.DumpDataset != v.Dataset+"/dump" || v.DumpDevice != "/dev/zvol/"+v.DumpDataset {
+	if v.Name != name {
 		return v, fmt.Errorf("VM state does not match owned resources")
+	}
+	if e := c.validateVMStorage(v); e != nil {
+		return v, e
 	}
 	if e := config.Name(v.Symbols); e != nil {
 		return v, e
@@ -265,7 +271,11 @@ func (c *Controller) datasetChild(s string) error {
 }
 func (c *Controller) doctor() []protocol.DoctorCheck {
 	checks := []protocol.DoctorCheck{}
-	for _, p := range []string{zfs, bhyve, bhyvectl, daemonProgram, savecore, kgdb, ifconfig, "/sbin/gpart", "/sbin/mount", "/sbin/umount", c.helper(supervisorProgram), c.helper(consoleProgram)} {
+	storageProgram := zfs
+	if c.Config.StorageBackend == "file" {
+		storageProgram = mdconfig
+	}
+	for _, p := range []string{storageProgram, bhyve, bhyvectl, daemonProgram, savecore, kgdb, ifconfig, "/sbin/gpart", "/sbin/mount", "/sbin/umount", c.helper(supervisorProgram), c.helper(consoleProgram)} {
 		info, e := os.Stat(p)
 		ok := e == nil && info.Mode().IsRegular()
 		detail := "missing"
@@ -289,6 +299,14 @@ func (c *Controller) doctor() []protocol.DoctorCheck {
 		s, e := os.Stat(p)
 		checks = append(checks, protocol.DoctorCheck{Name: name, OK: e == nil && s.Mode().IsRegular(), Detail: p})
 	}
+	if c.Config.StorageBackend == "file" {
+		e := c.checkFileStorage()
+		detail := c.Config.StorageRoot
+		if e != nil {
+			detail = e.Error()
+		}
+		return append(checks, protocol.DoctorCheck{Name: "file-storage", OK: e == nil, Detail: detail})
+	}
 	_, e := c.run(zfs, "list", "-H", "-o", "name", c.Config.ZFSRoot)
 	return append(checks, protocol.DoctorCheck{Name: "zfs-root", OK: e == nil, Detail: c.Config.ZFSRoot})
 }
@@ -305,8 +323,8 @@ func (c *Controller) create(r protocol.Request) (v model.VM, err error) {
 	if e := store.Read(c.path("templates", r.Template), &t); e != nil {
 		return v, e
 	}
-	if t.Dataset != c.Config.TemplateDataset(r.Template) || t.Snapshot != t.Dataset+"@ready" {
-		return v, fmt.Errorf("invalid template state")
+	if e := c.validateTemplate(t, r.Template); e != nil {
+		return v, e
 	}
 	var symbols model.SymbolSet
 	if e := store.Read(c.path("symbols", r.Symbols), &symbols); e != nil {
@@ -373,34 +391,19 @@ func (c *Controller) create(r protocol.Request) (v model.VM, err error) {
 	if e != nil {
 		return v, e
 	}
-	ds := c.Config.VMDataset(r.Name)
-	if e = c.datasetChild(ds); e != nil {
-		return v, e
-	}
-	// zfs create -p and clone -p succeed silently when the target exists, so
-	// -p is used only for the shared parent. Creating ds itself then fails on a
-	// leftover dataset instead of letting the rollback below destroy it.
-	if _, e = c.run(zfs, "create", "-p", "-o", "canmount=off", "-o", "mountpoint=none", c.Config.ZFSRoot+"/vms"); e != nil {
-		return v, e
-	}
-	if _, e = c.run(zfs, "create", "-o", "canmount=off", "-o", "mountpoint=none", ds); e != nil {
+	v, e = c.createDisks(r.Name, t)
+	if e != nil {
 		return v, e
 	}
 	defer func() {
 		if err != nil {
-			_, _ = c.run(zfs, "destroy", "-r", ds)
+			_ = c.removeDisks(v)
 			if r.Share9P {
 				_ = os.RemoveAll(c.share(r.Name))
 			}
 		}
 	}()
-	if _, e = c.run(zfs, "clone", t.Snapshot, ds+"/disk"); e != nil {
-		return v, e
-	}
-	if _, e = c.run(zfs, "create", "-V", c.Config.DumpSize, ds+"/dump"); e != nil {
-		return v, e
-	}
-	v = model.VM{Record: model.NewRecord(), Name: r.Name, Template: r.Template, Symbols: r.Symbols, Dataset: ds, Disk: "/dev/zvol/" + ds + "/disk", DumpDataset: ds + "/dump", DumpDevice: "/dev/zvol/" + ds + "/dump", Memory: mem, CPUs: cpus, ConsoleUnit: unit, Tap: fmt.Sprintf("tap%d", tap), Address: address, Disposable: r.Disposable, Passthrough: append([]string{}, r.Passthrough...), Share9P: r.Share9P, GDBPort: r.GDBPort, Phase: model.Created, CreatedAt: c.now()}
+	v = model.VM{Record: model.NewRecord(), Name: r.Name, Template: r.Template, Symbols: r.Symbols, StorageBackend: v.StorageBackend, Dataset: v.Dataset, Disk: v.Disk, DumpDataset: v.DumpDataset, DumpDevice: v.DumpDevice, Memory: mem, CPUs: cpus, ConsoleUnit: unit, Tap: fmt.Sprintf("tap%d", tap), Address: address, Disposable: r.Disposable, Passthrough: append([]string{}, r.Passthrough...), Share9P: r.Share9P, GDBPort: r.GDBPort, Phase: model.Created, CreatedAt: c.now()}
 	if r.Share9P {
 		if e = os.MkdirAll(c.share(r.Name), 0700); e != nil {
 			return v, e
@@ -421,6 +424,9 @@ func (c *Controller) helper(program string) string {
 func (c *Controller) initHost(confirm bool) error {
 	if !confirm {
 		return fmt.Errorf("host initialization requires --confirm")
+	}
+	if c.Config.StorageBackend == "file" {
+		return c.initFileStorage()
 	}
 	if err := config.Dataset(c.Config.ZFSRoot); err != nil {
 		return err

@@ -2,6 +2,10 @@ helper_root = "/usr/local/libexec"
 socket_path = "/var/run/bhyve-lab-go/control.sock"
 state_root = "/var/db/bhyve-lab-go"
 artifact_root = "/var/db/bhyve-lab-go/artifacts"
+# Select "file" for raw images on UFS; no ZFS pool is needed.
+storage_backend = "zfs"
+# File storage defaults to state_root/storage. Full copies require disk space.
+# storage_root = "/var/db/bhyve-lab-go/storage"
 zfs_root = "zroot/bhyve-lab-go"
 bridge = "bridge99"
 lab_cidr = "192.0.2.0/24"

@@ -2,7 +2,7 @@ GO?= go
 PREFIX?= /usr/local
 DESTDIR?=
 
-.PHONY: build fmt test ci test-lab install install-skill clean
+.PHONY: build fmt test ci test-lab test-storage install install-skill clean
 
 build:
 	mkdir -p bin
@@ -16,6 +16,9 @@ test:
 
 ci:
 	GO=$(GO) sh scripts/ci.sh
+
+test-storage:
+	BHYVE_LAB_STORAGE_TEST=1 $(GO) test -tags=lab ./internal/controller -run '^TestNativeFileStorage$$' -count=1 -v -timeout 5m
 
 test-lab: build
 	sh scripts/test-lab.sh

@@ -3,7 +3,7 @@
 ## Host and inventory
 
 For a fresh installation, `bhyve-lab host init --confirm` creates only the
-administrator-configured ZFS root. Require `host doctor` to pass afterward
+administrator-configured storage root (file directory or ZFS dataset). Require `host doctor` to pass afterward
 before importing inputs or starting VMs.
 
 ```text
@@ -50,7 +50,7 @@ copies the registered kernel and module files into guest `/boot/kernel`,
 overwriting same-named files there. `vm stop` sends SIGTERM to bhyve through
 its supervisor; request an orderly shutdown inside the guest when preserving
 guest data.
-Destroying a stopped VM removes its ZFS disk and dump volumes, runtime logs,
+Destroying a stopped VM removes its file-backed or ZFS system and dump disks, runtime logs,
 and the share and all its contents. See the [user guide](../../../docs/03-user-guide.md#81-what-persists-through-the-lifecycle).
 
 Non-disposable destruction requires `--confirm`. `vm stop --force`, `vm reset`,
@@ -89,7 +89,7 @@ user and do not automatically reboot or collect: the user may need `vm
 console` for DDB or an already configured loopback GDB endpoint. Collect only
 after serial contains `Dump complete` and the VM is stopped.
 
-`run collect` snapshots the dump ZVOL before calling `savecore -k`, verifies
+`run collect` preserves a ZFS snapshot or raw dump copy before calling `savecore -k`, verifies
 nonempty core and info output, and only then clears the live dump header. `run
 analyze` selects the recorded `kernel.debug` and produces `kgdb.txt` plus an
 analysis manifest in the newest matching artifact directory. Each optional

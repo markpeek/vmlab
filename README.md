@@ -1,7 +1,7 @@
 # bhyve Lab for Go
 
 A local controller for disposable FreeBSD kernel debugging VMs. The root daemon
-owns bhyve, ZFS, host-only networking, serial capture, and crash artifacts. An
+owns bhyve, file or ZFS storage, host-only networking, serial capture, and crash artifacts. An
 unprivileged client uses versioned JSON over a group-restricted Unix socket.
 
 See the [architecture](docs/02-architecture.md), [user guide](docs/03-user-guide.md),
@@ -58,7 +58,7 @@ installs a `.toml.example`, and preserves an existing `bhyve-lab.toml`.
 `helper_root` must point to the installed helpers; custom prefixes are substituted
 in the installed sample and rc script.
 
-Give each controller its own state and ZFS roots. Do not run independent
+Give each controller its own state and storage roots. Do not run independent
 controllers on the same bridge or tap/nmdm allocation range.
 
 Load `vmm`, `nmdm`, and
@@ -67,7 +67,23 @@ tuntap; a modular custom kernel needs `if_tuntap`, not the obsolete `if_tap`.
 The default state and runtime roots are `/var/db/bhyve-lab-go` and
 `/var/run/bhyve-lab-go`; the default ZFS root is `zroot/bhyve-lab-go`.
 
+For a UFS host without a ZFS pool, set the following in
+`/usr/local/etc/bhyve-lab.toml` before starting the daemon:
+
+```toml
+storage_backend = "file"
+storage_root = "/var/db/bhyve-lab-go/storage"
+```
+
+The default backend remains `zfs` for existing installations. File storage uses
+full private raw-image copies, temporarily attaches them with `mdconfig` for
+guest preparation and dump extraction, and needs no additional disk device.
+Budget one template plus one system disk and dump disk per VM, plus a full dump
+copy for each collection. Existing ZFS resources are not migrated or reinterpreted
+when changing the backend; use separate state roots for separate inventories.
+
 ```sh
+sudo sysrc kld_list+="vmm nmdm if_bridge"
 sudo sysrc bhyve_labd_enable=YES
 sudo service bhyve_labd start
 bhyve-lab host init --confirm
@@ -96,7 +112,7 @@ persistent host-key checks for isolated disposable guests and must only be used
 on the private lab network. `vm stats` reads per-vCPU libvmmapi counters.
 
 After a completed dump and stopped VM, use `run collect`, then `run analyze`
-with optional `--module /approved/driver.ko`. Collection retains a snapshot,
+with optional `--module /approved/driver.ko`. Collection retains a snapshot or raw copy,
 verifies nonempty core and info files, and clears the live dump header only after
 verification. Analysis uses the recorded symbol manifest and snapshots module
 and sibling `.ko.debug` files into its artifacts.
@@ -107,11 +123,14 @@ watching and recovery separate. Its `demo` command explicitly triggers a panic.
 ## Native acceptance
 
 `make test-lab` is explicitly enabled and uses a dedicated prepared FreeBSD host,
-dataset root and private network. See
+storage root and private network. See
 [acceptance prerequisites](docs/testing.md#native-acceptance).
 It is never part of `make ci`. Panic testing requires an additional opt-in.
+`sudo make test-storage` separately tests real file-backed GEOM/UFS preparation
+without needing a bootable guest image or starting bhyve; it requires root and
+uses only newly created temporary files and md devices.
 
-The supported boundary is amd64 UEFI guests with GPT/UFS disks, ZFS clones,
-host-only networking, nmdm capture, raw dump ZVOLs and kgdb. MCP, NAT, DHCP,
+The supported boundary is amd64 UEFI guests with GPT/UFS disks, file copies or ZFS clones,
+host-only networking, nmdm capture, dedicated dump disks and kgdb. MCP, NAT, DHCP,
 installer orchestration, checkpoints and ZFS-root guests are outside the
 supported scope.

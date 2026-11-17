@@ -23,6 +23,12 @@ import (
 )
 
 func TestDaemonCLIAndSupervisor(t *testing.T) {
+	for _, backend := range []string{"zfs", "file"} {
+		t.Run(backend, func(t *testing.T) { testDaemonCLIAndSupervisor(t, backend) })
+	}
+}
+
+func testDaemonCLIAndSupervisor(t *testing.T, backend string) {
 	dir, e := os.MkdirTemp("/tmp", "blg-integration-")
 	if e != nil {
 		t.Fatal(e)
@@ -37,6 +43,8 @@ func TestDaemonCLIAndSupervisor(t *testing.T) {
 		t.Fatalf("build: %s %v", b, e)
 	}
 	cfg := config.Default()
+	cfg.StorageBackend = backend
+	cfg.DumpSize = "4K"
 	cfg.SocketPath = filepath.Join(dir, "run/s")
 	cfg.StateRoot = filepath.Join(dir, "state")
 	cfg.ArtifactRoot = filepath.Join(dir, "artifacts")
@@ -157,7 +165,24 @@ func TestDaemonCLIAndSupervisor(t *testing.T) {
 	if !bytes.Contains(b, []byte(`"phase": "stopped"`)) {
 		t.Fatal(string(b))
 	}
+	if backend == "file" {
+		var vm model.VM
+		if e := store.Read(filepath.Join(cfg.StateRoot, "vms/case.json"), &vm); e != nil {
+			t.Fatal(e)
+		}
+		if vm.StorageBackend != "file" || !strings.HasSuffix(vm.Disk, "/storage/vms/case/disk.raw") {
+			t.Fatal(vm)
+		}
+		if _, e := os.Stat(vm.Disk); e != nil {
+			t.Fatal(e)
+		}
+	}
 	cli(0, "run", "clean", "case")
+	if backend == "file" {
+		if _, e := os.Stat(filepath.Join(cfg.StateRoot, "storage/vms/case")); !os.IsNotExist(e) {
+			t.Fatal("VM file storage remains", e)
+		}
+	}
 	cli(2, "vm", "status", "case")
 	status := filepath.Join(dir, "exit.json")
 	cmd := exec.CommandContext(ctx, filepath.Join(bin, "bhyve-lab-supervise"), "--status", status, "--", "/usr/sbin/bhyve", "-h")

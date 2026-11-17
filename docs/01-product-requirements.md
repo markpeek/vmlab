@@ -8,7 +8,7 @@ drivers, preserve kernel panics, and perform repeatable postmortem analysis.
 
 The product exists to make privileged bhyve debugging automation safer and
 more reproducible than granting an agent unrestricted shell access to bhyve,
-ZFS, network interfaces, mounts, and crash-dump tools.
+file/ZFS storage, network interfaces, mounts, and crash-dump tools.
 
 ## 2. Product goals
 
@@ -45,7 +45,7 @@ passthrough constraints independently of the model.
 
 ### 3.3 Lab administrator
 
-An administrator configures the ZFS root, trusted group, import roots, SSH
+An administrator configures the storage backend and root, trusted group, import roots, SSH
 public key, private network, firmware, and optional PCI passthrough allowlist.
 The administrator can audit durable VM, template, symbol, and artifact state.
 
@@ -53,7 +53,7 @@ The administrator can audit durable VM, template, symbol, and artifact state.
 
 ### 4.1 Host readiness
 
-The client must report whether required programs, firmware, ZFS storage, SSH
+The client must report whether required programs, firmware, selected storage, SSH
 key material, and kernel facilities are available. Kernel facilities must pass
 whether provided by a loaded module or compiled into the kernel.
 
@@ -67,8 +67,9 @@ The controller must import raw disk images only from configured import roots.
 The initial supported guest format is amd64 FreeBSD using UEFI, GPT, and a UFS
 root filesystem.
 
-An imported template must be stored as a ZFS volume and immutable ready
-snapshot. Removal must apply ownership and confirmation rules.
+An imported template must be stored as a private raw file for the file backend,
+or as a ZFS volume and immutable ready snapshot. VM preparation must never modify
+the template. Removal must apply ownership and confirmation rules.
 
 ### 4.3 Kernel and symbol management
 
@@ -87,9 +88,9 @@ reset, destroy, console access, and bounded logs.
 
 Each VM must receive:
 
-- A ZFS container filesystem.
-- A cloned system-disk ZVOL.
-- A separate dump ZVOL.
+- An owned storage directory or ZFS container filesystem.
+- An independent system-disk file copy or cloned system-disk ZVOL.
+- A separate raw dump file or dump ZVOL.
 - A deterministic host-only IPv4 address.
 - A unique tap interface and nmdm console unit.
 - A selected kernel and symbol set.
@@ -119,7 +120,7 @@ A disposable run must combine VM creation and startup. After a panic or other
 stop, collection must:
 
 1. Refuse to proceed while the VM is running.
-2. Snapshot the dump ZVOL.
+2. Preserve the dump using a durable raw-file copy or ZFS snapshot.
 3. Run `savecore -k` into a unique artifact directory.
 4. Verify nonempty core and info output before clearing the live dump header.
 5. Preserve VM state, serial and bhyve logs, collection metadata, and symbol
@@ -149,8 +150,9 @@ All controller operations must support JSON responses containing `ok`,
 - Subprocesses must be invoked with internally constructed argument arrays.
 - Names, paths, datasets, interface names, PCI selectors, ports, and process
   identities must be validated before use.
-- ZFS destruction must be restricted to controller-owned descendants of the
-  configured lab root.
+- Storage destruction must be restricted to controller-owned descendants of the
+  configured lab root. File storage must reject symlink escapes and unsafe image
+  hard links, use complete durable copies, and detach temporary md devices safely.
 - Non-disposable VM destruction must require explicit confirmation.
 - PCI passthrough must require an administrator allowlist and host boot-time
   reservation.
@@ -181,9 +183,9 @@ The first product release is accepted when it can demonstrate all of the
 following on FreeBSD:
 
 1. `host doctor` reports a ready host with built-in or modular facilities.
-2. A verified raw FreeBSD image imports as a reusable ZFS template.
+2. A verified raw FreeBSD image imports as a reusable file or ZFS template.
 3. A matching kernel build registers with a stable symbol manifest.
-4. A disposable VM boots with a cloned disk and separate dump device.
+4. A disposable VM boots with an independent disk and separate dump device.
 5. SSH command execution and SCP push/pull succeed with a dedicated key.
 6. Serial output remains complete while an interactive console is attached.
 7. A controlled guest panic writes a dump and is visible in serial logs.

@@ -13,7 +13,7 @@ splitting serial bytes between readers.
 
 Use the dedicated guest dump disk for postmortem analysis. It remains separate
 from the system disk and driver-under-test storage. The guest configures
-`dumpdev=/dev/vtbd1`; collection snapshots the ZVOL before `savecore` touches
+`dumpdev=/dev/vtbd1`; collection preserves a ZFS snapshot or raw dump copy before `savecore` touches
 the dump header.
 
 Use bhyve's `-G` server only for live debugging that truly needs pause,
@@ -37,7 +37,7 @@ debugger transport:
 4. Collect before starting another attempt only after the dump is complete and
    the VM is stopped.
 5. Verify `collection.json` reports successful extraction, verification, and
-   clearing, and retain the dump snapshot name.
+   clearing, and retain the dump snapshot name or raw-copy path.
 6. Verify the symbol manifest hash identifies the kernel installed into the
    clone.
 7. Read `kgdb.txt`: panic string, selected/current thread, all threads, then

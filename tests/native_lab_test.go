@@ -25,7 +25,7 @@ import (
 )
 
 // Native tests are deliberately excluded from ordinary go test and make ci.
-// Inputs and a dedicated dataset must already be prepared by an administrator.
+// Inputs and a dedicated storage location must be selected by an administrator.
 func TestNativeLab(t *testing.T) {
 	if os.Getenv("BHYVE_LAB_ENABLE") != "1" {
 		t.Skip("explicit native acceptance opt-in required")
@@ -34,8 +34,25 @@ func TestNativeLab(t *testing.T) {
 		t.Fatal("root required for native daemon")
 	}
 	dataset := os.Getenv("BHYVE_LAB_TEST_ZFS_ROOT")
-	if !strings.HasSuffix(dataset, "/bhyve-lab-go-test") {
-		t.Fatal("dataset must end in /bhyve-lab-go-test")
+	storageBackend := os.Getenv("BHYVE_LAB_TEST_STORAGE_BACKEND")
+	if storageBackend == "" {
+		storageBackend = "zfs"
+	}
+	storageRoot := os.Getenv("BHYVE_LAB_TEST_STORAGE_ROOT")
+	switch storageBackend {
+	case "zfs":
+		if !strings.HasSuffix(dataset, "/bhyve-lab-go-test") {
+			t.Fatal("dataset must end in /bhyve-lab-go-test")
+		}
+	case "file":
+		if !filepath.IsAbs(storageRoot) || filepath.Clean(storageRoot) != storageRoot || !strings.HasSuffix(storageRoot, "/bhyve-lab-go-test") {
+			t.Fatal("storage root must be an absolute path ending in /bhyve-lab-go-test")
+		}
+		if _, e := os.Lstat(storageRoot); !os.IsNotExist(e) {
+			t.Fatal("file acceptance requires a new storage directory")
+		}
+	default:
+		t.Fatal("storage backend must be zfs or file")
 	}
 	// Independent controllers cannot coordinate global tap/nmdm allocation.
 	// Require the documented dedicated host instead of touching an existing VM.
@@ -94,6 +111,8 @@ func TestNativeLab(t *testing.T) {
 	cfg.StateRoot = filepath.Join(dir, "state")
 	cfg.ArtifactRoot = filepath.Join(dir, "artifacts")
 	cfg.ZFSRoot = dataset
+	cfg.StorageBackend = storageBackend
+	cfg.StorageRoot = storageRoot
 	cfg.HelperRoot = helperRoot
 	cfg.Bridge = "bridge98"
 	cfg.LabCIDR = "192.0.3.0/24"

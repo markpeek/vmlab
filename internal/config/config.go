@@ -21,6 +21,8 @@ type Config struct {
 	StateRoot          string   `toml:"state_root"`
 	ArtifactRoot       string   `toml:"artifact_root"`
 	ZFSRoot            string   `toml:"zfs_root"`
+	StorageBackend     string   `toml:"storage_backend"`
+	StorageRoot        string   `toml:"storage_root"`
 	Bridge             string   `toml:"bridge"`
 	LabCIDR            string   `toml:"lab_cidr"`
 	Firmware           string   `toml:"firmware"`
@@ -52,6 +54,12 @@ func Load(path string) (Config, error) {
 	return c, c.Validate()
 }
 func (c *Config) Normalize() {
+	if c.StorageBackend == "" {
+		c.StorageBackend = "zfs"
+	}
+	if c.StorageRoot == "" {
+		c.StorageRoot = filepath.Join(c.StateRoot, "storage")
+	}
 	if c.ArtifactRoot == "" {
 		c.ArtifactRoot = filepath.Join(c.StateRoot, "artifacts")
 	}
@@ -110,8 +118,29 @@ func (c Config) Validate() error {
 			return fmt.Errorf("%s must be an absolute path", key)
 		}
 	}
-	if e := Dataset(c.ZFSRoot); e != nil {
-		return e
+	switch c.StorageBackend {
+	case "", "zfs":
+		if e := Dataset(c.ZFSRoot); e != nil {
+			return e
+		}
+	case "file":
+		if !filepath.IsAbs(c.StorageRoot) || filepath.Clean(c.StorageRoot) != c.StorageRoot || c.StorageRoot == "/" || strings.ContainsAny(c.StorageRoot, ", \t\x00\r\n") {
+			return fmt.Errorf("storage_root must be a clean absolute directory path without commas, whitespace or control characters")
+		}
+		if strings.ContainsAny(c.ArtifactRoot, " \t\r\n") {
+			return fmt.Errorf("file backend artifact_root must not contain whitespace")
+		}
+		shares := filepath.Join(c.StateRoot, "shares")
+		if rel, err := filepath.Rel(shares, c.StorageRoot); err == nil && (rel == "." || (rel != ".." && !strings.HasPrefix(rel, "../"))) {
+			return fmt.Errorf("storage_root must not be inside guest shares")
+		}
+		for _, p := range []string{c.StateRoot, c.ArtifactRoot, c.RuntimeRoot()} {
+			if rel, err := filepath.Rel(c.StorageRoot, p); err == nil && (rel == "." || (rel != ".." && !strings.HasPrefix(rel, "../"))) {
+				return fmt.Errorf("storage_root must not contain state, artifact or runtime directories")
+			}
+		}
+	default:
+		return fmt.Errorf("storage_backend must be zfs or file")
 	}
 	if c.DefaultCPUs == 0 {
 		return fmt.Errorf("default_cpus must be positive")
@@ -147,4 +176,47 @@ func (c Config) Validate() error {
 		return e
 	}
 	return Size(c.DefaultMemory)
+}
+
+// ResolveStorageRoots follows administrator-configured aliases once before
+// file storage is used. Paths read from VM state must still match these roots
+// exactly, and file storage rejects symlinks within their descendants.
+func (c *Config) ResolveStorageRoots() error {
+	if c.StorageBackend != "file" {
+		return nil
+	}
+	for _, root := range []*string{&c.StateRoot, &c.StorageRoot, &c.ArtifactRoot} {
+		resolved, err := CanonicalPath(*root)
+		if err != nil {
+			return err
+		}
+		*root = resolved
+	}
+	runtime, err := CanonicalPath(c.RuntimeRoot())
+	if err != nil {
+		return err
+	}
+	c.SocketPath = filepath.Join(runtime, filepath.Base(c.SocketPath))
+	return c.Validate()
+}
+
+// CanonicalPath resolves existing ancestors of an administrator-configured
+// absolute path, even when its final directories have not been created yet.
+func CanonicalPath(path string) (string, error) {
+	current := filepath.Clean(path)
+	var missing []string
+	for {
+		resolved, err := filepath.EvalSymlinks(current)
+		if err == nil {
+			for i := len(missing) - 1; i >= 0; i-- {
+				resolved = filepath.Join(resolved, missing[i])
+			}
+			return resolved, nil
+		}
+		if !os.IsNotExist(err) || current == "/" {
+			return "", err
+		}
+		missing = append(missing, filepath.Base(current))
+		current = filepath.Dir(current)
+	}
 }

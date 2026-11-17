@@ -17,6 +17,16 @@ func (c *Controller) prepareGuest(v model.VM) error {
 	if c.Config.DryRun {
 		return nil
 	}
+	if v.StorageBackend == "file" {
+		return c.withImage(v.Disk, filepath.Join(c.runtime(v.Name), "mount"), func(device string) error {
+			v.Disk = device
+			return c.prepareGuestDevice(v)
+		})
+	}
+	return c.prepareGuestDevice(v)
+}
+
+func (c *Controller) prepareGuestDevice(v model.VM) error {
 	var symbols model.SymbolSet
 	if e := store.Read(c.path("symbols", v.Symbols), &symbols); e != nil {
 		return e

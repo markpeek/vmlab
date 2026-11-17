@@ -11,12 +11,14 @@ func NewRecord() Record { return Record{SchemaVersion: SchemaVersion} }
 
 type Template struct {
 	Record
-	Name      string `json:"name"`
-	Dataset   string `json:"dataset"`
-	Snapshot  string `json:"snapshot"`
-	Source    string `json:"source"`
-	Bytes     uint64 `json:"bytes"`
-	CreatedAt uint64 `json:"created_at"`
+	StorageBackend string `json:"storage_backend,omitempty"`
+	Disk           string `json:"disk,omitempty"`
+	Name           string `json:"name"`
+	Dataset        string `json:"dataset"`
+	Snapshot       string `json:"snapshot"`
+	Source         string `json:"source"`
+	Bytes          uint64 `json:"bytes"`
+	CreatedAt      uint64 `json:"created_at"`
 }
 type SymbolFile struct {
 	Path   string `json:"path"`
@@ -44,28 +46,29 @@ const (
 
 type VM struct {
 	Record
-	Name        string   `json:"name"`
-	Template    string   `json:"template"`
-	Symbols     string   `json:"symbols"`
-	Dataset     string   `json:"dataset"`
-	Disk        string   `json:"disk"`
-	DumpDataset string   `json:"dump_dataset"`
-	DumpDevice  string   `json:"dump_device"`
-	Memory      string   `json:"memory"`
-	CPUs        uint16   `json:"cpus"`
-	ConsoleUnit uint16   `json:"console_unit"`
-	Tap         string   `json:"tap"`
-	Address     string   `json:"address"`
-	Disposable  bool     `json:"disposable"`
-	Passthrough []string `json:"passthrough"`
-	Share9P     bool     `json:"share_9p"`
-	GDBPort     *uint16  `json:"gdb_port"`
-	Phase       Phase    `json:"phase"`
-	PID         *uint32  `json:"pid"`
-	CreatedAt   uint64   `json:"created_at"`
-	StartedAt   *uint64  `json:"started_at"`
-	StoppedAt   *uint64  `json:"stopped_at"`
-	ExitStatus  *int32   `json:"exit_status"`
+	StorageBackend string   `json:"storage_backend,omitempty"`
+	Name           string   `json:"name"`
+	Template       string   `json:"template"`
+	Symbols        string   `json:"symbols"`
+	Dataset        string   `json:"dataset"`
+	Disk           string   `json:"disk"`
+	DumpDataset    string   `json:"dump_dataset"`
+	DumpDevice     string   `json:"dump_device"`
+	Memory         string   `json:"memory"`
+	CPUs           uint16   `json:"cpus"`
+	ConsoleUnit    uint16   `json:"console_unit"`
+	Tap            string   `json:"tap"`
+	Address        string   `json:"address"`
+	Disposable     bool     `json:"disposable"`
+	Passthrough    []string `json:"passthrough"`
+	Share9P        bool     `json:"share_9p"`
+	GDBPort        *uint16  `json:"gdb_port"`
+	Phase          Phase    `json:"phase"`
+	PID            *uint32  `json:"pid"`
+	CreatedAt      uint64   `json:"created_at"`
+	StartedAt      *uint64  `json:"started_at"`
+	StoppedAt      *uint64  `json:"stopped_at"`
+	ExitStatus     *int32   `json:"exit_status"`
 }
 
 func (v VM) ConsoleHost() string  { return consoleDevice(v.ConsoleUnit, "B") }

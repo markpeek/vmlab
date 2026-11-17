@@ -16,7 +16,7 @@ group-restricted control.sock
         v
    bhyve-labd (root)
       |      |       |        |
-      |      |       |        +-- ZFS templates, disks, dumps
+      |      |       |        +-- file/ZFS templates, disks, dumps
       |      |       +----------- bridge/tap networking
       |      +------------------- guest preparation and savecore/kgdb
       +-------------------------- process and resource lifecycle
@@ -51,7 +51,7 @@ requests and is the only component permitted to invoke privileged host tools
 for:
 
 - bhyve lifecycle control;
-- ZFS creation, cloning, snapshots, and destruction;
+- file image allocation/copying and ZFS creation, cloning, snapshots, and destruction;
 - bridge and tap configuration;
 - offline UFS guest modification;
 - dump extraction and kgdb analysis;
@@ -146,6 +146,48 @@ savecore commands.
 
 ## 4. Storage model
 
+Storage operations are centralized in `internal/controller/storage.go`.
+`storage_backend` selects `zfs` (the compatible default) or `file`. New VM and
+template records identify their backend; absent backend fields in schema-v1
+records mean ZFS. Exact resource validation rejects backend or root mismatches
+rather than reinterpreting existing state.
+
+With `storage_backend = "file"`, storage on UFS is:
+
+```text
+STATE_ROOT/storage/
+├── templates/TEMPLATE.raw       private template copy
+└── vms/VM/
+    ├── disk.raw                 independent full system-disk copy
+    └── dump.raw                 dedicated raw dump image
+```
+
+Images are fully written, synced, and published without replacement only after
+completion. Failed copies remove their temporary files. Abrupt process death
+can leave `.image-*` staging files or unregistered VM directories; these are
+never treated as ready resources and require administrator inspection before
+removal. Administrator-configured root aliases are resolved once at startup;
+private storage paths below those roots reject symlinks and image hard links.
+Images must have one link and private permissions when passed to host tools.
+Imports are opened once through their allowed root and copied from that handle
+for both backends. ZFS creation allows existing shared parents but never reuses
+an existing template or VM dataset. Startup permission repair includes custom
+file storage roots outside `state_root`, while guest-owned 9P shares are excluded.
+
+Guest preparation temporarily attaches a raw image as a vnode-backed md device,
+then uses the same GPT/UFS preparation code as ZFS. `mdconfig -l -v` discovers
+attachments by backing filename rather than trusting saved unit numbers. Retry
+recovers only mounts at the VM's expected mountpoint, and detach never uses
+force. bhyve opens the raw image files after preparation detaches them.
+
+File collection durably copies the stopped VM's dump into the artifact
+directory's `raw/dump.raw`. It extracts from that copy through a temporary read-only md
+device and clears the original only after successful extraction, verification,
+and extraction-device cleanup. `collection.json` identifies the preserved copy.
+VM destruction retains collected artifacts. Same-second retries use fixed-width
+numeric suffixes (`VM-TIMESTAMP-000001`); artifact lookup matches the exact VM
+name and orders timestamp and retry fields numerically.
+
 Assuming the default ZFS root, a VM uses:
 
 ```text
@@ -207,8 +249,8 @@ ports are unprivileged.
 
 Before every start, the controller prepares the stopped guest offline:
 
-1. Run `gpart show -p` against the system-disk ZVOL provider.
-2. Select only a partition whose provider is an exact child of that ZVOL and
+1. Run `gpart show -p` against the system-disk provider (a ZVOL or temporary md device).
+2. Select only a partition whose provider is an exact child of that disk provider and
    whose type is `freebsd-ufs`.
 3. Mount it temporarily as UFS beneath the VM runtime directory.
 4. Install registered kernel and module artifacts into `/boot/kernel`.
@@ -273,14 +315,15 @@ rebooting, or otherwise resolving the operator's DDB/GDB-versus-dump choice.
 
 ## 9. Crash collection and analysis
 
-The dump ZVOL is attached to the guest as `vtbd1`. The configured guest writes
+The dedicated dump disk (raw file or ZVOL) is attached to the guest as `vtbd1`. The configured guest writes
 its kernel dump there.
 
-Collection requires a stopped VM. It snapshots the dump dataset before
+Collection requires a stopped VM. It snapshots the dump dataset (or copies the
+raw dump file) before
 calling `savecore -k`, which preserves the original dump header. It requires
 nonempty `vmcore.*` and `info.*` files, then clears the live dump header with
 `savecore -c`. A failed extraction, verification, or clear leaves the VM out
-of the collected phase, while the pre-extraction snapshot preserves evidence.
+of the collected phase, while the pre-extraction snapshot or raw copy preserves evidence.
 The artifact metadata records all three outcomes.
 
 Analysis locates the newest matching artifact directory, the extracted
@@ -306,8 +349,8 @@ places `add-kld` commands before all kgdb inspection commands.
 - Graceful stop signals only the verified supervisor.
 - Forced stop uses the scoped bhyvectl operation for the named VM.
 - Destroy refuses a running VM.
-- Destroy stops the console broker before removing the VM's validated ZFS
-  container and runtime state.
+- Destroy stops the console broker before removing the VM's validated storage
+  directory or ZFS container and runtime state.
 - Non-disposable destruction requires explicit confirmation.
 - Run cleanup applies disposable ownership rules and should follow verified
   collection or explicit evidence-discard authorization.
@@ -340,7 +383,7 @@ a slow reader while serial capture continues. Guest writes use `os.Root` to
 confine symlink resolution to the mounted guest filesystem.
 
 Fresh namespaces can be initialized with `host init --confirm`; only the
-administrator-configured ZFS root can be created. Reset requests cause bhyve
+administrator-configured storage root can be created. Reset requests cause bhyve
 to exit with reboot status 0; start the stopped VM explicitly afterward.
 Destroy also releases a remaining kernel VMM object before removing disks
 and ownership state. Runtime directories preserve lab-group console access

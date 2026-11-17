@@ -19,7 +19,8 @@ import (
 
 type collectionRecord struct {
 	model.Record
-	DumpSnapshot string `json:"dump_snapshot"`
+	DumpSnapshot string `json:"dump_snapshot,omitempty"`
+	DumpCopy     string `json:"dump_copy,omitempty"`
 	SavecoreOK   bool   `json:"savecore_ok"`
 	Verified     bool   `json:"verified"`
 	ClearOK      bool   `json:"clear_ok"`
@@ -35,18 +36,28 @@ func (c *Controller) collect(name string) (string, error) {
 		return "", fmt.Errorf("stop VM before collecting a dump")
 	}
 	stamp := c.now()
-	output := filepath.Join(c.Config.ArtifactRoot, fmt.Sprintf("%s-%d", name, stamp))
-	if e = os.Mkdir(output, 0750); e != nil {
+	base := filepath.Join(c.Config.ArtifactRoot, fmt.Sprintf("%s-%d", name, stamp))
+	output := base
+	for attempt := 0; attempt < 1000000; attempt++ {
+		if attempt > 0 {
+			output = fmt.Sprintf("%s-%06d", base, attempt)
+		}
+		e = os.Mkdir(output, 0750)
+		if !os.IsExist(e) {
+			break
+		}
+	}
+	if e != nil {
 		return "", e
 	}
-	snapshot := fmt.Sprintf("%s@collect-%d", v.DumpDataset, stamp)
-	if e = c.datasetChild(v.DumpDataset); e != nil {
+	if e = syncDirectory(c.Config.ArtifactRoot); e != nil {
 		return "", e
 	}
-	if _, e = c.run(zfs, "snapshot", snapshot); e != nil {
+	snapshot, backup, e := c.preserveDump(v, output)
+	if e != nil {
 		return "", e
 	}
-	_, extractErr := c.run(savecore, "-k", output, v.DumpDevice)
+	extractErr := c.extractDump(v, output, backup)
 	for _, file := range []string{"serial.log", "bhyve.log", "bhyve-argv.json"} {
 		src := filepath.Join(c.runtime(name), file)
 		if exists(src) {
@@ -71,9 +82,9 @@ func (c *Controller) collect(name string) (string, error) {
 	}
 	clearErr := fmt.Errorf("dump header retained because collection was not verified")
 	if extractErr == nil && verifyErr == nil {
-		_, clearErr = c.run(savecore, "-c", v.DumpDevice)
+		clearErr = c.clearDump(v)
 	}
-	record := collectionRecord{Record: model.NewRecord(), DumpSnapshot: snapshot, SavecoreOK: extractErr == nil, Verified: verifyErr == nil, ClearOK: clearErr == nil, CollectedAt: stamp}
+	record := collectionRecord{Record: model.NewRecord(), DumpSnapshot: snapshot, DumpCopy: backup, SavecoreOK: extractErr == nil, Verified: verifyErr == nil, ClearOK: clearErr == nil, CollectedAt: stamp}
 	if e = store.Write(filepath.Join(output, "collection.json"), record); e != nil {
 		return "", e
 	}
@@ -138,19 +149,29 @@ func latestRun(root, name string) (string, error) {
 	if e != nil {
 		return "", e
 	}
-	// Accept only NAME-<timestamp>, so VM foo never selects foo-bar's runs.
-	latest, found := "", uint64(0)
+	// Exact VM names and canonical numbers keep other VMs' artifacts out.
+	// Order optional fixed-width retry suffixes within the same timestamp.
+	latest := ""
+	var foundStamp, foundAttempt uint64
 	for _, item := range entries {
-		stamp, ok := strings.CutPrefix(item.Name(), name+"-")
+		suffix, ok := strings.CutPrefix(item.Name(), name+"-")
 		if !ok || !item.IsDir() {
 			continue
 		}
+		stamp, retry, hasRetry := strings.Cut(suffix, "-")
 		n, e := strconv.ParseUint(stamp, 10, 64)
 		if e != nil || strconv.FormatUint(n, 10) != stamp {
 			continue
 		}
-		if latest == "" || n > found {
-			latest, found = item.Name(), n
+		var attempt uint64
+		if hasRetry {
+			attempt, e = strconv.ParseUint(retry, 10, 64)
+			if e != nil || attempt == 0 || fmt.Sprintf("%06d", attempt) != retry || len(retry) != 6 {
+				continue
+			}
+		}
+		if latest == "" || n > foundStamp || (n == foundStamp && attempt > foundAttempt) {
+			latest, foundStamp, foundAttempt = item.Name(), n, attempt
 		}
 	}
 	if latest == "" {

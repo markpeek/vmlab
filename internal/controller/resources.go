@@ -72,32 +72,16 @@ func (c *Controller) importTemplate(r protocol.Request) (t model.Template, err e
 	if e = config.Size(size); e != nil {
 		return t, e
 	}
-	ds := c.Config.TemplateDataset(r.Name)
-	if e = c.datasetChild(ds); e != nil {
-		return t, e
-	}
-	// As in create, -p only for the parent so a leftover volume is not reused
-	// and then destroyed by the rollback below.
-	if _, e = c.run(zfs, "create", "-p", "-o", "canmount=off", "-o", "mountpoint=none", c.Config.ZFSRoot+"/templates"); e != nil {
-		return t, e
-	}
-	if _, e = c.run(zfs, "create", "-V", size, ds); e != nil {
+	t, e = c.importDisk(r.Name, source, size, in)
+	if e != nil {
 		return t, e
 	}
 	defer func() {
 		if err != nil {
-			_, _ = c.run(zfs, "destroy", "-r", ds)
+			_ = c.removeTemplateDisk(t)
 		}
 	}()
-	if !c.Config.DryRun {
-		if e = writeVolume("/dev/zvol/"+ds, in); e != nil {
-			return t, e
-		}
-	}
-	if _, e = c.run(zfs, "snapshot", ds+"@ready"); e != nil {
-		return t, e
-	}
-	t = model.Template{Record: model.NewRecord(), Name: r.Name, Dataset: ds, Snapshot: ds + "@ready", Source: source, Bytes: uint64(info.Size()), CreatedAt: c.now()}
+	t.Bytes = uint64(info.Size())
 	return t, store.Write(c.path("templates", r.Name), t)
 }
 func (c *Controller) removeTemplate(r protocol.Request) error {
@@ -108,13 +92,10 @@ func (c *Controller) removeTemplate(r protocol.Request) error {
 	if e := store.Read(c.path("templates", r.Name), &t); e != nil {
 		return e
 	}
-	if t.Dataset != c.Config.TemplateDataset(r.Name) {
-		return fmt.Errorf("invalid template dataset")
-	}
-	if e := c.datasetChild(t.Dataset); e != nil {
+	if e := c.validateTemplate(t, r.Name); e != nil {
 		return e
 	}
-	if _, e := c.run(zfs, "destroy", "-r", t.Dataset); e != nil {
+	if e := c.removeTemplateDisk(t); e != nil {
 		return e
 	}
 	return os.Remove(c.path("templates", r.Name))

@@ -6,6 +6,8 @@ import (
 	"path/filepath"
 	"slices"
 
+	"bhyve-automation-go/internal/config"
+
 	"golang.org/x/sys/unix"
 )
 
@@ -68,4 +70,41 @@ func tightenTree(top string, skip ...string) error {
 		}
 		return unix.Fchmodat(unix.AT_FDCWD, path, mode&^0022, unix.AT_SYMLINK_NOFOLLOW)
 	})
+}
+
+// prepareDirectories also migrates a file storage root outside state_root.
+// Image directories remain private while state/log directories are readable
+// by the lab group and guest-owned shares are excluded from the migration.
+func prepareDirectories(cfg config.Config, gid int) error {
+	roots := []struct {
+		path string
+		mode os.FileMode
+	}{
+		{cfg.StateRoot, os.ModeSetgid | 0750},
+		{cfg.ArtifactRoot, os.ModeSetgid | 0750},
+		{cfg.RuntimeRoot(), os.ModeSetgid | 0750},
+	}
+	if cfg.StorageBackend == "file" {
+		roots = append(roots, struct {
+			path string
+			mode os.FileMode
+		}{cfg.StorageRoot, 0700})
+	}
+	for _, root := range roots {
+		if err := os.MkdirAll(root.path, root.mode.Perm()); err != nil {
+			return err
+		}
+		if err := os.Chown(root.path, -1, gid); err != nil {
+			return err
+		}
+		if err := os.Chmod(root.path, root.mode); err != nil {
+			return err
+		}
+	}
+	for _, root := range roots {
+		if err := tightenTree(root.path, filepath.Join(cfg.StateRoot, "shares")); err != nil {
+			return err
+		}
+	}
+	return nil
 }

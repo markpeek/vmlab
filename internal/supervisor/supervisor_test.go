@@ -62,6 +62,7 @@ func TestQEMUReasons(t *testing.T) {
 	}{
 		{"guest-shutdown", false, 0, model.ExitPoweroff},
 		{"guest-reset", false, 0, model.ExitReboot},
+		{"host-qmp-system-reset", false, 0, model.ExitReboot},
 		{"host-qmp-quit", true, 0, model.ExitPanic},
 		{"host-qmp-quit", false, 0, model.ExitForced},
 		{"", false, 1, model.ExitError},

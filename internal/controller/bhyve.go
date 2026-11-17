@@ -46,7 +46,7 @@ func (h *bhyveHost) doctor() []protocol.DoctorCheck {
 		storageProgram = mdconfig
 	}
 	checks := binaryChecks(storageProgram, bhyve, bhyvectl, savecore, ifconfig, gpart, bsdMount, bsdUmnt, c.helper(supervisorProgram), c.helper(consoleProgram))
-	checks = append(checks, optionalBinary("analyzer:kgdb", c.Config.KGDB))
+	checks = append(checks, optionalBinary("analyzer:kgdb", c.Config.KGDB), optionalBinary("analyzer:crash", c.Config.Crash))
 	if runtime.GOOS != "freebsd" {
 		checks = append(checks, protocol.DoctorCheck{Name: "host-os", OK: false, Detail: "bhyve requires a FreeBSD host; this is " + runtime.GOOS})
 	}

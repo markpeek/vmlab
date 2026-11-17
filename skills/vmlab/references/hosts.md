@@ -12,7 +12,7 @@ on both hosts; the behavior below differs.
 | Panicked guest | Dumps, reboots, and the VM stops | With `guest-memory`, the VM pauses (`guest_state: "guest-panicked"`); otherwise as on bhyve |
 | Graceful stop | SIGTERM to bhyve (ACPI power button) | QMP `system_powerdown` |
 | Force stop | `bhyvectl --force-poweroff` | QMP `quit` |
-| `vm reset` | `bhyvectl --force-reset`; the VM stops with `exit_reason: reboot` | QMP `system_reset`; the guest restarts in place and the VM keeps running |
+| `vm reset` | `bhyvectl --force-reset`; the VM stops with `exit_reason: reboot` | QMP `system_reset`; the VM stops with `exit_reason: reboot`, except during a FreeBSD guest's provisioning reboot, when it restarts in place |
 | Live debugger | `-G 127.0.0.1:PORT` (bhyve gdb stub) | `-gdb tcp:127.0.0.1:PORT` (QEMU gdbstub) |
 | Statistics | libvmmapi per-vCPU counters | KVM per-vCPU counters from QMP `query-stats` |
 | Passthrough selector | `B/S/F` | `DDDD:BB:SS.F`, bound to vfio-pci |

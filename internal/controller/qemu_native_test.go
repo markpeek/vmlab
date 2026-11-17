@@ -131,7 +131,8 @@ func TestNativeQEMULinuxPanic(t *testing.T) {
 	t.Logf("collected %s (%d bytes)", out, info.Size())
 	v, _ = c.load("smoke")
 	t.Logf("after collect: phase=%s exit=%v reason=%s", v.Phase, v.ExitStatus, v.ExitReason)
-	if v.Phase != model.Collected || v.ExitReason != model.ExitForced {
+	// "panic" when the guest kernel loaded a pvpanic driver, else "forced".
+	if v.Phase != model.Collected || (v.ExitReason != model.ExitForced && v.ExitReason != model.ExitPanic) {
 		t.Fatal("unexpected final state")
 	}
 	if e = c.destroy("smoke", false); e != nil {

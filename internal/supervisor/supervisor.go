@@ -132,7 +132,10 @@ func qemuReason(shutdown string, panicked bool, code int) string {
 		return model.ExitForced
 	case "host-signal":
 		return model.ExitSignal
-	case "host-qmp-system-reset", "host-ui":
+	case "host-qmp-system-reset":
+		// With reboot=shutdown QEMU ends on a reset, as bhyve does.
+		return model.ExitReboot
+	case "host-ui":
 		return model.ExitForced
 	}
 	if panicked {

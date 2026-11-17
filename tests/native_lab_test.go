@@ -66,7 +66,6 @@ func TestNativeLab(t *testing.T) {
 	case guestOS != model.Linux && guestOS != model.FreeBSD:
 		t.Fatal("guest OS must be freebsd or linux")
 	}
-	hypervisor := config.DefaultHypervisor()
 	// Independent controllers cannot coordinate global tap/nmdm allocation.
 	// Require the documented dedicated host instead of touching an existing VM.
 	if entries, e := os.ReadDir("/dev/vmm"); runtime.GOOS == "freebsd" && e == nil && len(entries) > 0 {
@@ -255,12 +254,8 @@ func TestNativeLab(t *testing.T) {
 	must("vm", "logs", name, "--lines", "20")
 	t.Log("SSH/SCP, counters, 9P and console passed; exercising reset")
 	must("vm", "reset", name)
-	resetStopped := hypervisor == config.QEMU
-	// A QEMU reset restarts the guest in place; a bhyve reset ends the VM.
-	if hypervisor == config.QEMU {
-		waitSSH()
-		must("vm", "stop", name)
-	}
+	// A reset ends the VM with a reboot exit on both hypervisors.
+	resetStopped := false
 	for i := 0; i < 100 && !resetStopped; i++ {
 		status := must("vm", "status", name)
 		var vm model.VM

@@ -1,0 +1,185 @@
+# vmlab Security Model
+
+vmlab runs disposable VMs for kernel and driver debugging on FreeBSD/bhyve
+and Linux/QEMU-KVM hosts. This document defines what vmlab protects, against
+whom, how, and where the known limits are. It covers both host platforms; the
+differences are listed in section 5.
+
+## 1. Scope
+
+| In scope | Out of scope |
+|----------|--------------|
+| The root daemon `vmlabd`, its helpers `vmlab-supervise` and `vmlab-console`, and the `vmlab` client | Multi-tenant isolation between lab users |
+| Lab users (the `socket_group`, default `vmlab`) attacking the daemon through the control socket | Hosts shared with untrusted local users outside the lab group, beyond the file and socket permissions below |
+| Guests, which run untrusted test kernels, attacking the host | Remote or network APIs: vmlab has none |
+| Host files and processes that vmlab creates, reads or signals | Hypervisor vulnerabilities themselves (bhyve, QEMU, KVM, vmm) |
+| | Security of the guest operating systems, templates and symbol sources the administrator approves |
+| | NAT, DHCP, routing or firewalling of the lab network (vmlab configures none of them) |
+
+## 2. Trust levels
+
+1. **Administrator (root).** Installs vmlab and writes `vmlab.toml`. That file
+   chooses the storage roots, import roots, bridge, subnet, passthrough
+   allowlist and analyzers. It is trusted.
+2. **vmlabd (root).** Holds all privilege. It runs host tools, owns storage and
+   networking, and starts the helpers.
+3. **Lab users (members of `socket_group`).** Trusted to run experiments, not
+   with root. They can only send protocol requests to `control.sock` and
+   attach to a VM's `console.sock`.
+4. **Guests.** Untrusted. A guest kernel may be deliberately broken or
+   malicious, and anything a guest writes is treated as hostile input.
+
+## 3. Lab users → daemon
+
+- **Single entry point.** `control.sock` is mode 0660, owned by root and the
+  lab group. Each connection carries one newline-terminated JSON request of at
+  most 1 MiB. The protocol version must match exactly, and unknown operations
+  and trailing data are rejected.
+- **No shell.** Every host command runs as a fixed absolute path with an
+  argument array through `internal/runner`.
+- **Input validation.**
+  - VM, template and symbol names: `^[a-z0-9](?:[a-z0-9-]*[a-z0-9])?$`, at
+    most 48 characters.
+  - ZFS datasets: confined to `zfs_root`.
+  - Sizes and the lab CIDR: validated.
+  - Linux kernel arguments: space-separated words of `[A-Za-z0-9_.,:=/+@-]`,
+    at most 512 characters.
+  - Root devices and kernel releases: restricted patterns.
+  - Passthrough devices: must be in `allowed_passthrough`, using bhyve `B/S/F`
+    or Linux `DDDD:BB:SS.F` syntax for the host's hypervisor.
+  - GDB ports: unprivileged, bound to `127.0.0.1`, and unique across VMs.
+- **Confined imports.**
+  - Templates, symbols and analysis modules are read only from
+    `allowed_import_roots`, opened through `os.Root`, so a symlink swapped in
+    after the check cannot escape the root.
+  - Symbol files are hashed at registration and re-hashed before each use: guest
+    preparation, payload disks, analysis.
+  - Analysis modules are hashed and copied through a single file handle, so
+    the bytes analyzed are the bytes hashed.
+- **State is not trusted for policy.** VM records are re-validated on every
+  load: storage paths, devices against the current allowlist, guest settings,
+  MAC and kernel arguments. Editing a state file cannot bypass policy.
+- **Process identity.** Before signalling or trusting a PID read from a
+  pidfile, the daemon checks all of:
+  - the executable is the expected helper (procstat on FreeBSD, `/proc` on
+    Linux), with a narrow fallback to command name and argv[0] when the
+    binary was replaced by an upgrade;
+  - the process arguments contain a path unique to that VM;
+  - its real and effective user is the controller's user (root in production).
+
+  A reused PID, or a lab user's look-alike process, therefore never passes.
+- **Filesystem hygiene.**
+  - Managed storage paths refuse symlinks in every component.
+  - Images must be private regular files with a single link.
+  - At startup the daemon removes group and world write from the state,
+    artifact, runtime and storage trees, and takes ownership of entries it did
+    not create. It does this without following symlinks or crossing file
+    systems.
+  - Reports and records are written by atomic replacement, never through an
+    existing path.
+- **Destructive operations are explicit.** Destroying a non-disposable VM,
+  removing a template, and `host init` all require `--confirm`.
+
+### What lab users can do
+
+The lab group is a privileged group by design. Any member can:
+
+- boot arbitrary kernels and use allowlisted passthrough devices;
+- consume host memory, CPUs and disk through templates, VM disks and dumps
+  (there are no quotas);
+- read every collected artifact, including crash dumps that contain guest
+  memory;
+- stop, reset, collect and destroy any disposable VM, including other users'
+  VMs (there is no per-user ownership).
+
+Add only trusted users to the lab group.
+
+## 4. Guests → host
+
+### Hypervisor containment
+
+| | FreeBSD/bhyve | Linux/QEMU |
+|---|---|---|
+| Hypervisor runs as | root | root |
+| Sandbox | bhyve's Capsicum sandbox | `-sandbox on,obsolete=deny,elevateprivileges=deny,spawn=deny,resourcecontrol=deny` (seccomp) |
+| Binaries the supervisor may run | `/usr/sbin/bhyve` | allowlisted `qemu-system-x86_64` and `qemu-kvm` paths |
+| Guest devices | virtio disks, net, 9p; LPC serial on nmdm; allowlisted passthru | q35, virtio disks, net, 9p, pvpanic; serial chardev; allowlisted vfio-pci |
+
+A hypervisor escape yields root on both platforms (see section 6).
+
+### Control channels
+
+- **FreeBSD.** The nmdm console device is opened only by the console broker.
+- **Linux.** QEMU's QMP control socket, QMP event socket and serial socket live
+  in a 0700 root-only `qemu/` directory inside the VM's runtime directory.
+  Sockets are connectable from the moment they are bound, so only the private
+  parent keeps lab users from impersonating the guest's serial port or using
+  QMP, which can, for example, write dump files to arbitrary paths.
+- **Both platforms.** Lab users reach the console only through
+  `console.sock`, which allows one interactive client while logging every
+  byte.
+
+### Guest-controlled data the host parses
+
+| Data | Where | Protection |
+|------|-------|------------|
+| Template UFS root (mount provisioning, FreeBSD guests on bhyve) | host kernel UFS, read-write | Writes go through `os.Root`, so symlinks cannot redirect them. The host kernel still parses the image. |
+| Linux dump disk (kdump) | host kernel ext4/ext2fs, read-only | Mounted `ro,noload,nosuid,nodev,noexec` on Linux and `ro` ext2fs on FreeBSD. Files are copied through `os.Root`, regular files only, and only from a crash directory newer than the VM's start. |
+| FreeBSD kernel dump headers | `internal/kerneldump` (Go) | Bounds and parity checks, version and block-size checks, and identical leading and trailing headers. Fuzzed. |
+| Flattened kdump records | `internal/flatdump` (Go) | Per-record size cap of 1 GiB; truncated input is rejected. |
+| Reboot marker (dump disk sector 0) | supervisor | Grants at most the configured number of restarts (normally 1) and is cleared before use. |
+| 9p share | host directory `state_root/shares/NAME` (0700) | Excluded from permission repair; the daemon only removes it, without following symlinks. |
+
+Seed provisioning, used for every pairing except FreeBSD guests on bhyve,
+never mounts a guest root on the host. It writes FAT images built in Go from
+validated values only.
+
+### Network
+
+- The lab bridge is host-only. vmlab adds no NAT, DHCP or routes.
+- Guests can reach any host service that listens on the bridge address or on
+  all interfaces. vmlab does not firewall the bridge.
+- On Linux, `host doctor` reports when `ip_forward` or
+  `bridge-nf-call-iptables` is on, but changes neither.
+- `vm ssh`, `vm push` and `vm pull` disable host-key checking for disposable
+  guests. Use them only on the private lab network.
+
+### Passthrough
+
+Passthrough gives the guest DMA access. It depends on the host IOMMU, the
+administrator's allowlist and, on Linux, binding the device to vfio-pci, which
+`host doctor` checks. bhyve also requires boot-time reservation (`pptdevs`).
+
+## 5. Platform differences
+
+| Area | FreeBSD | Linux |
+|------|---------|-------|
+| Service | rc.d script using `daemon(8)`. The socket group variable is `vmlabd_socket_group`, so rc.subr does not run the daemon with that group | systemd unit with `NoNewPrivileges=yes` and `KillMode=process`, so guests outlive daemon restarts |
+| Process identity | `procstat -b`, `-c`, `-s` | `/proc/PID/exe`, `cmdline`, `status` |
+| Tap ownership | interface description `vmlab:NAME` (legacy `bhyve-lab:NAME` accepted) | interface alias `vmlab:NAME`. Taps owned by other tools are skipped at allocation and never destroyed |
+| Image attachment | `mdconfig`, found by backing file | `losetup`, found by backing file |
+| Guest file systems mounted on the host | UFS read-write (mount provisioning), ext2fs read-only (kdump) | ext4 read-only (kdump) |
+| Hypervisor sandbox | Capsicum | seccomp |
+
+## 6. Known gaps
+
+In priority order:
+
+1. **QEMU and bhyve run as root.** QEMU's privilege drop (`-run-with user=`)
+   is not implemented.
+2. **No guest-to-host filtering on the lab bridge.** Restrict traffic with pf
+   or nftables so the host initiates SSH to guests and guests cannot reach
+   host services.
+3. **Unbounded reassembly output.** A hostile flattened kdump can request large
+   offsets and create a large sparse file. Cap the output at the dump disk or
+   guest memory size.
+4. **Host kernel parsing of guest file systems.** This affects mount
+   provisioning (UFS) and kdump collection (ext4). Seed provisioning and
+   guest-memory dumps avoid it.
+5. **No per-user ownership or quotas** within the lab group.
+
+## 7. Reporting
+
+Report suspected vulnerabilities privately to the maintainers rather than in a
+public issue. Include the host platform, hypervisor, vmlab version or commit,
+and reproduction steps.

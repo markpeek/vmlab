@@ -7,7 +7,8 @@ and crash artifacts. An unprivileged client uses versioned JSON over a
 group-restricted Unix socket.
 
 See the [architecture](docs/02-architecture.md), [user guide](docs/03-user-guide.md),
-and [testing guide](docs/testing.md) for setup, operation, and verification.
+and [testing guide](docs/testing.md) for setup, operation, and verification, and
+the [security model](SECURITY.md) for trust boundaries and known gaps.
 
 ## Build and development
 

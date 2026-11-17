@@ -159,3 +159,29 @@ func TestTightenTreeRemovesGroupWrite(t *testing.T) {
 		t.Fatal("followed a symlink out of the tree", info.Mode())
 	}
 }
+func TestTightenTreeFollowsSymlinkedRoot(t *testing.T) {
+	target := t.TempDir()
+	for _, p := range []string{"vms", "shares/guest"} {
+		if e := os.MkdirAll(filepath.Join(target, p), 0700); e != nil {
+			t.Fatal(e)
+		}
+	}
+	for p, m := range map[string]os.FileMode{"vms": 0770, "shares/guest": 0777} {
+		if e := os.Chmod(filepath.Join(target, p), m); e != nil {
+			t.Fatal(e)
+		}
+	}
+	link := filepath.Join(t.TempDir(), "state")
+	if e := os.Symlink(target, link); e != nil {
+		t.Fatal(e)
+	}
+	if e := tightenTree(link, filepath.Join(link, "shares")); e != nil {
+		t.Fatal(e)
+	}
+	for p, want := range map[string]os.FileMode{"vms": 0750, "shares/guest": 0777} {
+		info, e := os.Stat(filepath.Join(target, p))
+		if e != nil || info.Mode().Perm() != want {
+			t.Fatal(p, info.Mode(), e)
+		}
+	}
+}

@@ -18,6 +18,20 @@ import (
 // another filesystem such as a guest mounted for preparation, and skips the
 // given subtrees.
 func tightenTree(top string, skip ...string) error {
+	// Configured roots are trusted and may be symlinks, such as /var/db on
+	// another volume. Walk their targets, and match skips against the same
+	// resolved paths.
+	top, e := filepath.EvalSymlinks(top)
+	if e != nil {
+		return e
+	}
+	resolved := []string{}
+	for _, s := range skip {
+		if r, e := filepath.EvalSymlinks(s); e == nil {
+			resolved = append(resolved, r)
+		}
+	}
+	skip = resolved
 	var topDev uint64
 	root := os.Geteuid() == 0
 	return filepath.WalkDir(top, func(path string, d fs.DirEntry, e error) error {

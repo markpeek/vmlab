@@ -2,14 +2,26 @@ helper_root = "/usr/local/libexec"
 socket_path = "/var/run/vmlab/control.sock"
 state_root = "/var/db/vmlab"
 artifact_root = "/var/db/vmlab/artifacts"
-# Select "file" for raw images on UFS; no ZFS pool is needed.
+# "bhyve" on FreeBSD or "qemu" (KVM) on Linux; defaults to the host's native
+# hypervisor.
+# hypervisor = "bhyve"
+# Select "file" for raw images without a ZFS pool (UFS, ext4, xfs).
 storage_backend = "zfs"
 # File storage defaults to state_root/storage. Full copies require disk space.
 # storage_root = "/var/db/vmlab/storage"
 zfs_root = "zroot/vmlab"
 bridge = "bridge99"
 lab_cidr = "192.0.2.0/24"
-firmware = "/usr/local/share/edk2-bhyve/BHYVE_UEFI_CODE.fd"
+# UEFI firmware. Defaults: bhyve uses
+# /usr/local/share/edk2-bhyve/BHYVE_UEFI_CODE.fd; qemu uses
+# /usr/share/OVMF/OVMF_CODE_4M.fd with variables copied per VM from
+# firmware_vars (/usr/share/OVMF/OVMF_VARS_4M.fd).
+# firmware = "/usr/share/OVMF/OVMF_CODE_4M.fd"
+# firmware_vars = "/usr/share/OVMF/OVMF_VARS_4M.fd"
+# qemu_binary = "/usr/bin/qemu-system-x86_64"
+# Postmortem analyzers: kgdb for FreeBSD guests, crash for Linux guests.
+# kgdb = "/usr/local/bin/kgdb"
+# crash = "/usr/bin/crash"
 # Optional public key injected into root's authorized_keys for each clone.
 # ssh_authorized_key = "/home/USER/.ssh/vmlab.pub"
 dump_size = "4G"
@@ -17,6 +29,7 @@ default_memory = "2G"
 default_cpus = 2
 socket_group = "vmlab"
 allowed_import_roots = ["/usr/obj", "/var/tmp/vmlab-imports"]
+# bhyve selectors (B/S/F) or, for qemu, vfio-pci addresses (0000:03:00.0).
 allowed_passthrough = []
 allowed_uplinks = []
 dry_run = false

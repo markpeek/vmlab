@@ -1,0 +1,88 @@
+#!/bin/sh
+#
+# vmlab guest hook for FreeBSD templates used with seed provisioning, such
+# as FreeBSD guests on a Linux/QEMU host. It applies the configuration on the
+# vmlab seed disk (label CIDATA) and installs a kernel delivered on the
+# payload disk (label VMLABPAYLD), rebooting once into it.
+#
+# Install as /etc/rc.d/vmlab (mode 0555) and enable with: sysrc vmlab_enable=YES
+
+# PROVIDE: vmlab
+# REQUIRE: mountcritlocal
+# BEFORE: hostname netif sshd dumpon savecore
+# KEYWORD: nojail
+
+. /etc/rc.subr
+
+name="vmlab"
+rcvar="vmlab_enable"
+start_cmd="vmlab_start"
+stop_cmd=":"
+
+managed_start="# BEGIN vmlab managed settings"
+managed_end="# END vmlab managed settings"
+
+# replace_block FILE BODY_FILE [first]: replace the managed block in FILE.
+replace_block()
+{
+	local file body tmp
+	file=$1
+	body=$2
+	tmp=$(mktemp "${file}.vmlab.XXXXXX") || return 1
+	{
+		if [ "$3" = first ]; then
+			echo "$managed_start"; cat "$body"; echo "$managed_end"
+		fi
+		[ -f "$file" ] && awk -v s="$managed_start" -v e="$managed_end" \
+		    -v ls="# BEGIN bhyve-lab managed settings" -v le="# END bhyve-lab managed settings" '
+			$0 == s || $0 == ls { skip = 1; next }
+			skip && ($0 == e || $0 == le) { skip = 0; next }
+			!skip { print }' "$file"
+		if [ "$3" != first ]; then
+			echo "$managed_start"; cat "$body"; echo "$managed_end"
+		fi
+	} > "$tmp" && chmod 0644 "$tmp" && mv "$tmp" "$file"
+}
+
+vmlab_start()
+{
+	local seed payload mnt pmnt manifest
+	seed=/dev/msdosfs/CIDATA
+	payload=/dev/msdosfs/VMLABPAYLD
+	[ -e "$seed" ] || return 0
+	mnt=$(mktemp -d /tmp/vmlab-seed.XXXXXX) || return 1
+	if ! mount -t msdosfs -o ro "$seed" "$mnt"; then
+		rmdir "$mnt"
+		return 1
+	fi
+	# rc.conf.local is read by every later rc.d script.
+	[ -f "$mnt/vmlab/rc.conf" ] && replace_block /etc/rc.conf.local "$mnt/vmlab/rc.conf"
+	if [ -f "$mnt/vmlab/authorized_keys" ]; then
+		install -d -m 0700 /root/.ssh
+		install -m 0600 "$mnt/vmlab/authorized_keys" /root/.ssh/authorized_keys
+	fi
+	[ -f "$mnt/vmlab/sshd_config" ] && replace_block /etc/ssh/sshd_config "$mnt/vmlab/sshd_config" first
+	umount "$mnt"
+	rmdir "$mnt"
+
+	[ -e "$payload" ] || return 0
+	pmnt=$(mktemp -d /tmp/vmlab-payload.XXXXXX) || return 1
+	if ! mount -t msdosfs -o ro "$payload" "$pmnt"; then
+		rmdir "$pmnt"
+		return 1
+	fi
+	manifest=$(cat "$pmnt/MANIFEST" 2>/dev/null)
+	if [ -n "$manifest" ] && [ -f "$pmnt/boot/kernel/kernel" ] &&
+	    [ "$manifest" != "$(cat /boot/kernel/.vmlab-manifest 2>/dev/null)" ]; then
+		echo "vmlab: installing kernel $manifest"
+		cp "$pmnt"/boot/kernel/* /boot/kernel/ &&
+		    echo "$manifest" > /boot/kernel/.vmlab-manifest &&
+		    sync && umount "$pmnt" && reboot
+	fi
+	umount "$pmnt"
+	rmdir "$pmnt"
+}
+
+load_rc_config $name
+: ${vmlab_enable:="NO"}
+run_rc_command "$1"

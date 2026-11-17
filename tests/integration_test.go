@@ -9,6 +9,7 @@ import (
 	"os/exec"
 	"os/user"
 	"path/filepath"
+	"runtime"
 	"strconv"
 	"strings"
 	"testing"
@@ -241,13 +242,17 @@ func TestStagedInstallation(t *testing.T) {
 		}
 	}
 	install()
-	for _, rel := range []string{"bin/vmlab", "sbin/vmlabd", "libexec/vmlab-console", "libexec/vmlab-supervise", "etc/rc.d/vmlabd", "etc/vmlab.toml"} {
+	service := "etc/rc.d/vmlabd"
+	if runtime.GOOS == "linux" {
+		service = "lib/systemd/system/vmlabd.service"
+	}
+	for _, rel := range []string{"bin/vmlab", "sbin/vmlabd", "libexec/vmlab-console", "libexec/vmlab-supervise", service, "etc/vmlab.toml", "share/vmlab/guest/freebsd/vmlab"} {
 		p := filepath.Join(dir, prefix, rel)
 		info, e := os.Stat(p)
 		if e != nil {
 			t.Fatal(p, e)
 		}
-		if strings.Contains(rel, "vmlab") && !strings.HasSuffix(rel, ".toml") && info.Mode().Perm() != 0555 {
+		if strings.Contains(rel, "vmlab") && !strings.HasSuffix(rel, ".toml") && !strings.HasSuffix(rel, ".service") && info.Mode().Perm() != 0555 && info.Mode().Perm() != 0444 {
 			t.Fatal(p, info.Mode())
 		}
 	}
@@ -256,9 +261,9 @@ func TestStagedInstallation(t *testing.T) {
 	if e != nil || sample.HelperRoot != prefix+"/libexec" {
 		t.Fatal("custom helper prefix not installed", sample.HelperRoot, e)
 	}
-	rc, e := os.ReadFile(filepath.Join(dir, prefix, "etc/rc.d/vmlabd"))
+	rc, e := os.ReadFile(filepath.Join(dir, prefix, service))
 	if e != nil || !bytes.Contains(rc, []byte(prefix+"/sbin/vmlabd")) {
-		t.Fatal("custom rc prefix not installed", e)
+		t.Fatal("custom service prefix not installed", e)
 	}
 	configPath := filepath.Join(dir, prefix, "etc/vmlab.toml")
 	if e := os.WriteFile(configPath, []byte("keep existing config\n"), 0600); e != nil {

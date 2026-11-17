@@ -1,0 +1,20 @@
+[Unit]
+Description=vmlab disposable kernel-debugging VM controller
+Documentation=file:/usr/local/share/doc/vmlab/README.md
+After=network.target
+
+[Service]
+Type=simple
+ExecStart=/usr/local/sbin/vmlabd --config /usr/local/etc/vmlab.toml
+# Guests keep running while the controller restarts, as they do with the
+# FreeBSD rc script: only the daemon itself is stopped, and the runtime
+# directory holding their console and QMP sockets is kept.
+KillMode=process
+RuntimeDirectory=vmlab
+RuntimeDirectoryMode=2750
+RuntimeDirectoryPreserve=yes
+Restart=on-failure
+NoNewPrivileges=yes
+
+[Install]
+WantedBy=multi-user.target

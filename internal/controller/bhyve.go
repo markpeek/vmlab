@@ -327,18 +327,45 @@ func (p procstatProcesses) Owned(ctx context.Context, pid uint32, program, ident
 		return false
 	}
 	o, e := p.r.Run(ctx, procstat, []string{"-b", strconv.FormatUint(uint64(pid), 10)}, nil)
-	if e != nil || !identityMatches(string(o.Stdout), program) {
+	if e != nil {
 		return false
 	}
+	binary := string(o.Stdout)
 	o, e = p.r.Run(ctx, procstat, []string{"-c", strconv.FormatUint(uint64(pid), 10)}, nil)
 	if e != nil {
 		return false
 	}
-	for _, line := range strings.Split(string(o.Stdout), "\n") {
+	args := string(o.Stdout)
+	// An upgrade replaces the helper binary under running helpers, and the
+	// kernel then cannot report its path. Accept the command name and argv[0]
+	// in that case only.
+	if !identityMatches(binary, program) && !(pathUnavailable(binary) && argvProgram(args, program)) {
+		return false
+	}
+	for _, line := range strings.Split(args, "\n") {
 		for _, field := range strings.Fields(line) {
 			if field == identity {
 				return true
 			}
+		}
+	}
+	return false
+}
+
+// pathUnavailable reports procstat -b output with a header but no process
+// row, as for a process whose executable was replaced.
+func pathUnavailable(text string) bool {
+	lines := strings.Split(strings.TrimSpace(text), "\n")
+	return len(lines) == 1 && strings.HasPrefix(strings.TrimSpace(lines[0]), "PID")
+}
+
+// argvProgram reports procstat -c output whose command name and argv[0]
+// are program.
+func argvProgram(text, program string) bool {
+	for _, line := range strings.Split(text, "\n")[1:] {
+		f := strings.Fields(line)
+		if len(f) >= 3 && f[1] == filepath.Base(program) && f[2] == program {
+			return true
 		}
 	}
 	return false

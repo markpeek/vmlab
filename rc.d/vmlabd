@@ -12,16 +12,29 @@ command="/usr/sbin/daemon"
 procname="/usr/local/sbin/vmlabd"
 pidfile="/var/run/vmlab/daemon.pid"
 start_precmd="vmlabd_precmd"
+stop_postcmd="vmlabd_poststop"
 
 vmlabd_precmd()
 {
-	install -d -o root -g "${vmlabd_group:-vmlab}" -m 2750 \
+	install -d -o root -g "${vmlabd_socket_group}" -m 2750 \
 	    /var/run/vmlab
+}
+
+# daemon(8) removes the pidfile only after vmlabd has exited, so wait for
+# it; otherwise "restart" can find the stale PID and refuse to start.
+vmlabd_poststop()
+{
+	local i=0
+	while [ -f "${pidfile}" ] && [ "$i" -lt 50 ]; do
+		sleep 0.1
+		i=$((i + 1))
+	done
 }
 
 load_rc_config "$name"
 : ${vmlabd_enable:="NO"}
 : ${vmlabd_config:="/usr/local/etc/vmlab.toml"}
-: ${vmlabd_group:="vmlab"}
+# Not vmlabd_group: rc.subr would run the daemon with that group.
+: ${vmlabd_socket_group:="vmlab"}
 command_args="-p ${pidfile} -f ${procname} --config ${vmlabd_config}"
 run_rc_command "$1"

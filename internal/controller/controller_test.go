@@ -962,3 +962,32 @@ func TestTapOwnershipAtStartAndDestroy(t *testing.T) {
 		})
 	}
 }
+
+func TestProcstatIdentityAfterUpgrade(t *testing.T) {
+	const program = "/usr/local/libexec/vmlab-console"
+	header := "  PID COMM                OSREL PATH\n"
+	args := "  PID COMM             ARGS\n 9032 vmlab-console    " + program + " --socket /run/vm/console.sock\n"
+	for _, c := range []struct {
+		name, binary, args string
+		owned              bool
+	}{
+		{"path known", header + " 9032 vmlab-console 1501000 " + program + "\n", args, true},
+		{"binary replaced", header, args, true},
+		{"other program, binary replaced", header, "  PID COMM ARGS\n 9032 sh /bin/sh " + program + " /run/vm/console.sock\n", false},
+		{"other path", header + " 9032 vmlab-console 1501000 /tmp/vmlab-console\n", args, false},
+		{"other identity", header, strings.Replace(args, "/run/vm/", "/run/other/", 1), false},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			r := functionRunner(func(_ context.Context, _ string, a []string, _ []byte) (runner.Output, error) {
+				if a[0] == "-b" {
+					return runner.Output{Stdout: []byte(c.binary)}, nil
+				}
+				return runner.Output{Stdout: []byte(c.args)}, nil
+			})
+			p := procstatProcesses{r}
+			if got := p.Owned(context.Background(), uint32(os.Getpid()), program, "/run/vm/console.sock"); got != c.owned {
+				t.Fatal(got)
+			}
+		})
+	}
+}

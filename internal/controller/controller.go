@@ -366,7 +366,13 @@ func (c *Controller) create(r protocol.Request) (v model.VM, err error) {
 	if e = c.datasetChild(ds); e != nil {
 		return v, e
 	}
-	if _, e = c.run(zfs, "create", "-p", "-o", "canmount=off", "-o", "mountpoint=none", ds); e != nil {
+	// zfs create -p and clone -p succeed silently when the target exists, so
+	// -p is used only for the shared parent. Creating ds itself then fails on a
+	// leftover dataset instead of letting the rollback below destroy it.
+	if _, e = c.run(zfs, "create", "-p", "-o", "canmount=off", "-o", "mountpoint=none", c.Config.ZFSRoot+"/vms"); e != nil {
+		return v, e
+	}
+	if _, e = c.run(zfs, "create", "-o", "canmount=off", "-o", "mountpoint=none", ds); e != nil {
 		return v, e
 	}
 	defer func() {
@@ -377,7 +383,7 @@ func (c *Controller) create(r protocol.Request) (v model.VM, err error) {
 			}
 		}
 	}()
-	if _, e = c.run(zfs, "clone", "-p", t.Snapshot, ds+"/disk"); e != nil {
+	if _, e = c.run(zfs, "clone", t.Snapshot, ds+"/disk"); e != nil {
 		return v, e
 	}
 	if _, e = c.run(zfs, "create", "-V", c.Config.DumpSize, ds+"/dump"); e != nil {

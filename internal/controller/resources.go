@@ -76,7 +76,12 @@ func (c *Controller) importTemplate(r protocol.Request) (t model.Template, err e
 	if e = c.datasetChild(ds); e != nil {
 		return t, e
 	}
-	if _, e = c.run(zfs, "create", "-p", "-V", size, ds); e != nil {
+	// As in create, -p only for the parent so a leftover volume is not reused
+	// and then destroyed by the rollback below.
+	if _, e = c.run(zfs, "create", "-p", "-o", "canmount=off", "-o", "mountpoint=none", c.Config.ZFSRoot+"/templates"); e != nil {
+		return t, e
+	}
+	if _, e = c.run(zfs, "create", "-V", size, ds); e != nil {
 		return t, e
 	}
 	defer func() {

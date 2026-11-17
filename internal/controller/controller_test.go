@@ -73,7 +73,7 @@ func TestCreatesDisposableVMWithExactResources(t *testing.T) {
 	if v.Dataset != "tank/bhyve-lab/vms/case-one" || v.Disk != "/dev/zvol/"+v.Dataset+"/disk" || v.DumpDataset != v.Dataset+"/dump" || v.ConsoleUnit != 0 || v.Address != "192.0.2.10" {
 		t.Fatalf("%+v", v)
 	}
-	for _, args := range [][]string{{"create", "-p", "-o", "canmount=off", "-o", "mountpoint=none", v.Dataset}, {"clone", "-p", "tank/bhyve-lab/templates/base@ready", v.Dataset + "/disk"}} {
+	for _, args := range [][]string{{"create", "-p", "-o", "canmount=off", "-o", "mountpoint=none", "tank/bhyve-lab/vms"}, {"create", "-o", "canmount=off", "-o", "mountpoint=none", v.Dataset}, {"clone", "tank/bhyve-lab/templates/base@ready", v.Dataset + "/disk"}} {
 		found := false
 		for _, record := range r.Records() {
 			found = found || reflect.DeepEqual(args, record.Args)
@@ -798,5 +798,38 @@ func TestCreateRejectsDeviceAndPortClashes(t *testing.T) {
 	other := uint16(2346)
 	if _, e := c.create(request("second", []string{"0/2/0"}, &other)); e != nil {
 		t.Fatal(e)
+	}
+}
+func TestCreateKeepsLeftoverDataset(t *testing.T) {
+	for _, operation := range []string{"vm", "template"} {
+		t.Run(operation, func(t *testing.T) {
+			dir, _, c := testController(t)
+			seed(t, c, dir)
+			ds := c.Config.VMDataset("orphan")
+			if operation == "template" {
+				ds = c.Config.TemplateDataset("orphan")
+			}
+			// Only creating the dataset itself fails, as zfs does for an existing
+			// target when -p is not given.
+			r := &failingRunner{fail: "create -o canmount=off -o mountpoint=none " + ds}
+			if operation == "template" {
+				r.fail = "create -V 1048576 " + ds
+			}
+			c.Runner = r
+			var e error
+			if operation == "vm" {
+				_, e = c.create(protocol.Request{Name: "orphan", Template: "base", Symbols: "debug"})
+			} else {
+				_, e = c.importTemplate(protocol.Request{Name: "orphan", Source: filepath.Join(dir, "base.raw")})
+			}
+			if e == nil {
+				t.Fatal("reused an existing dataset")
+			}
+			for _, record := range r.records {
+				if record.Program == zfs && record.Args[0] == "destroy" {
+					t.Fatal("destroyed a dataset it did not create:", record.Args)
+				}
+			}
+		})
 	}
 }

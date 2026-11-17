@@ -5,7 +5,7 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
-	"slices"
+	"strconv"
 	"strings"
 	"unicode"
 
@@ -135,17 +135,25 @@ func latestRun(root, name string) (string, error) {
 	if e != nil {
 		return "", e
 	}
-	dirs := []string{}
+	// Accept only NAME-<timestamp>, so VM foo never selects foo-bar's runs.
+	latest, found := "", uint64(0)
 	for _, item := range entries {
-		if item.IsDir() && strings.HasPrefix(item.Name(), name+"-") {
-			dirs = append(dirs, item.Name())
+		stamp, ok := strings.CutPrefix(item.Name(), name+"-")
+		if !ok || !item.IsDir() {
+			continue
+		}
+		n, e := strconv.ParseUint(stamp, 10, 64)
+		if e != nil || strconv.FormatUint(n, 10) != stamp {
+			continue
+		}
+		if latest == "" || n > found {
+			latest, found = item.Name(), n
 		}
 	}
-	slices.Sort(dirs)
-	if len(dirs) == 0 {
+	if latest == "" {
 		return "", fmt.Errorf("no collected run for %s", name)
 	}
-	return filepath.Join(root, dirs[len(dirs)-1]), nil
+	return filepath.Join(root, latest), nil
 }
 
 var artifactName = regexp.MustCompile(`^[A-Za-z0-9._-]{1,255}$`)

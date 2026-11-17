@@ -645,3 +645,18 @@ func TestAnalyzeRejectsEscapingSymbolName(t *testing.T) {
 		t.Fatal("accepted escaping symbol name", e)
 	}
 }
+func TestLatestRunIgnoresOtherVMsAndOrdersNumerically(t *testing.T) {
+	root := t.TempDir()
+	for _, d := range []string{"foo-999", "foo-1000", "foo-bar-2000", "foo-0999x", "foo-01001"} {
+		if e := os.Mkdir(filepath.Join(root, d), 0700); e != nil {
+			t.Fatal(e)
+		}
+	}
+	got, e := latestRun(root, "foo")
+	if e != nil || filepath.Base(got) != "foo-1000" {
+		t.Fatal(got, e)
+	}
+	if _, e = latestRun(root, "fo"); e == nil {
+		t.Fatal("matched another VM's runs")
+	}
+}

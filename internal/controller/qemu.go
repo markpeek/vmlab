@@ -111,7 +111,26 @@ func (h *qemuHost) doctor() []protocol.DoctorCheck {
 	for name, p := range map[string]string{"firmware-vars": c.Config.FirmwareVars} {
 		checks = append(checks, protocol.DoctorCheck{Name: name, OK: regularFile(p), Detail: p})
 	}
+	for _, dev := range c.Config.AllowedPassthrough {
+		checks = append(checks, vfioCheck("/sys/bus/pci/devices", dev))
+	}
 	return checks
+}
+
+// vfioCheck reports whether an allowlisted PCI device is bound to vfio-pci,
+// which QEMU needs to pass it through.
+func vfioCheck(sysfs, dev string) protocol.DoctorCheck {
+	driver, e := os.Readlink(filepath.Join(sysfs, dev, "driver"))
+	name := "passthrough:" + dev
+	switch {
+	case e != nil && os.IsNotExist(e) && !exists(filepath.Join(sysfs, dev)):
+		return protocol.DoctorCheck{Name: name, OK: false, Detail: "device not present"}
+	case e != nil:
+		return protocol.DoctorCheck{Name: name, OK: false, Detail: "not bound to a driver; bind it to vfio-pci"}
+	case filepath.Base(driver) != "vfio-pci":
+		return protocol.DoctorCheck{Name: name, OK: false, Detail: "bound to " + filepath.Base(driver) + "; bind it to vfio-pci"}
+	}
+	return protocol.DoctorCheck{Name: name, OK: true, Detail: "bound to vfio-pci"}
 }
 
 func qemuVersion(out string) (string, bool) {

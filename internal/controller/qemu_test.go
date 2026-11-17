@@ -605,3 +605,26 @@ func TestDoctorReportsCapabilities(t *testing.T) {
 		t.Fatalf("%+v", d)
 	}
 }
+
+func TestVFIOBinding(t *testing.T) {
+	sysfs := t.TempDir()
+	for dev, driver := range map[string]string{"0000:03:00.0": "vfio-pci", "0000:04:00.0": "igb"} {
+		if e := os.MkdirAll(filepath.Join(sysfs, dev), 0700); e != nil {
+			t.Fatal(e)
+		}
+		if e := os.Symlink("../../../bus/pci/drivers/"+driver, filepath.Join(sysfs, dev, "driver")); e != nil {
+			t.Fatal(e)
+		}
+	}
+	if !vfioCheck(sysfs, "0000:03:00.0").OK || vfioCheck(sysfs, "0000:04:00.0").OK || vfioCheck(sysfs, "0000:05:00.0").OK {
+		t.Fatal("vfio binding checks")
+	}
+	_, _, c := qemuController(t, "zfs")
+	c.Config.AllowedPassthrough = []string{"0000:03:00.0"}
+	if e := c.validateDevices([]string{"0/1/0"}, false, nil); e == nil {
+		t.Fatal("accepted a bhyve selector on QEMU")
+	}
+	if e := c.validateDevices([]string{"0000:03:00.0"}, false, nil); e != nil {
+		t.Fatal(e)
+	}
+}

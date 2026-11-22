@@ -61,7 +61,7 @@ func TestCLIMapsEveryOperation(t *testing.T) {
 			parts := bytes.SplitN([]byte(op), []byte("_"), 2)
 			args := []string{"--socket", socket, "--json", string(parts[0]), string(parts[1])}
 			switch op {
-			case "host_init", "host_doctor", "template_list", "symbols_list":
+			case "host_init", "host_doctor", "template_list", "symbols_list", "vm_list":
 			default:
 				args = append(args, "case")
 			}
@@ -83,5 +83,30 @@ func TestCLIMapsEveryOperation(t *testing.T) {
 				t.Fatal(r)
 			}
 		})
+	}
+}
+
+func TestVMListTable(t *testing.T) {
+	pid, exit := uint32(42), int32(1)
+	data, e := json.Marshal([]model.VM{
+		{Name: "alpha", Phase: model.Running, PID: &pid, Address: "192.0.2.10", Template: "base", Symbols: "debug"},
+		{Name: "beta", Phase: model.Stopped, ExitStatus: &exit, Address: "192.0.2.11", Template: "base", Symbols: "debug", GuestOSName: model.Linux, HypervisorName: "qemu"},
+	})
+	if e != nil {
+		t.Fatal(e)
+	}
+	var out bytes.Buffer
+	if e = render(&out, false, "vm_list", protocol.Success("VMs", json.RawMessage(data))); e != nil {
+		t.Fatal(e)
+	}
+	want := "NAME   PHASE             PID  ADDRESS     GUEST    HYPERVISOR  TEMPLATE  SYMBOLS\n" +
+		"alpha  running           42   192.0.2.10  freebsd  bhyve       base      debug\n" +
+		"beta   stopped (exit 1)  -    192.0.2.11  linux    qemu        base      debug\n"
+	if out.String() != want {
+		t.Fatalf("got\n%s", out.String())
+	}
+	out.Reset()
+	if e = render(&out, false, "vm_list", protocol.Success("VMs", []model.VM{})); e != nil || out.String() != "no VMs\n" {
+		t.Fatal(out.String(), e)
 	}
 }

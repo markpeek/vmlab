@@ -10,7 +10,9 @@ import (
 	"net"
 	"os"
 	"os/exec"
+	"strconv"
 	"syscall"
+	"text/tabwriter"
 	"time"
 
 	"vmlab/internal/config"
@@ -90,7 +92,7 @@ func Command() *cobra.Command {
 			if e != nil {
 				return e
 			}
-			if e = render(cmd.OutOrStdout(), jsonOutput, operation == "host_doctor", response); e != nil {
+			if e = render(cmd.OutOrStdout(), jsonOutput, operation, response); e != nil {
 				return e
 			}
 			if !response.OK {
@@ -141,6 +143,7 @@ func Command() *cobra.Command {
 	add("template", "remove NAME", "template_remove", 1)
 	add("symbols", "register NAME SOURCE", "symbols_register", 2)
 	add("symbols", "list", "symbols_list", 0)
+	add("vm", "list", "vm_list", 0)
 	for _, verb := range []string{"create", "start", "status", "stats", "stop", "reset", "destroy", "logs"} {
 		add("vm", verb+" NAME", "vm_"+verb, 1)
 	}
@@ -178,7 +181,7 @@ func Command() *cobra.Command {
 				return e
 			}
 			if jsonOutput || !response.OK {
-				if e = render(cmd.OutOrStdout(), jsonOutput, false, response); e != nil {
+				if e = render(cmd.OutOrStdout(), jsonOutput, op, response); e != nil {
 					return e
 				}
 				if !response.OK {
@@ -224,13 +227,16 @@ func Command() *cobra.Command {
 	}
 	return root
 }
-func render(w io.Writer, jsonOutput, doctor bool, r protocol.Response) error {
+func render(w io.Writer, jsonOutput bool, operation string, r protocol.Response) error {
 	if jsonOutput {
 		e := json.NewEncoder(w)
 		e.SetIndent("", "  ")
 		return e.Encode(r)
 	}
-	if doctor {
+	if operation == "vm_list" && r.OK {
+		return renderVMs(w, r.Data)
+	}
+	if operation == "host_doctor" {
 		var d protocol.Doctor
 		if e := json.Unmarshal(r.Data, &d); e != nil {
 			return e
@@ -268,4 +274,36 @@ func render(w io.Writer, jsonOutput, doctor bool, r protocol.Response) error {
 		return enc.Encode(value)
 	}
 	return nil
+}
+
+// renderVMs prints one line per VM; --json gives the complete records.
+func renderVMs(w io.Writer, data json.RawMessage) error {
+	var vms []model.VM
+	if e := json.Unmarshal(data, &vms); e != nil {
+		return e
+	}
+	if len(vms) == 0 {
+		_, e := fmt.Fprintln(w, "no VMs")
+		return e
+	}
+	tw := tabwriter.NewWriter(w, 0, 0, 2, ' ', 0)
+	if _, e := fmt.Fprintln(tw, "NAME\tPHASE\tPID\tADDRESS\tGUEST\tHYPERVISOR\tTEMPLATE\tSYMBOLS"); e != nil {
+		return e
+	}
+	for _, v := range vms {
+		phase := string(v.Phase)
+		if v.GuestState != "" {
+			phase += " (" + v.GuestState + ")"
+		} else if v.Phase == model.Stopped && v.ExitStatus != nil {
+			phase += fmt.Sprintf(" (exit %d)", *v.ExitStatus)
+		}
+		pid := "-"
+		if v.PID != nil {
+			pid = strconv.FormatUint(uint64(*v.PID), 10)
+		}
+		if _, e := fmt.Fprintf(tw, "%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\n", v.Name, phase, pid, v.Address, v.GuestOS(), v.Hypervisor(), v.Template, v.Symbols); e != nil {
+			return e
+		}
+	}
+	return tw.Flush()
 }

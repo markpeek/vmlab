@@ -78,6 +78,10 @@ func New(cfg config.Config, r runner.Runner) (*Controller, error) {
 	}
 	return c, nil
 }
+
+// unnamedOperations act on the whole lab rather than one named resource.
+var unnamedOperations = []string{"host_init", "host_doctor", "template_list", "symbols_list", "vm_list"}
+
 func (c *Controller) Handle(ctx context.Context, r protocol.Request) protocol.Response {
 	c.mu.Lock()
 	defer c.mu.Unlock()
@@ -85,7 +89,7 @@ func (c *Controller) Handle(ctx context.Context, r protocol.Request) protocol.Re
 	if e := r.Validate(); e != nil {
 		return protocol.Failure(e)
 	}
-	if r.Operation != "host_init" && r.Operation != "host_doctor" && r.Operation != "template_list" && r.Operation != "symbols_list" {
+	if !slices.Contains(unnamedOperations, r.Operation) {
 		if e := config.Name(r.Name); e != nil {
 			return protocol.Failure(e)
 		}
@@ -134,6 +138,9 @@ func (c *Controller) dispatch(r protocol.Request) (any, string, error) {
 	case "vm_create":
 		v, e := c.create(r)
 		return v, "VM created", e
+	case "vm_list":
+		v, e := c.list()
+		return v, "VMs", e
 	case "vm_start":
 		v, e := c.start(r.Name)
 		return v, "VM started", e

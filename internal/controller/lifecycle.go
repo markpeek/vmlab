@@ -69,6 +69,24 @@ func (c *Controller) recordExit(v *model.VM) error {
 	return nil
 }
 
+// list reports every VM, each refreshed through status so a phase reflects
+// the hypervisor process rather than the last saved record.
+func (c *Controller) list() ([]model.VM, error) {
+	records, e := store.List[model.VM](c.stateDir("vms"))
+	if e != nil {
+		return nil, e
+	}
+	vms := make([]model.VM, 0, len(records))
+	for _, record := range records {
+		v, e := c.status(record.Name)
+		if e != nil {
+			return nil, fmt.Errorf("%s: %w", record.Name, e)
+		}
+		vms = append(vms, v)
+	}
+	return vms, nil
+}
+
 func (c *Controller) status(name string) (model.VM, error) {
 	v, e := c.load(name)
 	if e != nil {

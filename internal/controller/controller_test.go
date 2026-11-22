@@ -998,3 +998,27 @@ func TestProcstatIdentityAfterUpgrade(t *testing.T) {
 		})
 	}
 }
+
+func TestListReportsLivePhaseOfEveryVM(t *testing.T) {
+	dir, _, c := testController(t)
+	seed(t, c, dir)
+	response := c.Handle(context.Background(), protocol.Request{Version: protocol.Version, Operation: "vm_list"})
+	if !response.OK || string(response.Data) != "[]" {
+		t.Fatal(response)
+	}
+	createTest(t, c, "case-one", false, true)
+	running := createTest(t, c, "case-two", false, true)
+	c.Config.DryRun = false
+	c.Processes = &fakeProcesses{owned: true, live: true}
+	writeTest(t, filepath.Join(c.runtime(running.Name), "hypervisor.pid"), "42\n")
+	vms, e := c.list()
+	if e != nil || len(vms) != 2 {
+		t.Fatal(vms, e)
+	}
+	if vms[0].Name != "case-one" || vms[0].Phase != model.Created || vms[0].PID != nil {
+		t.Fatalf("%+v", vms[0])
+	}
+	if vms[1].Name != "case-two" || vms[1].Phase != model.Running || vms[1].PID == nil || *vms[1].PID != 42 {
+		t.Fatalf("%+v", vms[1])
+	}
+}

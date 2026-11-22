@@ -685,7 +685,7 @@ func TestKdumpCollectionReassemblesFlattenedCores(t *testing.T) {
 
 func TestLinuxGuestScriptOnBhyve(t *testing.T) {
 	v := model.VM{Name: "case", GuestOSName: model.Linux, HypervisorName: config.Bhyve, Payload: "/p", DumpMethod: model.DumpKdump, KernelArgs: "oops=panic", DumpDevice: "/dev/zvol/tank/vmlab/vms/case/dump"}
-	script := linuxGuestScript(v, model.SymbolSet{Release: "6.12.117+deb13-amd64"})
+	script := linuxGuestScript(v, model.SymbolSet{Release: "6.12.117+deb13-amd64"}, "")
 	for _, want := range []string{"install=true", `extra="oops=panic"`, "grub-set-default", "grubby --set-default", `printf 'VMLAB-REBOOT %s\n' "$release" | dd of="$dump"`, `echo "GRUB_CMDLINE_LINUX=\"\$GRUB_CMDLINE_LINUX $extra\""`} {
 		if !strings.Contains(script, want) {
 			t.Errorf("script lacks %q", want)

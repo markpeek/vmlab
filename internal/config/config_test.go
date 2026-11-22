@@ -162,3 +162,72 @@ func TestFileRootAliasesResolveBeforePolicyChecks(t *testing.T) {
 		t.Fatal("accepted storage beneath guest shares through alias")
 	}
 }
+
+func TestGuestProxyValidation(t *testing.T) {
+	base := Default()
+	base.Hypervisor = Bhyve
+	base.Normalize()
+	for _, proxy := range []string{"http://192.0.2.1:3128", "http://192.0.2.1:3128/"} {
+		c := base
+		c.GuestProxy = proxy
+		if e := c.Validate(); e != nil {
+			t.Fatal(proxy, e)
+		}
+		if c.ProxyURL() != "http://192.0.2.1:3128" || c.ProbeURL() != DefaultProxyProbe {
+			t.Fatal(c.ProxyURL(), c.ProbeURL())
+		}
+	}
+	for _, proxy := range []string{"http://192.0.2.5:3128", "https://192.0.2.1:3128", "http://192.0.2.1", "http://192.0.2.1:0", "http://u:p@192.0.2.1:3128", "http://192.0.2.1:3128/x", "http://proxy.example:3128", "http://192.0.2.1:3128?a=b"} {
+		c := base
+		c.GuestProxy = proxy
+		if e := c.Validate(); e == nil || !strings.Contains(e.Error(), "http://192.0.2.1:PORT") {
+			t.Error(proxy, e)
+		}
+	}
+	c := base
+	c.GuestProxyAptHTTP = true
+	if c.Validate() == nil {
+		t.Error("accepted guest_proxy_apt_http without guest_proxy")
+	}
+	c = base
+	c.GuestProxy = "http://192.0.2.1:3128"
+	c.GuestProxyProbe = "ftp://example"
+	if c.Validate() == nil {
+		t.Error("accepted ftp probe")
+	}
+	if got := base.NoProxy(); got != "localhost,127.0.0.1,::1,192.0.2.0/24" {
+		t.Fatal(got)
+	}
+}
+
+func TestSquidConfigMatchesLab(t *testing.T) {
+	c := Default()
+	c.Hypervisor = Bhyve
+	c.Normalize()
+	c.LabCIDR = "198.51.100.0/24"
+	c.GuestProxy = "http://198.51.100.1:8080"
+	if e := c.Validate(); e != nil {
+		t.Fatal(e)
+	}
+	for goos, paths := range map[string][]string{
+		"freebsd": {"cache_dir ufs /var/squid/cache ", "access_log daemon:/var/log/squid/access.log"},
+		"linux":   {"cache_dir ufs /var/spool/squid ", "access_log daemon:/var/log/squid/access.log"},
+	} {
+		got, e := SquidConfig(c, goos)
+		if e != nil {
+			t.Fatal(e)
+		}
+		for _, want := range append(paths, "\nhttp_port 198.51.100.1:8080\n", "\nacl lab src 198.51.100.0/24\n", `acl allowed dstdomain "/usr/local/etc/vmlab-squid-domains.txt"`, "\nhttp_access allow lab allowed\nhttp_access deny all\n", "100% 129600\n") {
+			if !strings.Contains(got, want) {
+				t.Errorf("%s: missing %q in\n%s", goos, want, got)
+			}
+		}
+		if strings.Contains(got, "%!") {
+			t.Fatal(got)
+		}
+	}
+	c.GuestProxy = ""
+	if got, _ := SquidConfig(c, "freebsd"); !strings.Contains(got, "http_port 198.51.100.1:3128\n") {
+		t.Fatal(got)
+	}
+}

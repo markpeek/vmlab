@@ -51,6 +51,8 @@ type Controller struct {
 	Processes  Processes
 	Statistics Statistics
 	Clock      Clock
+	// ProxyProbe fetches a URL through guest_proxy for host doctor.
+	ProxyProbe func(ctx context.Context, proxy, target string) (int, error)
 	host       host
 	mu         sync.Mutex
 	ctx        context.Context
@@ -69,7 +71,7 @@ func New(cfg config.Config, r runner.Runner) (*Controller, error) {
 			return nil, e
 		}
 	}
-	c := &Controller{Config: cfg, Runner: r, Statistics: nativeStats{}, Clock: realClock{}, ctx: context.Background()}
+	c := &Controller{Config: cfg, Runner: r, Statistics: nativeStats{}, Clock: realClock{}, ProxyProbe: probeProxy, ctx: context.Background()}
 	c.host = newHost(c)
 	if cfg.Hypervisor == config.QEMU {
 		c.Processes = procProcesses{root: "/proc", uid: os.Geteuid()}
@@ -289,6 +291,9 @@ func (c *Controller) doctor() []protocol.DoctorCheck {
 		}
 		s, e := os.Stat(p)
 		checks = append(checks, protocol.DoctorCheck{Name: name, OK: e == nil && s.Mode().IsRegular(), Detail: p})
+	}
+	if c.Config.GuestProxy != "" {
+		checks = append(checks, c.proxyCheck())
 	}
 	if c.Config.StorageBackend == "file" {
 		e := c.checkFileStorage()

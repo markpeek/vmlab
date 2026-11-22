@@ -221,6 +221,24 @@ func (c *Controller) configureGuest(v model.VM, symbols model.SymbolSet, path st
 			return e
 		}
 	}
+	if e = c.configurePkgProxy(root); e != nil {
+		return e
+	}
+	sshdConfig, e := readOptional("etc/ssh/sshd_config")
+	if e != nil {
+		return e
+	}
+	// The managed sshd block carries the proxy variables as well as the key
+	// policy, so it is rewritten whenever either is configured or an earlier
+	// start wrote one.
+	if c.Config.SSHAuthorizedKey != "" || c.Config.GuestProxy != "" || strings.Contains(sshdConfig, managedStart) {
+		if _, e = root.Stat("etc/ssh/sshd_config"); e != nil {
+			return fmt.Errorf("guest has no etc/ssh/sshd_config: %w", e)
+		}
+		if e = root.WriteFile("etc/ssh/sshd_config", []byte(managedBlock(sshdConfig, c.sshdManagedSettings(), true)), fs.FileMode(0644)); e != nil {
+			return e
+		}
+	}
 	if c.Config.SSHAuthorizedKey != "" {
 		key, e := c.authorizedKey()
 		if e != nil {
@@ -238,13 +256,46 @@ func (c *Controller) configureGuest(v model.VM, symbols model.SymbolSet, path st
 		if e = root.Chmod("root/.ssh/authorized_keys", 0600); e != nil {
 			return e
 		}
-		b, e := root.ReadFile("etc/ssh/sshd_config")
-		if e != nil {
-			return e
-		}
-		if e = root.WriteFile("etc/ssh/sshd_config", []byte(managedBlock(string(b), sshdSettings, true)), fs.FileMode(0644)); e != nil {
-			return e
-		}
 	}
 	return nil
+}
+
+// configurePkgProxy writes or removes the pkg repository override that lets
+// a FreeBSD guest fetch packages through guest_proxy.
+func (c *Controller) configurePkgProxy(root *os.Root) error {
+	override := ""
+	if c.Config.GuestProxy != "" {
+		files := []string{}
+		for _, dir := range []string{"etc/pkg", "usr/local/etc/pkg/repos"} {
+			entries, e := fs.ReadDir(root.FS(), dir)
+			if os.IsNotExist(e) {
+				continue
+			}
+			if e != nil {
+				return e
+			}
+			for _, entry := range entries {
+				p := dir + "/" + entry.Name()
+				if !entry.Type().IsRegular() || !strings.HasSuffix(p, ".conf") || p == pkgProxyFile {
+					continue
+				}
+				b, e := root.ReadFile(p)
+				if e != nil {
+					return e
+				}
+				files = append(files, string(b))
+			}
+		}
+		override = pkgProxyOverrides(files)
+	}
+	if override == "" {
+		if e := root.Remove(pkgProxyFile); e != nil && !os.IsNotExist(e) {
+			return e
+		}
+		return nil
+	}
+	if e := root.MkdirAll(filepath.Dir(pkgProxyFile), 0755); e != nil {
+		return e
+	}
+	return root.WriteFile(pkgProxyFile, []byte(override), 0644)
 }

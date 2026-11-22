@@ -214,13 +214,17 @@ func (c *Controller) seedFiles(v model.VM, s model.SymbolSet, key string) ([]fat
 	}
 	if v.GuestOS() == model.FreeBSD {
 		// Read by the vmlab rc.d hook baked into FreeBSD templates.
-		files = append(files, fat.File{Path: "vmlab/rc.conf", Data: []byte(c.freebsdRCConf(v) + "\n")}, fat.File{Path: "vmlab/sshd_config", Data: []byte(sshdSettings + "\n")})
+		files = append(files, fat.File{Path: "vmlab/rc.conf", Data: []byte(c.freebsdRCConf(v) + "\n")}, fat.File{Path: "vmlab/sshd_config", Data: []byte(c.sshdManagedSettings() + "\n")})
+		if c.Config.GuestProxy != "" {
+			// Tells the template's vmlab rc.d hook to write the pkg override.
+			files = append(files, fat.File{Path: "vmlab/pkg-proxy", Data: []byte(c.Config.ProxyURL() + "\n")})
+		}
 		if key != "" {
 			files = append(files, fat.File{Path: "vmlab/authorized_keys", Data: []byte(key + "\n")})
 		}
 		return append(files, fat.File{Path: "user-data", Data: []byte("#cloud-config\n")}), nil
 	}
-	script := linuxGuestScript(v, s)
+	script := linuxGuestScript(v, s, c.linuxProxyScript(""))
 	files = append(files, fat.File{Path: "vmlab/linux-guest.sh", Data: []byte(script)}, fat.File{Path: "user-data", Data: []byte(linuxUserData(v, key))})
 	return files, nil
 }
@@ -247,7 +251,7 @@ func linuxUserData(v model.VM, key string) string {
 // linuxGuestScript prepares the dump disk, installs payload modules and, on
 // bhyve, installs the delivered kernel and reboots into it once. Every value
 // is validated at VM creation, so it can be embedded in the script.
-func linuxGuestScript(v model.VM, s model.SymbolSet) string {
+func linuxGuestScript(v model.VM, s model.SymbolSet, proxy string) string {
 	kdump := v.DumpMethodName() == model.DumpKdump
 	install := v.Hypervisor() == config.Bhyve && v.Payload != ""
 	return fmt.Sprintf(`#!/bin/sh
@@ -270,6 +274,7 @@ if $kdump && [ -e "$dump" ]; then
 	[ -f /etc/default/kdump-tools ] && sed -i 's/^#*USE_KDUMP=.*/USE_KDUMP=1/; s|^#*KDUMP_COREDIR=.*|KDUMP_COREDIR=/var/crash|' /etc/default/kdump-tools
 	[ -f /etc/kdump.conf ] && { grep -q '^path ' /etc/kdump.conf && sed -i 's|^path .*|path /var/crash|' /etc/kdump.conf || echo 'path /var/crash' >> /etc/kdump.conf; }
 fi
+%[9]s
 [ -e "$payload" ] || exit 0
 mkdir -p /run/vmlab/payload
 mount -o ro "$payload" /run/vmlab/payload || exit 0
@@ -339,7 +344,7 @@ if $install && [ -n "$release" ] && [ -f /run/vmlab/payload/boot/bzImage ] && [ 
 fi
 umount /run/vmlab/payload
 exit 0
-`, v.Name, s.Release, kdump, install, payloadLabel, dumpSerial, v.KernelArgs, supervisor.RebootMarker)
+`, v.Name, s.Release, kdump, install, payloadLabel, dumpSerial, v.KernelArgs, supervisor.RebootMarker, proxy)
 }
 
 // Linux symbol set layout.

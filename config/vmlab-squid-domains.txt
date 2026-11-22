@@ -1,0 +1,22 @@
+# Domains vmlab guests may fetch from through squid, one per line. A leading
+# dot also allows every subdomain. Don't add a name that a dotted entry
+# already covers: squid reports the overlap. Keep the list short; a guest can
+# fetch anything from a listed domain.
+#
+# Read by the configuration from vmlabd --print-squid-config. After editing:
+#   squid -k reconfigure
+#
+# Debian archive and security updates (deb.debian.org, security.debian.org).
+.debian.org
+# FreeBSD packages (pkg.FreeBSD.org).
+pkg.freebsd.org
+#
+# Uncomment as needed:
+# .ubuntu.com
+# .fedoraproject.org
+# pypi.org
+# files.pythonhosted.org
+# proxy.golang.org
+# sum.golang.org
+# github.com
+# objects.githubusercontent.com

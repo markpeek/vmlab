@@ -31,4 +31,12 @@ socket_group = "vmlab"
 allowed_import_roots = ["/usr/obj", "/var/tmp/vmlab-imports"]
 # bhyve selectors (B/S/F) or, for qemu, vfio-pci addresses (0000:03:00.0).
 allowed_passthrough = []
+# Optional package access for guests through an HTTP proxy the administrator
+# runs on the bridge address (the first address of lab_cidr). See "Guest
+# package access" in docs/03-user-guide.md and vmlabd --print-squid-config.
+# guest_proxy = "http://192.0.2.1:3128"
+# URL host doctor fetches through the proxy (default: the Debian archive).
+# guest_proxy_probe = "http://deb.debian.org/debian/"
+# Switch Debian archives in Linux guests to http so the proxy can cache them.
+# guest_proxy_apt_http = true
 dry_run = false

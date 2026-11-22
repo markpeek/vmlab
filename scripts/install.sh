@@ -31,6 +31,10 @@ esac
 install -d "$destdir$prefix/share/vmlab/guest/freebsd" "$destdir$prefix/share/vmlab/guest/linux"
 install -m 0444 guest/freebsd/vmlab guest/freebsd/README.md "$destdir$prefix/share/vmlab/guest/freebsd/"
 install -m 0444 guest/linux/README.md "$destdir$prefix/share/vmlab/guest/linux/"
+install -m 0644 config/vmlab-squid-domains.txt "$destdir$prefix/etc/vmlab-squid-domains.txt.example"
+if [ ! -e "$destdir$prefix/etc/vmlab-squid-domains.txt" ]; then
+	install -m 0644 config/vmlab-squid-domains.txt "$destdir$prefix/etc/vmlab-squid-domains.txt"
+fi
 install -m 0640 "$stage/vmlab.toml" "$destdir$prefix/etc/vmlab.toml.example"
 if [ ! -e "$destdir$prefix/etc/vmlab.toml" ]; then
 	install -m 0640 "$stage/vmlab.toml" "$destdir$prefix/etc/vmlab.toml"

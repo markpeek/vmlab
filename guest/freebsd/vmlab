@@ -59,9 +59,71 @@ install_file()
 	install -m "$3" "$1" "$2" && fsync "$2" && changed=1
 }
 
+pkg_proxy_file=/usr/local/etc/pkg/repos/vmlab-proxy.conf
+
+# pkg_proxy_override: print a pkg repository override for guest_proxy. pkg
+# looks up "pkg+" URLs as SRV records, which needs DNS that lab guests lack,
+# so each such repository gets the same URL without "pkg+" and mirror_type
+# "none". Its branch and other settings stay as configured. Prints nothing
+# when no repository uses SRV.
+pkg_proxy_override()
+{
+	local f
+	for f in /etc/pkg/*.conf /usr/local/etc/pkg/repos/*.conf; do
+		[ -f "$f" ] && [ "$f" != "$pkg_proxy_file" ] && cat "$f" && echo
+	done | awk '
+		# A top-level "NAME: { ... }" block per repository; braces inside
+		# quoted strings, such as "${ABI}" in URLs, do not count.
+		/^[ \t]*(#|\/\/)/ { next }
+		{ text = text $0 " " }
+		END {
+			depth = 0; quoted = 0; prev = ""
+			for (i = 1; i <= length(text); i++) {
+				ch = substr(text, i, 1)
+				if (ch == "\"" && prev != "\\") quoted = !quoted
+				else if (!quoted && ch == "{") {
+					if (depth == 0) {
+						head = substr(text, 1, i - 1)
+						sub(/[ \t]*[:=]?[ \t]*$/, "", head)
+						name = ""
+						if (match(head, /[A-Za-z0-9_.-]+$/))
+							name = substr(head, RSTART)
+						start = i + 1
+					}
+					depth++
+				} else if (!quoted && ch == "}" && depth > 0) {
+					depth--
+					if (depth == 0 && name != "") {
+						body = " " substr(text, start, i - start)
+						if (match(body, /[ \t,{]url[ \t]*[:=][ \t]*"[^"]*"/)) {
+							u = substr(body, RSTART, RLENGTH)
+							sub(/^[^"]*"/, "", u)
+							sub(/"$/, "", u)
+							url[name] = u
+						}
+					}
+				}
+				prev = ch
+			}
+			for (name in url)
+				if (url[name] ~ /^pkg[+]https?:\/\/[A-Za-z0-9.-]+(:[0-9]+)?(\/[A-Za-z0-9_${}.:\/-]*)?$/)
+					print name " " substr(url[name], 5)
+		}' | sort | {
+		local name u first=1
+		while read -r name u; do
+			if [ "$first" = 1 ]; then
+				echo "# Written by vmlab because guest_proxy is set: pkg can't look up SRV"
+				echo "# mirrors without DNS. vmlab removes this file when guest_proxy is unset."
+				first=0
+			fi
+			printf '%s: { url: "%s", mirror_type: "none" }\n' "$name" "$u"
+		done
+	}
+}
+
 vmlab_start()
 {
-	local seed payload mnt pmnt manifest
+	local seed payload mnt pmnt manifest override
 	changed=0
 	seed=/dev/msdosfs/CIDATA
 	payload=/dev/msdosfs/VMLABPAYLD
@@ -78,6 +140,19 @@ vmlab_start()
 		install_file "$mnt/vmlab/authorized_keys" /root/.ssh/authorized_keys 0600
 	fi
 	[ -f "$mnt/vmlab/sshd_config" ] && replace_block /etc/ssh/sshd_config "$mnt/vmlab/sshd_config" first
+	if [ -f "$mnt/vmlab/pkg-proxy" ]; then
+		override=$(mktemp /tmp/vmlab-pkg.XXXXXX) || return 1
+		pkg_proxy_override > "$override"
+		if [ -s "$override" ]; then
+			install -d -m 0755 "${pkg_proxy_file%/*}"
+			install_file "$override" "$pkg_proxy_file" 0644
+		elif [ -e "$pkg_proxy_file" ]; then
+			rm -f "$pkg_proxy_file" && changed=1
+		fi
+		rm -f "$override"
+	elif [ -e "$pkg_proxy_file" ]; then
+		rm -f "$pkg_proxy_file" && changed=1
+	fi
 	umount "$mnt"
 	rmdir "$mnt"
 	[ "$changed" = 1 ] && sync

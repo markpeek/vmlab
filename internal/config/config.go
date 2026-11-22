@@ -6,11 +6,13 @@ import (
 	"errors"
 	"fmt"
 	"net/netip"
+	"net/url"
 	"os"
 	"path/filepath"
 	"regexp"
 	"runtime"
 	"slices"
+	"strconv"
 	"strings"
 
 	"github.com/pelletier/go-toml/v2"
@@ -73,7 +75,82 @@ type Config struct {
 	SocketGroup        string   `toml:"socket_group"`
 	AllowedImportRoots []string `toml:"allowed_import_roots"`
 	AllowedPassthrough []string `toml:"allowed_passthrough"`
-	DryRun             bool     `toml:"dry_run"`
+	// GuestProxy is the HTTP proxy guests use for package downloads, on the
+	// bridge address: http://GATEWAY:PORT. The administrator runs it.
+	GuestProxy string `toml:"guest_proxy,omitempty"`
+	// GuestProxyProbe is the http:// URL host doctor requests through
+	// GuestProxy.
+	GuestProxyProbe string `toml:"guest_proxy_probe,omitempty"`
+	// GuestProxyAptHTTP switches Debian archive sources in Linux guests from
+	// https to http so the proxy can cache them; apt still checks signatures.
+	GuestProxyAptHTTP bool `toml:"guest_proxy_apt_http"`
+	DryRun            bool `toml:"dry_run"`
+}
+
+// DefaultProxyProbe is fetched by host doctor when guest_proxy_probe is unset.
+const DefaultProxyProbe = "http://deb.debian.org/debian/"
+
+// Gateway is the host's address on the lab bridge: the first address of
+// lab_cidr.
+func (c Config) Gateway() (netip.Addr, error) {
+	p, e := CIDR(c.LabCIDR)
+	if e != nil {
+		return netip.Addr{}, e
+	}
+	return p.Addr().Next(), nil
+}
+
+// NoProxy lists the destinations guests reach directly rather than through
+// guest_proxy.
+func (c Config) NoProxy() string {
+	list := "localhost,127.0.0.1,::1"
+	if p, e := CIDR(c.LabCIDR); e == nil {
+		list += "," + p.String()
+	}
+	return list
+}
+
+// validateGuestProxy requires http://GATEWAY:PORT, so a typing mistake can't
+// point guests anywhere but the host's bridge address.
+func (c Config) validateGuestProxy() error {
+	if c.GuestProxy == "" {
+		if c.GuestProxyProbe != "" || c.GuestProxyAptHTTP {
+			return fmt.Errorf("guest_proxy_probe and guest_proxy_apt_http need guest_proxy")
+		}
+		return nil
+	}
+	gateway, e := c.Gateway()
+	if e != nil {
+		return e
+	}
+	u, e := url.Parse(c.GuestProxy)
+	want := fmt.Sprintf("guest_proxy must be http://%s:PORT, the bridge address", gateway)
+	if e != nil || u.Scheme != "http" || u.User != nil || (u.Path != "" && u.Path != "/") || u.RawQuery != "" || u.Fragment != "" {
+		return errors.New(want)
+	}
+	host, port := u.Hostname(), u.Port()
+	n, pe := strconv.ParseUint(port, 10, 16)
+	if host != gateway.String() || pe != nil || n == 0 {
+		return errors.New(want)
+	}
+	if c.GuestProxyProbe != "" {
+		p, e := url.Parse(c.GuestProxyProbe)
+		if e != nil || p.Scheme != "http" || p.Host == "" || p.User != nil {
+			return fmt.Errorf("guest_proxy_probe must be an http:// URL")
+		}
+	}
+	return nil
+}
+
+// ProxyURL is guest_proxy without a trailing slash, as guests are given it.
+func (c Config) ProxyURL() string { return strings.TrimSuffix(c.GuestProxy, "/") }
+
+// ProbeURL is the URL host doctor fetches through guest_proxy.
+func (c Config) ProbeURL() string {
+	if c.GuestProxyProbe != "" {
+		return c.GuestProxyProbe
+	}
+	return DefaultProxyProbe
 }
 
 func Default() Config {
@@ -296,6 +373,9 @@ func (c Config) Validate() error {
 		return e
 	}
 	if e := Interface(c.Bridge); e != nil {
+		return e
+	}
+	if e := c.validateGuestProxy(); e != nil {
 		return e
 	}
 	for _, s := range c.AllowedPassthrough {

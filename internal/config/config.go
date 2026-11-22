@@ -73,12 +73,11 @@ type Config struct {
 	SocketGroup        string   `toml:"socket_group"`
 	AllowedImportRoots []string `toml:"allowed_import_roots"`
 	AllowedPassthrough []string `toml:"allowed_passthrough"`
-	AllowedUplinks     []string `toml:"allowed_uplinks"`
 	DryRun             bool     `toml:"dry_run"`
 }
 
 func Default() Config {
-	return Config{HelperRoot: "/usr/local/libexec", SocketPath: DefaultSocket, StateRoot: "/var/db/vmlab", ZFSRoot: "zroot/vmlab", Bridge: "bridge99", LabCIDR: "192.0.2.0/24", DumpSize: defaultDumpSize, DefaultMemory: "2G", DefaultCPUs: defaultGuestCPUs, SocketGroup: "vmlab", AllowedImportRoots: []string{"/usr/obj", "/var/tmp/vmlab-imports"}, AllowedPassthrough: []string{}, AllowedUplinks: []string{}}
+	return Config{HelperRoot: "/usr/local/libexec", SocketPath: DefaultSocket, StateRoot: "/var/db/vmlab", ZFSRoot: "zroot/vmlab", Bridge: "bridge99", LabCIDR: "192.0.2.0/24", DumpSize: defaultDumpSize, DefaultMemory: "2G", DefaultCPUs: defaultGuestCPUs, SocketGroup: "vmlab", AllowedImportRoots: []string{"/usr/obj", "/var/tmp/vmlab-imports"}, AllowedPassthrough: []string{}}
 }
 func Load(path string) (Config, error) {
 	b, e := os.ReadFile(path)
@@ -88,10 +87,29 @@ func Load(path string) (Config, error) {
 	c := Default()
 	e = toml.NewDecoder(bytes.NewReader(b)).DisallowUnknownFields().Decode(&c)
 	if e != nil {
-		return c, e
+		return c, removedSettingError(b, e)
 	}
 	c.Normalize()
 	return c, c.Validate()
+}
+
+// removedSettings are keys earlier releases accepted. A file that still has
+// one fails with a message naming the fix rather than a bare unknown field.
+var removedSettings = map[string]string{
+	"allowed_uplinks": "it was never used; delete the line",
+}
+
+func removedSettingError(b []byte, cause error) error {
+	var keys map[string]any
+	if toml.Unmarshal(b, &keys) != nil {
+		return cause
+	}
+	for key, fix := range removedSettings {
+		if _, ok := keys[key]; ok {
+			return fmt.Errorf("setting %s has been removed: %s", key, fix)
+		}
+	}
+	return cause
 }
 
 // Normalize fills settings whose defaults depend on other settings, such as
@@ -279,11 +297,6 @@ func (c Config) Validate() error {
 	}
 	if e := Interface(c.Bridge); e != nil {
 		return e
-	}
-	for _, s := range c.AllowedUplinks {
-		if e := Interface(s); e != nil {
-			return e
-		}
 	}
 	for _, s := range c.AllowedPassthrough {
 		if e := PassthroughSelector(c.Hypervisor, s); e != nil {

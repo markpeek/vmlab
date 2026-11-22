@@ -80,8 +80,14 @@ func TestLoadDefaultsAndUnknownFields(t *testing.T) {
 	if e = os.WriteFile(p, []byte("typo = true\n"), 0600); e != nil {
 		t.Fatal(e)
 	}
-	if _, e = Load(p); e == nil {
-		t.Fatal("accepted unknown setting")
+	if _, e = Load(p); e == nil || strings.Contains(e.Error(), "removed") {
+		t.Fatal("accepted unknown setting", e)
+	}
+	if e = os.WriteFile(p, []byte("allowed_uplinks = []\n"), 0600); e != nil {
+		t.Fatal(e)
+	}
+	if _, e = Load(p); e == nil || !strings.Contains(e.Error(), "allowed_uplinks has been removed") || !strings.Contains(e.Error(), "delete the line") {
+		t.Fatal(e)
 	}
 }
 func FuzzName(f *testing.F) {

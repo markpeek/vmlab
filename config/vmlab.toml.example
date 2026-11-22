@@ -31,5 +31,4 @@ socket_group = "vmlab"
 allowed_import_roots = ["/usr/obj", "/var/tmp/vmlab-imports"]
 # bhyve selectors (B/S/F) or, for qemu, vfio-pci addresses (0000:03:00.0).
 allowed_passthrough = []
-allowed_uplinks = []
 dry_run = false

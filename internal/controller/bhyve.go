@@ -83,7 +83,10 @@ func (h *bhyveHost) args(v model.VM) ([]string, error) {
 	if v.MAC != "" {
 		net += ",mac=" + v.MAC
 	}
-	args := []string{"-c", fmt.Sprint(v.CPUs), "-m", v.Memory, "-H", "-P", "-D", "-s", "0,hostbridge", "-s", "2,virtio-blk," + v.Disk, "-s", "3,virtio-blk," + dump, "-s", "4,virtio-net," + net, "-s", "31,lpc", "-l", "com1," + v.ConsoleGuest(), "-l", "bootrom," + c.Config.Firmware}
+	// -u keeps the RTC in UTC. FreeBSD guests without /etc/wall_cmos_clock
+	// and Linux guests both read it as UTC; bhyve's default of local time
+	// puts their clocks off by the host's UTC offset.
+	args := []string{"-c", fmt.Sprint(v.CPUs), "-m", v.Memory, "-u", "-H", "-P", "-D", "-s", "0,hostbridge", "-s", "2,virtio-blk," + v.Disk, "-s", "3,virtio-blk," + dump, "-s", "4,virtio-net," + net, "-s", "31,lpc", "-l", "com1," + v.ConsoleGuest(), "-l", "bootrom," + c.Config.Firmware}
 	// Seed and payload disks are functions of the dump disk's slot, so the
 	// guest still enumerates the dump disk second (vtbd1).
 	if v.Seed != "" {

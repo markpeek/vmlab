@@ -3,9 +3,33 @@ package config
 import (
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 )
 
+func TestNameErrorSuggestsValidName(t *testing.T) {
+	for in, want := range map[string]string{
+		"linux-6.12.117-deb13-amd64":   "linux-6-12-117-deb13-amd64",
+		"My_VM":                        "my-vm",
+		"-vm-":                         "vm",
+		strings.Repeat("a", 47) + "-b": strings.Repeat("a", 47),
+		"...":                          "",
+	} {
+		if got := SuggestName(in); got != want {
+			t.Errorf("SuggestName(%q) = %q, want %q", in, got, want)
+		}
+		if want != "" && Name(want) != nil {
+			t.Errorf("suggestion %q is invalid", want)
+		}
+	}
+	e := Name("linux-6.12.117-deb13-amd64")
+	if e == nil || !strings.Contains(e.Error(), "lowercase letters, digits and '-'") || !strings.Contains(e.Error(), `"linux-6-12-117-deb13-amd64"`) {
+		t.Fatal(e)
+	}
+	if e = Name("..."); e == nil || strings.Contains(e.Error(), "for example") {
+		t.Fatal(e)
+	}
+}
 func TestValidation(t *testing.T) {
 	for _, s := range []string{"../vm", "VM", "vm/name", "-vm", "vm-", "", "a\x00"} {
 		if Name(s) == nil {

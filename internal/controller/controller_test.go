@@ -133,6 +133,17 @@ func TestNonDisposableDestroyNeedsConfirmation(t *testing.T) {
 		t.Fatal(e)
 	}
 }
+func TestBhyveKeepsGuestRTCInUTC(t *testing.T) {
+	dir, _, c := testController(t)
+	seed(t, c, dir)
+	for _, os := range []string{model.FreeBSD, model.Linux} {
+		v := createTest(t, c, "rtc-"+os, false, true)
+		v.GuestOSName = os
+		if args := bhyveArgs(c, v); !slices.Contains(args, "-u") {
+			t.Fatal(os, args)
+		}
+	}
+}
 func TestBhyveDebugServerIsLoopbackOnly(t *testing.T) {
 	dir, _, c := testController(t)
 	seed(t, c, dir)

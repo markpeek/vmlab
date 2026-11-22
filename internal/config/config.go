@@ -3,6 +3,7 @@ package config
 
 import (
 	"bytes"
+	"errors"
 	"fmt"
 	"net/netip"
 	"os"
@@ -140,11 +141,41 @@ var pciRE = regexp.MustCompile(`^[A-Fa-f0-9]{1,4}[/:.][A-Fa-f0-9]{1,4}[/:.][A-Fa
 var linuxPCIRE = regexp.MustCompile(`^[0-9a-f]{4}:[0-9a-f]{2}:[01][0-9a-f]\.[0-7]$`)
 var sizeRE = regexp.MustCompile(`^[1-9][0-9]*[kKmMgGtT]?$`)
 
+const maxNameLength = 48
+
+// Name accepts the names of VMs, templates and symbol sets. A VM name is
+// also a guest hostname and a ZFS dataset component.
 func Name(s string) error {
-	if len(s) > 48 || !nameRE.MatchString(s) {
-		return fmt.Errorf("invalid name %q", s)
+	if len(s) > maxNameLength || !nameRE.MatchString(s) {
+		msg := fmt.Sprintf("invalid name %q: use 1-%d lowercase letters, digits and '-', starting and ending with a letter or digit", s, maxNameLength)
+		if fixed := SuggestName(s); fixed != "" && fixed != s {
+			msg += fmt.Sprintf("; for example %q", fixed)
+		}
+		return errors.New(msg)
 	}
 	return nil
+}
+
+// SuggestName returns a valid name close to s, or "" when nothing of s is
+// usable: letters are lowercased, every other run of invalid characters
+// becomes one '-', and the result is trimmed to the length limit.
+func SuggestName(s string) string {
+	var b strings.Builder
+	dash := false
+	for _, r := range strings.ToLower(s) {
+		if r >= 'a' && r <= 'z' || r >= '0' && r <= '9' {
+			b.WriteRune(r)
+			dash = false
+		} else if !dash && b.Len() > 0 {
+			b.WriteByte('-')
+			dash = true
+		}
+	}
+	out := b.String()
+	if len(out) > maxNameLength {
+		out = out[:maxNameLength]
+	}
+	return strings.TrimRight(out, "-")
 }
 func Dataset(s string) error {
 	if !datasetRE.MatchString(s) || strings.Contains(s, "..") {

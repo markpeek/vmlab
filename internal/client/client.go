@@ -5,6 +5,7 @@ import (
 	"bufio"
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"net"
@@ -32,6 +33,9 @@ func RPC(ctx context.Context, socket string, r protocol.Request) (protocol.Respo
 	var response protocol.Response
 	conn, e := (&net.Dialer{Timeout: 10 * time.Second}).DialContext(ctx, "unix", socket)
 	if e != nil {
+		if errors.Is(e, syscall.EACCES) {
+			return response, socketPermissionError(socket, e, systemGroups{})
+		}
 		return response, e
 	}
 	defer func() { _ = conn.Close() }()

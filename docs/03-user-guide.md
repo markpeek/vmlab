@@ -136,9 +136,12 @@ default_cpus = 2
 socket_group = "vmlab"
 allowed_import_roots = ["/usr/obj", "/var/tmp/vmlab-imports"]
 allowed_passthrough = []
-allowed_uplinks = []
+# guest_proxy = "http://192.0.2.1:3128"
 dry_run = false
 ```
+
+`guest_proxy` gives guests package access through a proxy on the host; see
+[9.3 Guest package access](#93-guest-package-access).
 
 The installed sample also contains explanatory comments. Settings left
 unset default from `hypervisor`, which itself defaults to `bhyve` on FreeBSD
@@ -322,7 +325,7 @@ as the kernel's `root=` argument:
 
 ```text
 vmlab template import debian-13 \
-  /var/tmp/vmlab-imports/debian-13-genericcloud-amd64.raw \
+  /var/tmp/vmlab-imports/debian-13-generic-amd64.raw \
   --guest-os linux --root-device /dev/vda1
 ```
 
@@ -386,6 +389,10 @@ vmlab vm status test-1
 vmlab --json vm stats test-1
 ```
 
+`vm list` shows every VM with its phase, hypervisor process ID, address,
+guest OS, hypervisor, template and symbol set. Each phase is checked against
+the running process, as `vm status` does; `--json` returns the full records.
+
 `vm stats` reads cumulative, per-vCPU counters for an owned, running VM:
 kernel counters through libvmmapi on bhyve, or KVM statistics through QMP
 `query-stats` on QEMU. Each counter includes its index, description, and
@@ -397,6 +404,14 @@ Optional create settings include `--memory`, `--cpus`, `--gdb-port`,
 `--dump-method`. Linux guests also accept `--kernel-args`, space-separated
 words of letters, digits and `_.,:=/+@-` appended to the kernel command line,
 such as `"oops=panic nokaslr"`.
+
+FreeBSD guests receive the symbol set's `kernel` and `.ko` files. Its
+`.debug` files (about 600 MB for a GENERIC build) stay on the host, where
+`run analyze` and the loopback GDB stub use them; DDB and DTrace in the guest
+use the symbols and CTF built into the kernel. Add `--guest-debug` only to run
+a debugger inside the guest against the live kernel, such as
+`kgdb /boot/kernel/kernel /dev/mem`; the guest disk then needs room for the
+debug files.
 
 The dump method is fixed when the VM is created:
 
@@ -413,7 +428,7 @@ a host running the other one.
 | Action | What happens to the VM's files |
 | --- | --- |
 | `vm create` | Creates a writable template copy (file backend) or ZFS clone and a separate dump disk. With `--share-9p`, also creates a private host directory under `state_root/shares/NAME`. The template and registered symbol set remain separate. |
-| `vm start` | FreeBSD guest on bhyve: mounts the stopped guest's UFS root on the host, updates managed network, SSH, and dump settings, and copies **every file in the registered symbol set** into guest `/boot/kernel` by filename. Every other pairing: regenerates the seed and payload disks under `state_root/seeds/NAME`, which the guest applies at boot; a FreeBSD guest copies the payload kernel and modules into `/boot/kernel` and a Linux guest installs `lib/modules/RELEASE`. Either way, existing files with those names are overwritten on **every start**. On QEMU, the first start also creates the UEFI variable store `state_root/nvram/NAME.fd`. It then launches the hypervisor. Other guest disk changes, UEFI variables, and 9P share contents persist. |
+| `vm start` | FreeBSD guest on bhyve: mounts the stopped guest's UFS root on the host, updates managed network, SSH, and dump settings, and copies the registered symbol set's `kernel` and `.ko` files (and its `.debug` files only with `--guest-debug`) into guest `/boot/kernel` by filename. Without `--guest-debug`, `.debug` files of the symbol set left there by earlier releases are removed. Every other pairing: regenerates the seed and payload disks under `state_root/seeds/NAME`, which the guest applies at boot; a FreeBSD guest copies the payload kernel and modules (and `.debug` files with `--guest-debug`) into `/boot/kernel` and a Linux guest installs `lib/modules/RELEASE`. Either way, existing files with those names are overwritten on **every start**. On QEMU, the first start also creates the UEFI variable store `state_root/nvram/NAME.fd`. It then launches the hypervisor. Other guest disk changes, UEFI variables, and 9P share contents persist. |
 | Guest shutdown, reboot, or `vm stop` | Ends the running VM. The system disk, dump disk, seed disks, UEFI variables, and 9P share remain for the next start. `vm status` also records a VM that exited on its own as stopped, with its `exit_reason`. |
 | `vm destroy` | Requires a stopped VM. Removes its owned file-storage directory or ZFS dataset, including system and dump disks; its seed disks and UEFI variable store; its runtime logs and metadata; and, if enabled, recursively removes the private 9P share **and all its contents**. The template, registered symbol set, and separately collected artifacts remain. |
 
@@ -530,6 +545,92 @@ vmlab vm console test-1
 Press Ctrl-] to detach. Do not open `/dev/nmdm*`, QEMU serial sockets or
 QMP sockets directly. The broker must remain the only serial reader so bytes
 are captured exactly once. A Linux guest's kernel console is `ttyS0`.
+
+### 9.3 Guest package access
+
+Guests have no route off the lab network and no DNS. To let them install
+packages, run squid on the host, listening only on the bridge address, and
+set `guest_proxy`. squid accepts requests only from `lab_cidr`, forwards only
+to the domains in an allowlist, and caches package downloads. vmlab never
+installs, starts or changes squid, the firewall or rc.conf; it only tells
+guests where the proxy is and checks it from `host doctor`.
+
+**1. Create the bridge at boot.** vmlab otherwise creates it, with the first
+address of `lab_cidr`, only when the first VM starts, and squid can't listen
+on an address that doesn't exist yet. vmlab reuses a bridge that exists.
+
+```sh
+# FreeBSD
+sysrc cloned_interfaces+=bridge99
+sysrc ifconfig_bridge99="inet 192.0.2.1/24 up"
+service netif cloneup bridge99   # or reboot
+```
+
+On Linux, define the bridge with that address in systemd-networkd or netplan.
+
+**2. Install and configure squid.** `vmlabd --print-squid-config` prints a
+configuration that matches `bridge`, `lab_cidr` and `guest_proxy` (port 3128
+when unset). It reads its allowlist from
+`/usr/local/etc/vmlab-squid-domains.txt`, which `make install` creates with
+the Debian archive and `pkg.freebsd.org`; other common sites are listed
+commented out.
+
+```sh
+# FreeBSD
+pkg install squid
+vmlabd --print-squid-config > /usr/local/etc/squid/squid.conf
+squid -k parse            # check the configuration
+squid -z                  # create the cache directories
+sysrc squid_enable=YES
+service squid start
+
+# Linux (Debian)
+apt install squid
+vmlabd --print-squid-config > /etc/squid/squid.conf
+squid -k parse && systemctl restart squid
+```
+
+Regenerate the configuration after changing `lab_cidr` or `guest_proxy`.
+After editing the allowlist, run `squid -k reconfigure`.
+
+**3. Point vmlab at it.** In `vmlab.toml`:
+
+```toml
+guest_proxy = "http://192.0.2.1:3128"
+```
+
+It must be `http://` with the bridge address and a port. Restart vmlabd and
+run `host doctor`: its `guest-proxy` check fetches `guest_proxy_probe`
+(default `http://deb.debian.org/debian/`) through the proxy. A refusal shows
+squid's HTTP status; denied requests also appear in squid's `access.log`.
+
+**4. Start VMs again.** Guest settings are written at every start and removed
+when `guest_proxy` is unset:
+
+| Guest | Settings |
+|---|---|
+| All | sshd `SetEnv` with `http_proxy`, `https_proxy`, `no_proxy` (and upper-case forms), so every `vm ssh` session has them. Console logins don't. |
+| Linux | `/etc/apt/apt.conf.d/90vmlab-proxy`; a `proxy=` line in `/etc/dnf/dnf.conf` when it exists; `/etc/ssh/sshd_config.d/51-vmlab-proxy.conf` |
+| FreeBSD | the managed block in `/etc/ssh/sshd_config`; `/usr/local/etc/pkg/repos/vmlab-proxy.conf`, which points each repository that uses SRV mirror lookup (`pkg+https://`, which needs DNS) at the same URL over plain `https://` with `mirror_type: "none"`, keeping its branch |
+
+FreeBSD templates used with seed provisioning (FreeBSD guests on QEMU) need
+the current `vmlab` rc.d hook for the pkg override; see
+`guest/freebsd/README.md`.
+
+Then, for example:
+
+```text
+vmlab vm ssh test-1 -- apt-get update
+vmlab vm ssh test-1 -- apt-get install -y kdump-tools
+vmlab vm ssh fbsd-1 -- pkg install -y gdb
+```
+
+**Caching.** squid caches plain-HTTP downloads. HTTPS is tunnelled, so it is
+filtered by host name but not cached. Debian cloud images fetch over
+`https://`; `guest_proxy_apt_http = true` switches `deb.debian.org` and
+`security.debian.org` to `http://` in Linux guests so packages are cached.
+apt still checks the archive signatures. The switch isn't undone when the
+setting is turned off. pkg fetches over HTTPS and is not cached.
 
 ## 10. Run a controlled panic test
 
@@ -794,6 +895,27 @@ source (Linux) or the `vmlab` rc.d hook enabled (FreeBSD).
 Confirm the daemon configuration points to the expected public key, restart
 the daemon, and restart the VM so preparation can inject the key and
 key-only root SSH policy. Pass the matching private key with `-i`.
+
+### The control socket says permission denied
+
+The socket belongs to the `socket_group` (default `vmlab`). The client
+explains which case applies:
+
+- You were added to the group after this login session began. Log in again,
+  or run `newgrp vmlab` in the shell that runs `vmlab`.
+- You are not in the group. An administrator adds you with
+  `pw groupmod vmlab -m USER` (FreeBSD) or `usermod -aG vmlab USER` (Linux),
+  and then you log in again.
+
+### A guest clock is off by the host's UTC offset
+
+bhyve runs every guest with its RTC in UTC (`-u`), which FreeBSD guests
+without `/etc/wall_cmos_clock` and Linux guests expect. Releases before this
+change used bhyve's default of local time, so a VM started by one is off by
+the host's offset. Stopping and starting it again fixes the clock, which
+then jumps forward or back by that offset. A FreeBSD template that contains
+`/etc/wall_cmos_clock` now runs off by the offset instead; remove that file
+from the template. QEMU guests already used a UTC RTC and are unaffected.
 
 ### Console output is garbled or duplicated
 

@@ -137,6 +137,14 @@ validated values only.
 ### Network
 
 - The lab bridge is host-only. vmlab adds no NAT, DHCP or routes.
+- With `guest_proxy` set, guests are told to use an HTTP proxy that the
+  administrator runs on the bridge address (squid, from
+  `vmlabd --print-squid-config`). The proxy is the only way off the lab
+  network. Its source ACL and domain allowlist are the administrator's
+  policy: a guest can fetch anything from an allowed domain, so keep the list
+  short. HTTPS is tunnelled, so squid sees host names but not content. vmlab
+  validates that `guest_proxy` names the bridge address, and never installs
+  or configures the proxy.
 - Guests can reach any host service that listens on the bridge address or on
   all interfaces. vmlab does not firewall the bridge.
 - On Linux, `host doctor` reports when `ip_forward` or
@@ -169,7 +177,8 @@ In priority order:
    is not implemented.
 2. **No guest-to-host filtering on the lab bridge.** Restrict traffic with pf
    or nftables so the host initiates SSH to guests and guests cannot reach
-   host services.
+   host services. With `guest_proxy`, allow guests to reach only the proxy
+   port on the bridge address.
 3. **Unbounded reassembly output.** A hostile flattened kdump can request large
    offsets and create a large sparse file. Cap the output at the dump disk or
    guest memory size.

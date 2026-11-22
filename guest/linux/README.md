@@ -6,20 +6,43 @@ edits a Linux root file system.
 ## Template requirements
 
 - An amd64 UEFI disk image with cloud-init's NoCloud data source enabled.
-  Distribution "generic cloud" images, such as Debian `genericcloud`, Ubuntu
-  cloud images and Fedora Cloud, work as shipped.
+  Distribution cloud images, such as Debian's, Ubuntu cloud images and Fedora
+  Cloud, boot as shipped. Pick the flavour by the features the guest needs;
+  see [Image flavours](#image-flavours).
 - `openssh-server`.
 - The root file system named by `--root-device` at import. For QEMU direct
   kernel boot this is the `root=` argument, such as `/dev/vda1` or
   `LABEL=rootfs`.
-- For `--dump-method kdump`: `kdump-tools` (Debian/Ubuntu) or `kexec-tools`
-  (Fedora), installed in advance, because lab guests have no internet access.
+- For `--dump-method kdump`, the default on bhyve: `kdump-tools`
+  (Debian/Ubuntu) or `kexec-tools` (Fedora), installed in the image in
+  advance, or through the package proxy (`guest_proxy`, see "Guest package
+  access" in `docs/03-user-guide.md`), because lab guests have no other
+  network access. Debian's cloud images don't include `kdump-tools`; without
+  it a panic leaves no dump.
 - For guests on bhyve: GRUB with `update-grub` and `grub-set-default`
   (Debian/Ubuntu) or `grubby` (Fedora), to make the delivered kernel the
   default before the provisioning reboot.
 
+### Image flavours
+
+A VM boots its symbol set's kernel rather than the template's own (on bhyve,
+once the bundle names its release through `lib/modules/RELEASE` or a
+`release` file). What `--share-9p` needs is therefore a delivered kernel built with
+`CONFIG_9P_FS` and `CONFIG_NET_9P_VIRTIO`. The image flavour matters because
+a bundle is usually made from the same distribution kernel package as the
+image:
+
+| Debian flavour | Kernel package | 9P | Notes |
+|---|---|---|---|
+| `generic` (`debian-13-generic-amd64.raw`) | `linux-image-amd64` | built | Recommended. Make the bundle from `linux-image-amd64` and its `-dbg` package. |
+| `genericcloud` | `linux-image-cloud-amd64` | not built | A bundle made from this kernel can't use `--share-9p`. |
+
+Pair a kernel with an image of the same distribution release, so its modules
+match the image's userland. Ubuntu and Fedora flavours have not been checked
+yet.
+
 ```sh
-vmlab template import debian /var/tmp/vmlab-imports/debian-13-genericcloud-amd64.raw \
+vmlab template import debian /var/tmp/vmlab-imports/debian-13-generic-amd64.raw \
     --guest-os linux --root-device /dev/vda1
 ```
 
@@ -34,7 +57,10 @@ vmlab symbols register mykernel "$PWD" --guest-os linux --kind host-build
 ```
 
 The symbol set keeps `bzImage`, `vmlinux` (with debug info), `System.map`,
-`.config` and `lib/modules/RELEASE`. A `--kind bundle` directory holds the
+`.config` and `lib/modules/RELEASE`. Modules are taken from the bundle: at
+every boot the guest installs `lib/modules/RELEASE` from the payload disk and
+runs `depmod -a RELEASE`, so a module tree without `modules.dep` (as unpacked
+from a distribution `.deb`) works as is. A `--kind bundle` directory holds the
 same files at its top level (`bzImage` or `vmlinuz`, `vmlinux`, and
 optionally `System.map`, `config`, `initrd`, `release` and `lib/modules`).
 
@@ -52,9 +78,11 @@ a static address matched by MAC. Its `bootcmd` then runs
 1. for kdump, formats the dump disk (`/dev/disk/by-id/virtio-vmlab-dump`)
    as ext4 the first time, mounts it at `/var/crash` and points
    kdump-tools or kexec-tools there;
-2. installs `lib/modules/RELEASE` from the payload disk (label `VMLABPAYLD`)
+2. writes or removes the proxy settings for apt, dnf and SSH sessions,
+   following `guest_proxy`;
+3. installs `lib/modules/RELEASE` from the payload disk (label `VMLABPAYLD`)
    and runs `depmod`;
-3. on bhyve, if it is not already running the delivered kernel:
+4. on bhyve, if it is not already running the delivered kernel:
    - installs it as `/boot/vmlinuz-RELEASE`;
    - builds an initrd with update-initramfs or dracut when none is
      delivered;

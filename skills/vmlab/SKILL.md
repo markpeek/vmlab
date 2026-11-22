@@ -23,7 +23,8 @@ the same on every host and guest.
      installed.
 
    Plan with them; do not discover limits by trial.
-2. Inspect `template list` and `symbols list`. Each record has a `guest_os`
+2. Inspect `template list`, `symbols list` and `vm list` (existing VMs and
+   their phases). Each record has a `guest_os`
    (absent means `freebsd`). A template and symbol set must have the same
    guest OS. Register missing inputs only from an administrator-approved
    import root.
@@ -77,6 +78,11 @@ reasons. When diagnosing a panic, read
 - Treat a failed or unknown state transition as evidence to inspect, not a
   reason to improvise a privileged repair.
 - Never destroy a non-disposable VM without explicit user approval.
+- Guests can install packages only when `host doctor` reports a passing
+  `guest-proxy` check; their SSH sessions then have the proxy variables, and
+  apt, dnf and pkg are already configured. Without it, tell the user packages
+  must be built into the template or pushed in. Never try to give a guest
+  network access another way (routes, NAT, DNS, SSH forwarding).
 - Never enable passthrough unless the exact device is already allowlisted by
   the administrator. Use `B/S/F` selectors on bhyve and `DDDD:BB:SS.F`
   addresses on QEMU. Passthrough also requires host boot-time reservation or

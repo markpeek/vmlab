@@ -10,7 +10,11 @@ administrator-configured storage root (file directory or ZFS dataset). Require
 vmlab --json host doctor
 vmlab --json template list
 vmlab --json symbols list
+vmlab --json vm list
 ```
+
+`vm list` returns every VM record, each refreshed like `vm status`, so
+`phase` and `pid` reflect the hypervisor process.
 
 `host doctor` returns `data.checks` (name, ok, detail) and
 `data.capabilities`:
@@ -130,11 +134,15 @@ These commands require `ssh_authorized_key` in the daemon configuration. They
 run `ssh` or `scp` as the unprivileged client and never give the private key to
 the controller.
 
+`--guest-debug` (FreeBSD only) also installs the symbol set's `.debug` files
+in the guest's `/boot/kernel`. Leave it off: `run analyze` reads them on the
+host. Use it only for a debugger running inside the guest.
+
 ## Crash workflow
 
 ```text
 vmlab --json run start NAME --template TEMPLATE --symbols SYMBOLS \
-  [--dump-method METHOD] [--kernel-args ARGS]
+  [--dump-method METHOD] [--kernel-args ARGS] [--guest-debug]
 vmlab --json run status NAME
 vmlab --json run collect NAME
 vmlab --json run analyze NAME [--module /approved/path/driver.ko]...

@@ -156,7 +156,7 @@ vmlab vm console repro-1
 Linux guests use a cloud-init image and a kernel build tree:
 
 ```sh
-vmlab template import debian /approved/debian-genericcloud.raw \
+vmlab template import debian /approved/debian-generic.raw \
   --guest-os linux --root-device /dev/vda1
 vmlab symbols register linux-debug /approved/linux --guest-os linux --kind host-build
 vmlab run start repro-2 --template debian --symbols linux-debug

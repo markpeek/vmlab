@@ -126,7 +126,8 @@ func (c *Controller) writeSeeds(v model.VM) (model.VM, error) {
 }
 
 // payloadFiles selects what the guest installs. FreeBSD guests receive the
-// kernel and modules for /boot/kernel; Linux guests receive their modules,
+// kernel and modules for /boot/kernel, and their .debug files only with
+// GuestDebug; Linux guests receive their modules,
 // and on bhyve, which cannot boot a kernel directly, the kernel to install.
 // Linux module trees contain names that differ only in case, such as
 // xt_dscp.ko and xt_DSCP.ko, which FAT cannot hold, so they travel as one
@@ -138,7 +139,7 @@ func (c *Controller) payloadFiles(v model.VM, s model.SymbolSet, files []symbolF
 		base := path.Base(f.rel)
 		switch v.GuestOS() {
 		case model.FreeBSD:
-			if base == "kernel" || strings.HasSuffix(base, ".ko") {
+			if base == "kernel" || strings.HasSuffix(base, ".ko") || (v.GuestDebug && strings.HasSuffix(base, ".debug")) {
 				out = append(out, fat.File{Path: "boot/kernel/" + base, Source: f.abs})
 			}
 		case model.Linux:

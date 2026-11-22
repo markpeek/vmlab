@@ -39,6 +39,9 @@ type Request struct {
 	KernelArgs string `json:"kernel_args,omitempty"`
 	// DumpMethod selects how a guest crash is captured.
 	DumpMethod string `json:"dump_method,omitempty"`
+	// GuestDebug also installs the symbol set's .debug files in a FreeBSD
+	// guest's /boot/kernel, for debugging inside the guest.
+	GuestDebug bool `json:"guest_debug,omitempty"`
 }
 
 var Operations = []string{"host_init", "host_doctor", "template_import", "template_list", "template_remove", "symbols_register", "symbols_list", "vm_create", "vm_list", "vm_start", "vm_status", "vm_stats", "vm_stop", "vm_reset", "vm_destroy", "vm_console", "vm_logs", "run_start", "run_status", "run_collect", "run_analyze", "run_clean"}

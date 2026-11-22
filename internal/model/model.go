@@ -140,6 +140,9 @@ type VM struct {
 	// GuestState is the hypervisor's view of a running guest, such as
 	// "guest-panicked" for a QEMU guest paused by pvpanic.
 	GuestState string `json:"guest_state,omitempty"`
+	// GuestDebug installs the symbol set's .debug files in the guest too.
+	// Without it they stay on the host, where kgdb reads them.
+	GuestDebug bool `json:"guest_debug,omitempty"`
 }
 
 func (v VM) ConsoleHost() string  { return consoleDevice(v.ConsoleUnit, "B") }

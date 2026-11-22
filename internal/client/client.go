@@ -122,6 +122,7 @@ func Command() *cobra.Command {
 			_ = cmd.MarkFlagRequired("symbols")
 			f.StringVar(&r.KernelArgs, "kernel-args", "", "Extra Linux kernel arguments for direct kernel boot")
 			f.StringVar(&r.DumpMethod, "dump-method", "", "Crash capture: dump-disk, guest-memory or kdump (default for the guest and host)")
+			f.BoolVar(&r.GuestDebug, "guest-debug", false, "Also install the symbol set's .debug files in the guest's /boot/kernel (FreeBSD), for debugging inside the guest")
 			if operation == "vm_create" {
 				f.StringVar(&memory, "memory", "", "Guest memory")
 				f.Uint16Var(&cpus, "cpus", 0, "vCPU count")

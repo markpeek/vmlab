@@ -184,7 +184,7 @@ func (c *Controller) dispatch(r protocol.Request) (any, string, error) {
 		v, e := c.logs(r.Name, r.Lines)
 		return v, "VM logs", e
 	case "run_start":
-		r = protocol.Request{Name: r.Name, Template: r.Template, Symbols: r.Symbols, KernelArgs: r.KernelArgs, DumpMethod: r.DumpMethod, Disposable: true}
+		r = protocol.Request{Name: r.Name, Template: r.Template, Symbols: r.Symbols, KernelArgs: r.KernelArgs, DumpMethod: r.DumpMethod, GuestDebug: r.GuestDebug, Disposable: true}
 		if _, e := c.create(r); e != nil {
 			return nil, "", e
 		}
@@ -408,7 +408,7 @@ func (c *Controller) create(r protocol.Request) (v model.VM, err error) {
 		}
 	}()
 	v = model.VM{Record: model.NewRecord(), Name: r.Name, Template: r.Template, Symbols: r.Symbols, StorageBackend: v.StorageBackend, Dataset: v.Dataset, Disk: v.Disk, DumpDataset: v.DumpDataset, DumpDevice: v.DumpDevice, Memory: mem, CPUs: cpus, ConsoleUnit: unit, Tap: fmt.Sprintf("tap%d", tap), Address: address, Disposable: r.Disposable, Passthrough: append([]string{}, r.Passthrough...), Share9P: r.Share9P, GDBPort: r.GDBPort, Phase: model.Created, CreatedAt: c.now(),
-		GuestOSName: guest.os, HypervisorName: c.host.name(), ProvisionMode: guest.provisioning, MAC: macFor(tap), KernelArgs: r.KernelArgs, DumpMethod: guest.dumpMethod, RootDevice: t.RootDevice}
+		GuestOSName: guest.os, HypervisorName: c.host.name(), ProvisionMode: guest.provisioning, MAC: macFor(tap), KernelArgs: r.KernelArgs, DumpMethod: guest.dumpMethod, RootDevice: t.RootDevice, GuestDebug: r.GuestDebug}
 	if r.Share9P {
 		if e = os.MkdirAll(c.share(r.Name), 0700); e != nil {
 			return v, e

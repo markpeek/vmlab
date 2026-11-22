@@ -56,6 +56,9 @@ func (c *Controller) guestSettings(r protocol.Request, t model.Template, s model
 	if r.KernelArgs != "" && g.os != model.Linux {
 		return g, fmt.Errorf("kernel arguments apply only to Linux guests")
 	}
+	if r.GuestDebug && g.os != model.FreeBSD {
+		return g, fmt.Errorf("--guest-debug applies only to FreeBSD guests; a Linux guest's debug information is vmlinux, which stays on the host")
+	}
 	if g.os == model.Linux && t.RootDevice == "" {
 		return g, fmt.Errorf("template %s is a Linux guest without a root device; import it with --root-device", t.Name)
 	}
@@ -88,6 +91,9 @@ func validateGuest(v model.VM) error {
 	case model.ProvisionSeed:
 	default:
 		return fmt.Errorf("invalid provisioning %q", v.Provisioning())
+	}
+	if v.GuestDebug && v.GuestOS() != model.FreeBSD {
+		return fmt.Errorf("guest debug files apply only to FreeBSD guests")
 	}
 	if v.MAC != "" && !macRE.MatchString(v.MAC) {
 		return fmt.Errorf("invalid MAC address")
@@ -204,6 +210,14 @@ func (c *Controller) configureGuest(v model.VM, symbols model.SymbolSet, path st
 	for _, file := range symbols.Files {
 		if !filepath.IsLocal(file.Path) {
 			return fmt.Errorf("unsafe symbol path")
+		}
+		// Debug files stay on the host, where kgdb reads them, unless the VM
+		// asked for them. Copies from earlier starts are removed.
+		if strings.HasSuffix(file.Path, ".debug") && !v.GuestDebug {
+			if e := root.Remove("boot/kernel/" + filepath.Base(file.Path)); e != nil && !os.IsNotExist(e) {
+				return e
+			}
+			continue
 		}
 		source := filepath.Join(symbols.StoredAt, file.Path)
 		hash, e := hashFile(source)

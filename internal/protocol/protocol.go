@@ -42,9 +42,12 @@ type Request struct {
 	// GuestDebug also installs the symbol set's .debug files in a FreeBSD
 	// guest's /boot/kernel, for debugging inside the guest.
 	GuestDebug bool `json:"guest_debug,omitempty"`
+	// TPM selects a VM's TPM at creation ("swtpm" or "none"; empty takes
+	// the template's) or a template's default at import.
+	TPM string `json:"tpm,omitempty"`
 }
 
-var Operations = []string{"host_init", "host_doctor", "template_import", "template_list", "template_remove", "symbols_register", "symbols_list", "vm_create", "vm_list", "vm_start", "vm_status", "vm_stats", "vm_stop", "vm_reset", "vm_destroy", "vm_console", "vm_logs", "run_start", "run_status", "run_collect", "run_analyze", "run_clean"}
+var Operations = []string{"host_init", "host_doctor", "template_import", "template_list", "template_remove", "symbols_register", "symbols_list", "vm_create", "vm_list", "vm_start", "vm_status", "vm_stats", "vm_stop", "vm_reset", "vm_destroy", "vm_console", "vm_logs", "vm_tpm_reset", "run_start", "run_status", "run_collect", "run_analyze", "run_clean"}
 
 func (r Request) Validate() error {
 	if r.Version != Version {
@@ -106,6 +109,8 @@ type Capabilities struct {
 	DumpMethods []string `json:"dump_methods"`
 	Analyzers   []string `json:"analyzers"`
 	GDBStub     bool     `json:"gdb_stub"`
+	// TPM lists the TPM types VMs can be created with.
+	TPM []string `json:"tpm"`
 }
 
 // Doctor is the data of a host_doctor response.

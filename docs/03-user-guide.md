@@ -20,6 +20,8 @@ On either host you need:
 - The analyzer for each guest OS you will debug: `kgdb` suitable for the
   FreeBSD guest kernel, or `crash` for Linux guests. A host without one can
   still collect dumps for offline analysis.
+- Optionally `swtpm` 0.10 or later (FreeBSD package `swtpm`, Debian
+  `swtpm`), only for VMs with a TPM (section 8.3).
 
 A FreeBSD host additionally needs:
 
@@ -154,9 +156,11 @@ and `qemu` on Linux:
 | `qemu_binary` | not allowed | `/usr/bin/qemu-system-x86_64` |
 | `kgdb` | `/usr/local/bin/kgdb` | `/usr/local/bin/kgdb` |
 | `crash` | `/usr/bin/crash` | `/usr/bin/crash` |
+| `swtpm` | `/usr/local/bin/swtpm` | `/usr/bin/swtpm` |
 
 `qemu_binary` must be `/usr/bin/qemu-system-x86_64`,
-`/usr/local/bin/qemu-system-x86_64` or `/usr/libexec/qemu-kvm`.
+`/usr/local/bin/qemu-system-x86_64` or `/usr/libexec/qemu-kvm`. `swtpm`
+must be `/usr/local/bin/swtpm` or `/usr/bin/swtpm`.
 `allowed_passthrough` holds bhyve `B/S/F` selectors or, for QEMU, vfio-pci
 addresses such as `0000:03:00.0`.
 
@@ -413,6 +417,8 @@ a debugger inside the guest against the live kernel, such as
 `kgdb /boot/kernel/kernel /dev/mem`; the guest disk then needs room for the
 debug files.
 
+`--tpm swtpm` gives the VM a TPM 2.0 (section 8.3).
+
 The dump method is fixed when the VM is created:
 
 | Guest | bhyve | QEMU |
@@ -428,9 +434,9 @@ a host running the other one.
 | Action | What happens to the VM's files |
 | --- | --- |
 | `vm create` | Creates a writable template copy (file backend) or ZFS clone and a separate dump disk. With `--share-9p`, also creates a private host directory under `state_root/shares/NAME`. The template and registered symbol set remain separate. |
-| `vm start` | FreeBSD guest on bhyve: mounts the stopped guest's UFS root on the host, updates managed network, SSH, and dump settings, and copies the registered symbol set's `kernel` and `.ko` files (and its `.debug` files only with `--guest-debug`) into guest `/boot/kernel` by filename. Without `--guest-debug`, `.debug` files of the symbol set left there by earlier releases are removed. Every other pairing: regenerates the seed and payload disks under `state_root/seeds/NAME`, which the guest applies at boot; a FreeBSD guest copies the payload kernel and modules (and `.debug` files with `--guest-debug`) into `/boot/kernel` and a Linux guest installs `lib/modules/RELEASE`. Either way, existing files with those names are overwritten on **every start**. On QEMU, the first start also creates the UEFI variable store `state_root/nvram/NAME.fd`. It then launches the hypervisor. Other guest disk changes, UEFI variables, and 9P share contents persist. |
+| `vm start` | FreeBSD guest on bhyve: mounts the stopped guest's UFS root on the host, updates managed network, SSH, and dump settings, and copies the registered symbol set's `kernel` and `.ko` files (and its `.debug` files only with `--guest-debug`) into guest `/boot/kernel` by filename. Without `--guest-debug`, `.debug` files of the symbol set left there by earlier releases are removed. Every other pairing: regenerates the seed and payload disks under `state_root/seeds/NAME`, which the guest applies at boot; a FreeBSD guest copies the payload kernel and modules (and `.debug` files with `--guest-debug`) into `/boot/kernel` and a Linux guest installs `lib/modules/RELEASE`. Either way, existing files with those names are overwritten on **every start**. On QEMU, the first start also creates the UEFI variable store `state_root/nvram/NAME.fd`. It then launches the hypervisor. Other guest disk changes, UEFI variables, TPM state, and 9P share contents persist. |
 | Guest shutdown, reboot, or `vm stop` | Ends the running VM. The system disk, dump disk, seed disks, UEFI variables, and 9P share remain for the next start. `vm status` also records a VM that exited on its own as stopped, with its `exit_reason`. |
-| `vm destroy` | Requires a stopped VM. Removes its owned file-storage directory or ZFS dataset, including system and dump disks; its seed disks and UEFI variable store; its runtime logs and metadata; and, if enabled, recursively removes the private 9P share **and all its contents**. The template, registered symbol set, and separately collected artifacts remain. |
+| `vm destroy` | Requires a stopped VM. Removes its owned file-storage directory or ZFS dataset, including system and dump disks; its seed disks and UEFI variable store; its TPM state; its runtime logs and metadata; and, if enabled, recursively removes the private 9P share **and all its contents**. The template, registered symbol set, and separately collected artifacts remain. |
 
 `--disposable` allows `vm destroy` without `--confirm`; it does not schedule
 automatic cleanup. A non-disposable VM needs `vm destroy NAME --confirm`.
@@ -484,7 +490,8 @@ collect first.
 
 `vm status` reports `exit_reason` after the VM stops: `poweroff`, `reboot`,
 `halt`, `crash` (bhyve triple fault), `panic` (QEMU pvpanic), `forced`,
-`signal`, `suspend` or `error`, with the raw `exit_status`. A guest reboot,
+`signal`, `suspend`, `tpm-exited` (the VM's swtpm didn't start, or ended first) or `error`,
+with the raw `exit_status`. A guest reboot,
 including one after a panic, ends the VM on both hypervisors.
 
 Destroy a stopped disposable VM:
@@ -492,6 +499,64 @@ Destroy a stopped disposable VM:
 ```text
 vmlab vm destroy test-1
 ```
+
+### 8.3 A TPM for the guest
+
+`vm create NAME --tpm swtpm` (or `run start --tpm swtpm`) gives the VM a TPM
+2.0 backed by `swtpm`, a software TPM. A template can make it the default
+with `template import ... --tpm swtpm`; `--tpm none` then declines it for one
+VM. The choice is stored with the VM.
+
+| | bhyve | QEMU |
+|---|---|---|
+| Guest device | TPM 2.0 CRB on the LPC bridge, with an ACPI `TPM2` table (`-l tpm,swtpm,SOCKET`) | `tpm-crb`, through swtpm's control channel |
+| Firmware | `edk2-bhyve` includes the TCG2 measured-boot drivers | OVMF built with TPM 2 support (Debian's is) |
+
+How it behaves:
+
+- **Identity persists.** The TPM's state (endorsement key, NV indexes, owner
+  hierarchy) is in `state_root/tpm/NAME`, mode 0700, kept across starts,
+  stops and guest reboots and removed by `vm destroy`. Every VM starts with
+  an empty state of its own: templates never carry one, so two VMs never
+  share an endorsement key.
+- **PCRs reset at every boot.** `vmlab-supervise` starts a new swtpm before
+  each hypervisor run and stops it, saving its state, when the hypervisor
+  exits. A guest reboot ends the VM on both hypervisors, so each boot sees a
+  freshly reset TPM, as after a platform reset. A provisioning reboot gets a
+  new swtpm too.
+- **A failed TPM is reported.** If swtpm doesn't start, `vm start` fails with
+  its log and `exit_reason` is `tpm-exited`. If it ends while the guest runs,
+  bhyve exits at the guest's next TPM command. `vm status` then reports
+  `exit_reason: "tpm-exited"`, and, while the hypervisor still runs,
+  `tpm_device.exited: true`.
+- **Crash capture is unaffected.** swtpm keeps running while the guest sits
+  in DDB, under GDB or paused after a panic.
+
+`vm status` reports the TPM as `tpm_device`: its state directory, socket,
+log and swtpm PID. `vm logs` includes the swtpm log as `tpm`, and
+`run collect` copies it into the artifacts as `swtpm.log`. The state itself
+is not collected: it holds the VM's keys.
+
+To return a stopped VM's TPM to its manufactured state, for example to test
+first-boot provisioning, run:
+
+```text
+vmlab vm tpm reset NAME [--confirm]
+```
+
+A non-disposable VM needs `--confirm`. The next start creates a new
+endorsement key and empty NV storage.
+
+`host doctor` reports swtpm's version. Its check fails only when swtpm is
+missing and a VM or template asks for a TPM; such a VM refuses to start
+rather than start without its TPM. vmlab never passes the host's own TPM
+(`/dev/tpm0`) to a guest.
+
+In the guest, FreeBSD needs `device tpm` in the kernel, which amd64 `GENERIC`
+has on 15, or `tpm_load="YES"` in `/boot/loader.conf`, for `/dev/tpm0`;
+`security/tpm2-tools` reads it.
+Linux kernels with `CONFIG_TCG_CRB` find it as `/dev/tpm0` and
+`/dev/tpmrm0`.
 
 ## 9. Use the hybrid access channels
 

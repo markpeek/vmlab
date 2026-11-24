@@ -63,6 +63,9 @@ type Template struct {
 	GuestOSName    string `json:"guest_os,omitempty"`
 	// RootDevice is the Linux root= argument for direct kernel boot.
 	RootDevice string `json:"root_device,omitempty"`
+	// TPM is the TPM VMs created from this template get unless they ask
+	// for none: TPMSwtpm or empty.
+	TPM string `json:"tpm,omitempty"`
 }
 
 func (t Template) GuestOS() string { return osOrDefault(t.GuestOSName) }
@@ -143,6 +146,26 @@ type VM struct {
 	// GuestDebug installs the symbol set's .debug files in the guest too.
 	// Without it they stay on the host, where kgdb reads them.
 	GuestDebug bool `json:"guest_debug,omitempty"`
+	// TPM is the VM's TPM 2.0: TPMSwtpm or empty for none. Its state
+	// persists across starts and is destroyed with the VM.
+	TPM string `json:"tpm,omitempty"`
+	// TPMDevice describes the TPM's files and process. It is reported by
+	// status and never trusted from a stored record.
+	TPMDevice *TPMDevice `json:"tpm_device,omitempty"`
+}
+
+// TPM types. A swtpm TPM is a software TPM process per VM run.
+const TPMSwtpm = "swtpm"
+
+// TPMDevice is the reported state of a VM's TPM.
+type TPMDevice struct {
+	Type     string  `json:"type"`
+	StateDir string  `json:"state_dir"`
+	Socket   string  `json:"socket"`
+	Log      string  `json:"log"`
+	PID      *uint32 `json:"pid"`
+	// Exited is set when the TPM process ended while the hypervisor ran.
+	Exited bool `json:"exited,omitempty"`
 }
 
 func (v VM) ConsoleHost() string  { return consoleDevice(v.ConsoleUnit, "B") }
@@ -190,6 +213,9 @@ const (
 	ExitSignal   = "signal"
 	ExitSuspend  = "suspend"
 	ExitError    = "error"
+	// ExitTPM means the VM's TPM process didn't start, or ended first; bhyve
+	// exits with an error at the guest's next TPM command.
+	ExitTPM = "tpm-exited"
 )
 
 // BhyveExitReason maps bhyve(8) exit statuses to portable reasons.

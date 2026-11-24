@@ -1,0 +1,168 @@
+package supervisor
+
+import (
+	"context"
+	"net"
+	"os"
+	"os/signal"
+	"path/filepath"
+	"slices"
+	"strings"
+	"syscall"
+	"testing"
+	"time"
+
+	"vmlab/internal/model"
+	"vmlab/internal/store"
+)
+
+// TestMain lets the test binary stand in for swtpm: it listens on the
+// --server or --ctrl socket, writes its PID file, and exits on SIGTERM, or
+// after FAKE_SWTPM_EXIT_AFTER.
+func TestMain(m *testing.M) {
+	if mode := os.Getenv("FAKE_HYPERVISOR"); mode != "" {
+		if e := fakeHypervisor(mode, os.Args[1]); e != nil {
+			_, _ = os.Stderr.WriteString(e.Error() + "\n")
+			os.Exit(1)
+		}
+		os.Exit(0)
+	}
+	if os.Getenv("FAKE_SWTPM") == "" {
+		os.Exit(m.Run())
+	}
+	args := os.Args[1:]
+	value := func(flag, prefix string) string {
+		i := slices.Index(args, flag)
+		if i < 0 || i+1 >= len(args) {
+			return ""
+		}
+		for _, part := range strings.Split(args[i+1], ",") {
+			if strings.HasPrefix(part, prefix) {
+				return strings.TrimPrefix(part, prefix)
+			}
+		}
+		return ""
+	}
+	socket := value("--server", "path=") + value("--ctrl", "path=")
+	l, e := net.Listen("unix", socket)
+	if e != nil {
+		os.Exit(3)
+	}
+	_ = os.WriteFile(value("--pid", "file="), []byte("1\n"), 0600)
+	go func() {
+		for {
+			conn, e := l.Accept()
+			if e != nil {
+				return
+			}
+			_ = conn.Close()
+		}
+	}()
+	term := make(chan os.Signal, 1)
+	signal.Notify(term, syscall.SIGTERM)
+	after, _ := time.ParseDuration(os.Getenv("FAKE_SWTPM_EXIT_AFTER"))
+	if after == 0 {
+		after = time.Hour
+	}
+	select {
+	case <-term:
+		_ = os.WriteFile(filepath.Join(value("--tpmstate", "dir="), "saved"), nil, 0600)
+		os.Exit(0)
+	case <-time.After(after):
+		os.Exit(1)
+	}
+}
+
+func fakeTPM(t *testing.T) TPM {
+	t.Helper()
+	self, e := os.Executable()
+	if e != nil {
+		t.Fatal(e)
+	}
+	// UNIX socket paths are short; t.TempDir can exceed the limit.
+	dir, e := os.MkdirTemp("/tmp", "vmlab-tpm-")
+	if e != nil {
+		t.Fatal(e)
+	}
+	t.Cleanup(func() { _ = os.RemoveAll(dir) })
+	t.Setenv("FAKE_SWTPM", "1")
+	state := filepath.Join(dir, "state")
+	if e = os.Mkdir(state, 0700); e != nil {
+		t.Fatal(e)
+	}
+	return TPM{Program: self, State: state, Socket: filepath.Join(dir, "s"), Log: filepath.Join(dir, "log"), PIDFile: filepath.Join(dir, "pid"), ExitedMarker: filepath.Join(dir, "exited")}
+}
+
+func TestTPMArguments(t *testing.T) {
+	tpm := TPM{Program: "/usr/local/bin/swtpm", State: "/s", Socket: "/r/sock", Log: "/r/log", PIDFile: "/r/pid"}
+	if got := strings.Join(tpm.Arguments(), " "); got != "socket --tpm2 --tpmstate dir=/s --log file=/r/log --pid file=/r/pid --server type=unixio,path=/r/sock --flags not-need-init" {
+		t.Fatal(got)
+	}
+	tpm.Control = true
+	if got := strings.Join(tpm.Arguments(), " "); got != "socket --tpm2 --tpmstate dir=/s --log file=/r/log --pid file=/r/pid --ctrl type=unixio,path=/r/sock" {
+		t.Fatal(got)
+	}
+	tpm.ExitedMarker = "/r/exited"
+	tpm.Program = "/bin/sh"
+	if _, e := Run(Options{Status: "/x/exit.json", TPM: &tpm, Command: []string{BhyveProgram}}); e == nil || !strings.Contains(e.Error(), "only runs swtpm") {
+		t.Fatal(e)
+	}
+	tpm.Program, tpm.Socket = "/usr/local/bin/swtpm", "/r/a,b"
+	if _, e := Run(Options{Status: "/x/exit.json", TPM: &tpm, Command: []string{BhyveProgram}}); e == nil || !strings.Contains(e.Error(), "commas") {
+		t.Fatal(e)
+	}
+}
+
+// The TPM listens before the hypervisor starts and is stopped, saving its
+// state, when the hypervisor exits.
+func TestTPMRunsAroundHypervisor(t *testing.T) {
+	tpm := fakeTPM(t)
+	status := filepath.Join(t.TempDir(), "exit.json")
+	code, e := runChild(context.Background(), Options{Status: status, TPM: &tpm, Command: []string{"/bin/sh", "-c", `test -S "$0"`, tpm.Socket}}, make(chan os.Signal))
+	if e != nil || code != 0 {
+		t.Fatal("hypervisor started before the TPM socket", code, e)
+	}
+	for _, p := range []string{tpm.Socket, tpm.PIDFile, tpm.ExitedMarker} {
+		if _, e = os.Stat(p); !os.IsNotExist(e) {
+			t.Fatal(p, e)
+		}
+	}
+	if _, e = os.Stat(filepath.Join(tpm.State, "saved")); e != nil {
+		t.Fatal("swtpm was not stopped with SIGTERM", e)
+	}
+}
+
+// A TPM that ends while the guest runs explains the hypervisor's exit.
+func TestTPMExitIsTheExitReason(t *testing.T) {
+	tpm := fakeTPM(t)
+	t.Setenv("FAKE_SWTPM_EXIT_AFTER", "200ms")
+	status := filepath.Join(t.TempDir(), "exit.json")
+	marker := tpm.ExitedMarker
+	// The hypervisor sees the marker the supervisor writes, then exits as
+	// bhyve does when its TPM goes away.
+	script := `for i in $(seq 50); do [ -e "$0" ] && exit 1; sleep 0.1; done; exit 9`
+	code, e := runChild(context.Background(), Options{Status: status, TPM: &tpm, Command: []string{"/bin/sh", "-c", script, marker}}, make(chan os.Signal))
+	if e != nil || code != 1 {
+		t.Fatal(code, e)
+	}
+	var record model.ExitRecord
+	if e = store.Read(status, &record); e != nil || record.Reason != model.ExitTPM {
+		t.Fatal(record, e)
+	}
+}
+
+func TestTPMStartupFailure(t *testing.T) {
+	tpm := fakeTPM(t)
+	tpm.Socket = filepath.Join(t.TempDir(), "missing", "s")
+	if _, _, _, e := runOnce(context.Background(), Options{TPM: &tpm, Command: []string{"/bin/true"}}, make(chan os.Signal)); e == nil || !strings.Contains(e.Error(), "swtpm exited during startup") {
+		t.Fatal(e)
+	}
+	status := filepath.Join(t.TempDir(), "exit.json")
+	if _, e := runChild(context.Background(), Options{Status: status, TPM: &tpm, Command: []string{"/bin/true"}}, make(chan os.Signal)); e == nil {
+		t.Fatal("ran without a TPM")
+	}
+	var record model.ExitRecord
+	if e := store.Read(status, &record); e != nil || record.Reason != model.ExitTPM || record.ExitStatus == nil || *record.ExitStatus != 125 {
+		t.Fatal(record, e)
+	}
+}

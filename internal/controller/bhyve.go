@@ -104,6 +104,11 @@ func (h *bhyveHost) args(v model.VM) ([]string, error) {
 	if v.GDBPort != nil {
 		args = append(args, "-G", fmt.Sprintf("127.0.0.1:%d", *v.GDBPort))
 	}
+	if v.TPM != "" {
+		// A TPM 2.0 CRB device with an ACPI TPM2 table on the LPC bridge,
+		// served by the swtpm the supervisor starts first.
+		args = append(args, "-l", "tpm,swtpm,"+c.tpmSocket(v.Name))
+	}
 	return append(args, v.Name), nil
 }
 

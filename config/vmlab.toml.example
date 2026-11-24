@@ -22,6 +22,9 @@ lab_cidr = "192.0.2.0/24"
 # Postmortem analyzers: kgdb for FreeBSD guests, crash for Linux guests.
 # kgdb = "/usr/local/bin/kgdb"
 # crash = "/usr/bin/crash"
+# Software TPM for VMs created with --tpm swtpm: /usr/local/bin/swtpm (bhyve
+# default) or /usr/bin/swtpm (qemu default).
+# swtpm = "/usr/local/bin/swtpm"
 # Optional public key injected into root's authorized_keys for each clone.
 # ssh_authorized_key = "/home/USER/.ssh/vmlab.pub"
 dump_size = "4G"

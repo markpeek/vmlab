@@ -5,6 +5,7 @@ package supervisor
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"os"
 	"os/exec"
@@ -41,7 +42,10 @@ type Options struct {
 	// every other reboot, such as one after a panic, ends the VM.
 	Reboots    int
 	RebootDisk string
-	Command    []string
+	// TPM, when set, is a software TPM started before each hypervisor run
+	// and stopped after it.
+	TPM     *TPM
+	Command []string
 }
 
 // RebootMarker begins the first sector of the dump disk when a guest asks
@@ -83,6 +87,14 @@ func Run(o Options) (int, error) {
 	if o.Reboots > 0 && o.Command[0] != BhyveProgram && o.QMPEvents == "" {
 		return 125, fmt.Errorf("QEMU reboots need QMP events to recognize a guest reboot")
 	}
+	if o.TPM != nil {
+		if !slices.Contains(config.SwtpmPrograms, o.TPM.Program) {
+			return 125, fmt.Errorf("supervisor only runs swtpm from %s", strings.Join(config.SwtpmPrograms, ", "))
+		}
+		if e := o.TPM.validate(); e != nil {
+			return 125, e
+		}
+	}
 	// A marker left by an earlier run never allows a reboot in this one.
 	if o.RebootDisk != "" {
 		if _, e := takeRebootMarker(o.RebootDisk); e != nil {
@@ -100,6 +112,8 @@ type reasons struct {
 	mu       sync.Mutex
 	shutdown string
 	panicked bool
+	// tpmExited is set when the TPM process ended before the hypervisor.
+	tpmExited bool
 }
 
 func (r *reasons) get() (string, bool) {
@@ -177,7 +191,7 @@ func runChild(ctx context.Context, o Options, signals <-chan os.Signal) (int, er
 	for {
 		code, cmd, r, e := runOnce(ctx, o, signals)
 		if e != nil {
-			return code, e
+			return code, errors.Join(e, recordFailure(o, code, reboots, e))
 		}
 		rerun, e := allowReboot(o, cmd, r, reboots)
 		if e != nil {
@@ -205,7 +219,7 @@ func guestRebooted(program string, code int, shutdown string) bool {
 // rebooted, an allowed reboot remains, and the guest marked the reboot.
 func allowReboot(o Options, cmd *exec.Cmd, r *reasons, used int) (bool, error) {
 	shutdown, _ := r.get()
-	if used >= o.Reboots || cmd.ProcessState.ExitCode() < 0 || !guestRebooted(o.Command[0], cmd.ProcessState.ExitCode(), shutdown) {
+	if used >= o.Reboots || r.tpmExited || cmd.ProcessState.ExitCode() < 0 || !guestRebooted(o.Command[0], cmd.ProcessState.ExitCode(), shutdown) {
 		return false, nil
 	}
 	return takeRebootMarker(o.RebootDisk)
@@ -213,6 +227,18 @@ func allowReboot(o Options, cmd *exec.Cmd, r *reasons, used int) (bool, error) {
 
 func runOnce(ctx context.Context, o Options, signals <-chan os.Signal) (int, *exec.Cmd, *reasons, error) {
 	command := o.Command
+	r := &reasons{}
+	var tpm *tpmProcess
+	if o.TPM != nil {
+		var e error
+		if tpm, e = startTPM(*o.TPM); e != nil {
+			return 125, nil, nil, e
+		}
+		stopped := make(chan struct{})
+		watching := make(chan struct{})
+		go func() { defer close(watching); tpm.watch(stopped) }()
+		defer func() { close(stopped); <-watching; tpm.stop() }()
+	}
 	cmd := exec.CommandContext(ctx, command[0], command[1:]...)
 	cmd.Stdin = os.Stdin
 	cmd.Stdout = os.Stdout
@@ -222,7 +248,6 @@ func runOnce(ctx context.Context, o Options, signals <-chan os.Signal) (int, *ex
 	}
 	watchCtx, stopWatch := context.WithCancel(ctx)
 	defer stopWatch()
-	r := &reasons{}
 	watched := make(chan struct{})
 	if o.QMPEvents != "" {
 		go func() { defer close(watched); r.watch(watchCtx, o.QMPEvents) }()
@@ -248,6 +273,11 @@ func runOnce(ctx context.Context, o Options, signals <-chan os.Signal) (int, *ex
 	e := cmd.Wait()
 	close(done)
 	<-forwarded
+	if tpm != nil && tpm.exited() {
+		r.mu.Lock()
+		r.tpmExited = true
+		r.mu.Unlock()
+	}
 	if e != nil {
 		if _, ok := e.(*exec.ExitError); !ok {
 			return 125, nil, nil, e
@@ -263,6 +293,17 @@ func runOnce(ctx context.Context, o Options, signals <-chan os.Signal) (int, *ex
 	return 0, cmd, r, nil
 }
 
+// recordFailure records a run whose hypervisor was never started, so the VM's
+// status explains it.
+func recordFailure(o Options, code, reboots int, cause error) error {
+	n := int32(code)
+	record := model.ExitRecord{Record: model.NewRecord(), StoppedAt: uint64(time.Now().Unix()), ExitStatus: &n, Reason: model.ExitError, Reboots: reboots}
+	if errors.Is(cause, errTPM) {
+		record.Reason = model.ExitTPM
+	}
+	return store.Write(o.Status, record)
+}
+
 func finish(o Options, cmd *exec.Cmd, r *reasons, reboots int) (int, error) {
 	command := o.Command
 	record := model.ExitRecord{Record: model.NewRecord(), StoppedAt: uint64(time.Now().Unix())}
@@ -276,6 +317,8 @@ func finish(o Options, cmd *exec.Cmd, r *reasons, reboots int) (int, error) {
 		code = 128 + int(n)
 	}
 	switch {
+	case r.tpmExited:
+		record.Reason = model.ExitTPM
 	case record.Signal != nil:
 		record.Reason = model.ExitSignal
 	case command[0] == BhyveProgram:

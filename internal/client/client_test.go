@@ -8,6 +8,7 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
+	"strings"
 	"testing"
 	"vmlab/internal/model"
 	"vmlab/internal/protocol"
@@ -59,7 +60,8 @@ func TestCLIMapsEveryOperation(t *testing.T) {
 				_ = json.NewEncoder(conn).Encode(protocol.Success("ok", []string{}))
 			}()
 			parts := bytes.SplitN([]byte(op), []byte("_"), 2)
-			args := []string{"--socket", socket, "--json", string(parts[0]), string(parts[1])}
+			args := []string{"--socket", socket, "--json", string(parts[0])}
+			args = append(args, strings.Split(string(parts[1]), "_")...)
 			switch op {
 			case "host_init", "host_doctor", "template_list", "symbols_list", "vm_list":
 			default:

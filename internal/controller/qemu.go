@@ -220,6 +220,11 @@ func (h *qemuHost) args(v model.VM) ([]string, error) {
 	if v.GDBPort != nil {
 		args = append(args, "-gdb", fmt.Sprintf("tcp:127.0.0.1:%d", *v.GDBPort))
 	}
+	if v.TPM != "" {
+		// QEMU initialises the swtpm the supervisor starts first through its
+		// control channel.
+		args = append(args, "-chardev", "socket,id=chrtpm,path="+q(c.tpmSocket(v.Name)), "-tpmdev", "emulator,id=tpm0,chardev=chrtpm", "-device", "tpm-crb,tpmdev=tpm0")
+	}
 	return args, nil
 }
 

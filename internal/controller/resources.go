@@ -108,6 +108,9 @@ func (c *Controller) importTemplate(r protocol.Request) (t model.Template, err e
 		t.GuestOSName = osName
 	}
 	t.RootDevice = r.RootDevice
+	if t.TPM, e = tpmType(r.TPM, ""); e != nil {
+		return t, e
+	}
 	return t, store.Write(c.path("templates", r.Name), t)
 }
 func (c *Controller) removeTemplate(r protocol.Request) error {

@@ -68,6 +68,8 @@ func Command() *cobra.Command {
 		root.AddCommand(cmd)
 		groups[g] = cmd
 	}
+	groups["vm tpm"] = &cobra.Command{Use: "tpm", Short: "Manage a VM's TPM"}
+	groups["vm"].AddCommand(groups["vm tpm"])
 	add := func(group, use, operation string, n int) *cobra.Command {
 		r := protocol.Request{Version: protocol.Version, Operation: operation}
 		var size, memory string
@@ -110,8 +112,11 @@ func Command() *cobra.Command {
 			f.StringVar(&size, "size", "", "Template volume size")
 			f.StringVar(&r.GuestOS, "guest-os", "freebsd", "Guest operating system: freebsd or linux")
 			f.StringVar(&r.RootDevice, "root-device", "", "Linux root= argument for direct kernel boot, such as /dev/vda1")
+			f.StringVar(&r.TPM, "tpm", "", "Default TPM for VMs created from this template: swtpm or none")
 		case "host_init", "template_remove", "vm_destroy":
 			f.BoolVar(&r.Confirm, "confirm", false, "Confirm destruction")
+		case "vm_tpm_reset":
+			f.BoolVar(&r.Confirm, "confirm", false, "Confirm discarding a non-disposable VM's TPM identity")
 		case "symbols_register":
 			f.StringVar(&r.Kind, "kind", "host-build", "host-build or bundle")
 			f.StringVar(&r.GuestOS, "guest-os", "freebsd", "Guest operating system: freebsd or linux")
@@ -122,6 +127,7 @@ func Command() *cobra.Command {
 			_ = cmd.MarkFlagRequired("symbols")
 			f.StringVar(&r.KernelArgs, "kernel-args", "", "Extra Linux kernel arguments for direct kernel boot")
 			f.StringVar(&r.DumpMethod, "dump-method", "", "Crash capture: dump-disk, guest-memory or kdump (default for the guest and host)")
+			f.StringVar(&r.TPM, "tpm", "", "TPM 2.0 device: swtpm (a software TPM per VM) or none (default: the template's)")
 			f.BoolVar(&r.GuestDebug, "guest-debug", false, "Also install the symbol set's .debug files in the guest's /boot/kernel (FreeBSD), for debugging inside the guest")
 			if operation == "vm_create" {
 				f.StringVar(&memory, "memory", "", "Guest memory")
@@ -149,6 +155,7 @@ func Command() *cobra.Command {
 	add("symbols", "register NAME SOURCE", "symbols_register", 2)
 	add("symbols", "list", "symbols_list", 0)
 	add("vm", "list", "vm_list", 0)
+	add("vm tpm", "reset NAME", "vm_tpm_reset", 1).Short = "Return a stopped VM's TPM to its manufactured state"
 	for _, verb := range []string{"create", "start", "status", "stats", "stop", "reset", "destroy", "logs"} {
 		add("vm", verb+" NAME", "vm_"+verb, 1)
 	}

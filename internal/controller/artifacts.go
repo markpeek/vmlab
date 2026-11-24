@@ -112,6 +112,12 @@ func (c *Controller) collect(name string) (string, error) {
 			}
 		}
 	}
+	// The TPM's log, not its state: the state holds the VM's keys.
+	if v.TPM != "" && exists(c.tpmLog(name)) {
+		if e = copyFile(c.tpmLog(name), filepath.Join(output, "swtpm.log")); e != nil {
+			return "", e
+		}
+	}
 	var symbols model.SymbolSet
 	if e = store.Read(c.path("symbols", v.Symbols), &symbols); e != nil {
 		return "", e

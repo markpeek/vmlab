@@ -31,6 +31,9 @@ on both hosts; the behavior below differs.
 - `forced`: QEMU was stopped through `vm stop --force` or collection.
 - `signal`: the hypervisor was killed by a signal.
 - `suspend`: bhyve only.
+- `tpm-exited`: the VM's swtpm didn't start, or ended while the guest ran. Check `vm logs`
+  (`tpm`). bhyve exits with status 1 when its TPM goes away, so this reason
+  replaces the `poweroff` that status would otherwise mean.
 - `error`: the hypervisor failed. Check `vm logs` (`hypervisor`).
 
 `exit_status` keeps the raw code. bhyve uses 0 reboot, 1 poweroff, 2 halt,

@@ -44,6 +44,10 @@ const (
 // QEMUPrograms are the only QEMU binaries the supervisor executes.
 var QEMUPrograms = []string{"/usr/bin/qemu-system-x86_64", "/usr/local/bin/qemu-system-x86_64", "/usr/libexec/qemu-kvm"}
 
+// SwtpmPrograms are the only software TPM binaries the supervisor executes:
+// the FreeBSD package's and the Linux distributions' locations.
+var SwtpmPrograms = []string{"/usr/local/bin/swtpm", "/usr/bin/swtpm"}
+
 // DefaultHypervisor is the hypervisor native to the build platform.
 func DefaultHypervisor() string {
 	if runtime.GOOS == "linux" {
@@ -62,6 +66,7 @@ type Config struct {
 	StorageRoot        string   `toml:"storage_root"`
 	Hypervisor         string   `toml:"hypervisor"`
 	QEMUBinary         string   `toml:"qemu_binary"`
+	Swtpm              string   `toml:"swtpm,omitempty"`
 	Bridge             string   `toml:"bridge"`
 	LabCIDR            string   `toml:"lab_cidr"`
 	Firmware           string   `toml:"firmware"`
@@ -206,6 +211,9 @@ func (c *Config) Normalize() {
 			c.QEMUBinary = DefaultQEMU
 		}
 	}
+	if c.Swtpm == "" {
+		c.Swtpm = map[string]string{Bhyve: SwtpmPrograms[0], QEMU: SwtpmPrograms[1]}[c.Hypervisor]
+	}
 	if c.KGDB == "" {
 		c.KGDB = DefaultKGDB
 	}
@@ -341,6 +349,16 @@ func (c Config) Validate() error {
 		}
 	default:
 		return fmt.Errorf("hypervisor must be bhyve or qemu")
+	}
+	if !slices.Contains(SwtpmPrograms, c.Swtpm) {
+		return fmt.Errorf("swtpm must be one of %s", strings.Join(SwtpmPrograms, ", "))
+	}
+	// TPM state and socket paths are passed in comma-separated hypervisor
+	// and swtpm options.
+	for key, p := range map[string]string{"state_root": c.StateRoot, "socket_path": c.SocketPath} {
+		if strings.Contains(p, ",") {
+			return fmt.Errorf("%s must not contain a comma", key)
+		}
 	}
 	switch c.StorageBackend {
 	case "", "zfs":

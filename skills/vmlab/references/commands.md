@@ -23,8 +23,11 @@ vmlab --json vm list
 {"hypervisor": "qemu", "host_os": "linux", "storage": "file",
  "guest_os": ["freebsd", "linux"],
  "dump_methods": ["dump-disk", "guest-memory", "kdump"],
- "analyzers": ["crash"], "gdb_stub": true}
+ "analyzers": ["crash"], "gdb_stub": true, "tpm": ["swtpm"]}
 ```
+
+`tpm` lists the TPM types VMs can be created with: `["swtpm"]` when swtpm is
+installed, otherwise empty. The `tpm:swtpm` check reports its version.
 
 ## Register inputs
 
@@ -68,6 +71,8 @@ vmlab --json vm create NAME --template TEMPLATE --symbols SYMBOLS \
   --disposable --share-9p
 vmlab --json vm create NAME --template LINUX --symbols LINUX_SYMBOLS \
   --disposable --kernel-args "oops=panic nokaslr" --dump-method kdump
+vmlab --json vm create NAME --template TEMPLATE --symbols SYMBOLS \
+  --disposable --tpm swtpm
 vmlab --json vm start NAME
 vmlab --json vm status NAME
 vmlab --json vm stats NAME
@@ -82,7 +87,9 @@ The fields of `vm status` that matter most are:
 - `guest_os`, `hypervisor` and `dump_method`;
 - `guest_state`: QEMU only, such as `running` or `guest-panicked`;
 - `exit_reason`: `poweroff`, `reboot`, `halt`, `crash`, `panic`, `forced`,
-  `signal`, `suspend` or `error`, plus the raw `exit_status`;
+  `signal`, `suspend`, `tpm-exited` or `error`, plus the raw `exit_status`;
+- `tpm_device`: for a VM with a TPM, its state directory, socket, log, swtpm
+  PID and `exited` flag;
 - `address`: the guest's host-only IPv4 address.
 
 `--kernel-args` takes space-separated words of letters, digits and `_.,:=/+@-`.
@@ -97,6 +104,42 @@ and exposes it to that VM as `labshare`:
 
 The share and guest disk persist through stops and starts.
 
+`--guest-debug` (FreeBSD only) also installs the symbol set's `.debug` files
+in the guest's `/boot/kernel`. Leave it off: `run analyze` reads them on the
+host. Use it only for a debugger running inside the guest.
+
+### TPM
+
+`--tpm swtpm` gives the VM a TPM 2.0 backed by swtpm, a software TPM; use it
+only when `host doctor` lists `swtpm` under `capabilities.tpm`. A template can
+make it the default (`template import ... --tpm swtpm`); `--tpm none` declines
+that default for one VM. The choice is fixed at creation.
+
+- The guest sees a TPM 2.0 CRB device with an ACPI `TPM2` table, as
+  `/dev/tpm0`. A FreeBSD guest needs `device tpm` in its kernel (amd64
+  `GENERIC` on 15 has it) or `tpm_load="YES"` in `/boot/loader.conf`, and
+  `security/tpm2-tools` in the template or installed through the proxy;
+  a Linux guest needs `CONFIG_TCG_CRB` and `tpm2-tools`. Check with
+  `vm ssh NAME -- tpm2_getrandom 8`.
+- The TPM's state (endorsement key, NV indexes, owner hierarchy) persists
+  across starts, stops and guest reboots until `vm destroy`. Every VM starts
+  with its own empty state; none is copied from a template.
+- PCRs reset at every boot: each hypervisor run gets a new swtpm process.
+- `vm status` reports `tpm_device` (state directory, socket, log, swtpm PID,
+  `exited`). `vm logs` includes the swtpm log as `tpm`. `run collect` copies
+  that log as `swtpm.log`, but never the state, which holds the VM's keys.
+- `exit_reason: "tpm-exited"` means swtpm didn't start, or ended while the
+  guest ran; read the `tpm` log.
+
+```text
+vmlab --json vm tpm reset NAME [--confirm]
+```
+
+`vm tpm reset` returns a stopped VM's TPM to its manufactured state: a new
+endorsement key and empty NV storage at the next start. It discards the TPM's
+identity, so a non-disposable VM needs `--confirm` and the user's approval.
+The host's own TPM is never available to guests.
+
 Each `vm start` installs the registered kernel:
 
 - FreeBSD guests on bhyve: the files are copied into the guest's
@@ -110,8 +153,8 @@ Each `vm start` installs the registered kernel:
 preserving guest data.
 
 Destroying a stopped VM removes its file-backed or ZFS system and dump disks,
-its seed disks, firmware variables, runtime logs, and the share and all its
-contents. See the
+its seed disks, firmware variables, TPM state, runtime logs, and the share
+and all its contents. See the
 [user guide](../../../docs/03-user-guide.md#81-what-persists-through-the-lifecycle).
 
 Non-disposable destruction requires `--confirm`. `vm stop --force`, `vm reset`,
@@ -134,15 +177,11 @@ These commands require `ssh_authorized_key` in the daemon configuration. They
 run `ssh` or `scp` as the unprivileged client and never give the private key to
 the controller.
 
-`--guest-debug` (FreeBSD only) also installs the symbol set's `.debug` files
-in the guest's `/boot/kernel`. Leave it off: `run analyze` reads them on the
-host. Use it only for a debugger running inside the guest.
-
 ## Crash workflow
 
 ```text
 vmlab --json run start NAME --template TEMPLATE --symbols SYMBOLS \
-  [--dump-method METHOD] [--kernel-args ARGS] [--guest-debug]
+  [--dump-method METHOD] [--kernel-args ARGS] [--guest-debug] [--tpm swtpm]
 vmlab --json run status NAME
 vmlab --json run collect NAME
 vmlab --json run analyze NAME [--module /approved/path/driver.ko]...

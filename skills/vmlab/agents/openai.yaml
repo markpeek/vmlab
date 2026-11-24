@@ -1,4 +1,4 @@
 interface:
   display_name: "vmlab"
-  short_description: "Operate disposable FreeBSD and Linux kernel-debugging labs on bhyve or KVM"
+  short_description: "Operate disposable FreeBSD and Linux kernel-debugging labs, optionally with a TPM, on bhyve or KVM"
   default_prompt: "Use $vmlab to run a safe guest crash-capture workflow."

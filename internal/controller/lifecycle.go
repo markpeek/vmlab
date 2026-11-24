@@ -87,7 +87,14 @@ func (c *Controller) list() ([]model.VM, error) {
 	return vms, nil
 }
 
+// status reports a VM, refreshed from its hypervisor process.
 func (c *Controller) status(name string) (model.VM, error) {
+	v, e := c.refresh(name)
+	v.TPMDevice = c.tpmDevice(v)
+	return v, e
+}
+
+func (c *Controller) refresh(name string) (model.VM, error) {
 	v, e := c.load(name)
 	if e != nil {
 		return v, e
@@ -117,6 +124,9 @@ func (c *Controller) status(name string) (model.VM, error) {
 			return v, e
 		}
 		if e = c.stopConsole(name); e != nil {
+			return v, e
+		}
+		if e = c.stopTPM(v); e != nil {
 			return v, e
 		}
 		e = c.save(v)
@@ -163,6 +173,9 @@ func (c *Controller) start(name string) (v model.VM, err error) {
 		return v, e
 	}
 	if e = c.host.beforeStart(v); e != nil {
+		return v, e
+	}
+	if e = c.prepareTPM(v); e != nil {
 		return v, e
 	}
 	if v, e = c.prepareGuest(v); e != nil {
@@ -236,7 +249,7 @@ func (c *Controller) start(name string) (v model.VM, err error) {
 	if e = os.Remove(pidfile); e != nil && !os.IsNotExist(e) {
 		return v, e
 	}
-	supervise := append([]string{"--status", exitPath}, c.host.supervisorFlags(v)...)
+	supervise := append(append([]string{"--status", exitPath}, c.host.supervisorFlags(v)...), c.tpmFlags(v)...)
 	supervise = append(append(supervise, "--", c.host.program()), args...)
 	if e = c.helperCommand(supervisorProgram, pidfile, filepath.Join(runtime, "hypervisor.log"), supervise...); e != nil {
 		return v, e
@@ -261,6 +274,14 @@ func (c *Controller) start(name string) (v model.VM, err error) {
 			}
 			return v, fmt.Errorf("supervisor did not become ready; inspect %s", runtime)
 		}
+		if failed, e := c.waitTPM(v, pid); e != nil {
+			if failed {
+				launched = false
+				// Keep the supervisor's reason in the VM's record.
+				e = errors.Join(e, c.recordExit(&v), c.save(v))
+			}
+			return v, e
+		}
 	}
 	v.PID = &pid
 	v.Phase = model.Running
@@ -270,7 +291,11 @@ func (c *Controller) start(name string) (v model.VM, err error) {
 	v.ExitStatus = nil
 	v.ExitReason = ""
 	v.GuestState = ""
-	return v, c.save(v)
+	if e = c.save(v); e != nil {
+		return v, e
+	}
+	v.TPMDevice = c.tpmDevice(v)
+	return v, nil
 }
 func (c *Controller) stop(name string, force bool) (model.VM, error) {
 	v, e := c.status(name)
@@ -304,6 +329,9 @@ func (c *Controller) stop(name string, force bool) (model.VM, error) {
 	if e = c.stopConsole(name); e != nil {
 		return v, e
 	}
+	if e = c.stopTPM(v); e != nil {
+		return v, e
+	}
 	return v, c.save(v)
 }
 func (c *Controller) destroy(name string, confirm bool) error {
@@ -331,6 +359,9 @@ func (c *Controller) destroy(name string, confirm bool) error {
 	if e = c.host.releaseTap(v); e != nil {
 		return e
 	}
+	if e = c.removeTPM(v); e != nil {
+		return e
+	}
 	if e = os.RemoveAll(c.runtime(name)); e != nil {
 		return e
 	}
@@ -348,10 +379,18 @@ func (c *Controller) destroy(name string, confirm bool) error {
 	return os.Remove(c.path("vms", name))
 }
 func (c *Controller) logs(name string, n uint64) (map[string][]string, error) {
-	if _, e := c.load(name); e != nil {
+	v, e := c.load(name)
+	if e != nil {
 		return nil, e
 	}
 	out := map[string][]string{}
+	if v.TPM != "" {
+		lines, e := tail(c.tpmLog(name), n)
+		if e != nil {
+			return nil, e
+		}
+		out["tpm"] = lines
+	}
 	for key, file := range map[string]string{"serial": "serial.log", "hypervisor": "hypervisor.log", "console": "console-broker.log"} {
 		lines, e := tail(filepath.Join(c.runtime(name), file), n)
 		if e != nil {

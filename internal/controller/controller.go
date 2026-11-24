@@ -121,7 +121,12 @@ func (c *Controller) dispatch(r protocol.Request) (any, string, error) {
 				message = "host has failed checks"
 			}
 		}
-		return protocol.Doctor{Checks: checks, Capabilities: c.host.capabilities()}, message, nil
+		capabilities := c.host.capabilities()
+		capabilities.TPM = []string{}
+		if regularFile(c.Config.Swtpm) {
+			capabilities.TPM = []string{model.TPMSwtpm}
+		}
+		return protocol.Doctor{Checks: checks, Capabilities: capabilities}, message, nil
 	case "template_import":
 		v, e := c.importTemplate(r)
 		return v, "template imported", e
@@ -183,8 +188,11 @@ func (c *Controller) dispatch(r protocol.Request) (any, string, error) {
 	case "vm_logs":
 		v, e := c.logs(r.Name, r.Lines)
 		return v, "VM logs", e
+	case "vm_tpm_reset":
+		v, e := c.resetTPM(r.Name, r.Confirm)
+		return v, "TPM reset to its manufactured state", e
 	case "run_start":
-		r = protocol.Request{Name: r.Name, Template: r.Template, Symbols: r.Symbols, KernelArgs: r.KernelArgs, DumpMethod: r.DumpMethod, GuestDebug: r.GuestDebug, Disposable: true}
+		r = protocol.Request{Name: r.Name, Template: r.Template, Symbols: r.Symbols, KernelArgs: r.KernelArgs, DumpMethod: r.DumpMethod, GuestDebug: r.GuestDebug, TPM: r.TPM, Disposable: true}
 		if _, e := c.create(r); e != nil {
 			return nil, "", e
 		}
@@ -214,7 +222,12 @@ func (c *Controller) runtime(name string) string {
 func (c *Controller) share(name string) string {
 	return filepath.Join(c.Config.StateRoot, "shares", name)
 }
-func (c *Controller) save(v model.VM) error { return store.Write(c.path("vms", v.Name), v) }
+
+// save stores v. The reported TPM device is derived state and is not stored.
+func (c *Controller) save(v model.VM) error {
+	v.TPMDevice = nil
+	return store.Write(c.path("vms", v.Name), v)
+}
 func (c *Controller) load(name string) (model.VM, error) {
 	var v model.VM
 	if e := config.Name(name); e != nil {
@@ -248,6 +261,10 @@ func (c *Controller) load(name string) (model.VM, error) {
 	if e := validateGuest(v); e != nil {
 		return v, e
 	}
+	if v.TPM != "" && v.TPM != model.TPMSwtpm {
+		return v, fmt.Errorf("unknown TPM type %q", v.TPM)
+	}
+	v.TPMDevice = nil
 	return v, nil
 }
 func (c *Controller) validateDevices(passthrough []string, share9P bool, gdbPort *uint16) error {
@@ -292,6 +309,7 @@ func (c *Controller) doctor() []protocol.DoctorCheck {
 		s, e := os.Stat(p)
 		checks = append(checks, protocol.DoctorCheck{Name: name, OK: e == nil && s.Mode().IsRegular(), Detail: p})
 	}
+	checks = append(checks, c.tpmCheck())
 	if c.Config.GuestProxy != "" {
 		checks = append(checks, c.proxyCheck())
 	}
@@ -330,6 +348,10 @@ func (c *Controller) create(r protocol.Request) (v model.VM, err error) {
 		return v, fmt.Errorf("template %s is a %s guest but symbol set %s is for %s", t.Name, t.GuestOS(), symbols.Name, symbols.GuestOS())
 	}
 	guest, e := c.guestSettings(r, t, symbols)
+	if e != nil {
+		return v, e
+	}
+	tpm, e := tpmType(r.TPM, t.TPM)
 	if e != nil {
 		return v, e
 	}
@@ -408,7 +430,7 @@ func (c *Controller) create(r protocol.Request) (v model.VM, err error) {
 		}
 	}()
 	v = model.VM{Record: model.NewRecord(), Name: r.Name, Template: r.Template, Symbols: r.Symbols, StorageBackend: v.StorageBackend, Dataset: v.Dataset, Disk: v.Disk, DumpDataset: v.DumpDataset, DumpDevice: v.DumpDevice, Memory: mem, CPUs: cpus, ConsoleUnit: unit, Tap: fmt.Sprintf("tap%d", tap), Address: address, Disposable: r.Disposable, Passthrough: append([]string{}, r.Passthrough...), Share9P: r.Share9P, GDBPort: r.GDBPort, Phase: model.Created, CreatedAt: c.now(),
-		GuestOSName: guest.os, HypervisorName: c.host.name(), ProvisionMode: guest.provisioning, MAC: macFor(tap), KernelArgs: r.KernelArgs, DumpMethod: guest.dumpMethod, RootDevice: t.RootDevice, GuestDebug: r.GuestDebug}
+		GuestOSName: guest.os, HypervisorName: c.host.name(), ProvisionMode: guest.provisioning, MAC: macFor(tap), KernelArgs: r.KernelArgs, DumpMethod: guest.dumpMethod, RootDevice: t.RootDevice, GuestDebug: r.GuestDebug, TPM: tpm}
 	if r.Share9P {
 		if e = os.MkdirAll(c.share(r.Name), 0700); e != nil {
 			return v, e

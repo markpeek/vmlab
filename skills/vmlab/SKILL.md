@@ -1,6 +1,6 @@
 ---
 name: vmlab
-description: Operate constrained, disposable FreeBSD and Linux virtual machines for kernel and device-driver testing on FreeBSD/bhyve or Linux/QEMU-KVM hosts. Use when an agent needs to create or boot a lab VM, capture its serial console, reproduce a guest kernel panic, preserve a crash dump or guest memory image, run kgdb or crash postmortem analysis, or inspect a test run without issuing unrestricted privileged commands.
+description: Operate constrained, disposable FreeBSD and Linux virtual machines for kernel and device-driver testing on FreeBSD/bhyve or Linux/QEMU-KVM hosts. Use when an agent needs to create or boot a lab VM (optionally with a TPM 2.0, a 9P share, a GDB stub or package access through the lab proxy), capture its serial console, reproduce a guest kernel panic, preserve a crash dump or guest memory image, run kgdb or crash postmortem analysis, or inspect a test run without issuing unrestricted privileged commands.
 ---
 
 # vmlab
@@ -20,7 +20,9 @@ the same on every host and guest.
    - `guest_os`: the guest systems the host supports;
    - `dump_methods`: how crashes can be captured;
    - `analyzers`: whether `kgdb` (FreeBSD guests) or `crash` (Linux guests) is
-     installed.
+     installed;
+   - `gdb_stub`: whether `--gdb-port` can expose a loopback GDB stub;
+   - `tpm`: the TPM types VMs can have (`["swtpm"]`, or empty).
 
    Plan with them; do not discover limits by trial.
 2. Inspect `template list`, `symbols list` and `vm list` (existing VMs and
@@ -67,6 +69,26 @@ the same on every host and guest.
 10. Use `run clean NAME` only after the artifacts are verified or the user says
     they are no longer needed.
 
+## Use optional VM features
+
+Each is chosen at `vm create` and needs the host support shown; `run start`
+accepts only `--tpm` and `--guest-debug`, so create the VM explicitly for the
+others. Ask for one only when the task needs it; see
+[commands.md](references/commands.md) for details.
+
+| Feature | Option | Needs | Use for |
+|---|---|---|---|
+| TPM 2.0 | `--tpm swtpm` | `capabilities.tpm` lists `swtpm` | Measured boot, attestation, TPM-backed keys or NV storage. State persists until destroy; PCRs reset each boot; `vm tpm reset` re-manufactures it |
+| 9P share | `--share-9p` | nothing extra | Moving build outputs in and results out without SSH |
+| GDB stub | `--gdb-port PORT` | `capabilities.gdb_stub` | Live kernel debugging from the host, on loopback only |
+| Guest debug files | `--guest-debug` | FreeBSD guest | A debugger inside the guest; `run analyze` does not need it |
+| Package access | none (host setting) | passing `guest-proxy` check | `pkg`, `apt` or `dnf` through the administrator's proxy |
+| PCI passthrough | `--passthrough SELECTOR` | device in the administrator's allowlist | Testing a driver against real hardware |
+
+Guest-side support is the template's job: for example, a TPM needs the
+guest's TPM driver and `tpm2-tools`. When the template lacks it, tell the
+user rather than working around it.
+
 Read [commands.md](references/commands.md) before constructing commands. Read
 [hosts.md](references/hosts.md) for hypervisor-specific behavior and exit
 reasons. When diagnosing a panic, read
@@ -77,7 +99,8 @@ reasons. When diagnosing a panic, read
 
 - Treat a failed or unknown state transition as evidence to inspect, not a
   reason to improvise a privileged repair.
-- Never destroy a non-disposable VM without explicit user approval.
+- Never destroy a non-disposable VM, or `vm tpm reset` it, without explicit
+  user approval.
 - Guests can install packages only when `host doctor` reports a passing
   `guest-proxy` check; their SSH sessions then have the proxy variables, and
   apt, dnf and pkg are already configured. Without it, tell the user packages

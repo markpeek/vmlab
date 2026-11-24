@@ -158,6 +158,15 @@ Passthrough gives the guest DMA access. It depends on the host IOMMU, the
 administrator's allowlist and, on Linux, binding the device to vfio-pci, which
 `host doctor` checks. bhyve also requires boot-time reservation (`pptdevs`).
 
+### TPM
+
+A VM's TPM is swtpm, a software TPM the supervisor runs as root for that VM
+only. Its state, the VM's TPM identity, is in a root-only directory under
+`state_root/tpm`, and its socket and log are in a root-only directory under
+the VM's runtime directory. The host's own TPM is never passed to a guest:
+guests would read and change the host's PCRs, NV storage and lockout state.
+`run collect` copies swtpm's log, never its state.
+
 ## 5. Platform differences
 
 | Area | FreeBSD | Linux |

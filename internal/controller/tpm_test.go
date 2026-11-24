@@ -1,0 +1,253 @@
+package controller
+
+import (
+	"context"
+	"os"
+	"path/filepath"
+	"slices"
+	"strings"
+	"testing"
+
+	"vmlab/internal/config"
+	"vmlab/internal/model"
+	"vmlab/internal/protocol"
+	"vmlab/internal/runner"
+	"vmlab/internal/store"
+)
+
+func supervisorArgs(t *testing.T, r *runner.Real, c *Controller) []string {
+	t.Helper()
+	for _, record := range slices.Backward(r.Records()) {
+		if record.Program == c.helper(supervisorProgram) {
+			return record.Args
+		}
+	}
+	t.Fatal("supervisor not started")
+	return nil
+}
+
+func TestTPMIsChosenAtCreateWithTemplateDefault(t *testing.T) {
+	dir, _, c := testController(t)
+	seed(t, c, dir)
+	writeTest(t, filepath.Join(dir, "tpm.raw"), "disk")
+	if _, e := c.importTemplate(protocol.Request{Name: "tpm-base", Source: filepath.Join(dir, "tpm.raw"), TPM: "swtpm"}); e != nil {
+		t.Fatal(e)
+	}
+	if _, e := c.importTemplate(protocol.Request{Name: "bad", Source: filepath.Join(dir, "tpm.raw"), TPM: "passthru"}); e == nil {
+		t.Fatal("accepted a passthrough TPM")
+	}
+	for _, tc := range []struct {
+		name, template, tpm, want string
+	}{
+		{"plain", "base", "", ""},
+		{"asked", "base", "swtpm", "swtpm"},
+		{"inherited", "tpm-base", "", "swtpm"},
+		{"declined", "tpm-base", "none", ""},
+	} {
+		v, e := c.create(protocol.Request{Name: tc.name, Template: tc.template, Symbols: "debug", TPM: tc.tpm, Disposable: true})
+		if e != nil || v.TPM != tc.want {
+			t.Fatal(tc, v.TPM, e)
+		}
+	}
+	if _, e := c.create(protocol.Request{Name: "bad", Template: "base", Symbols: "debug", TPM: "passthru"}); e == nil || !strings.Contains(e.Error(), "swtpm or none") {
+		t.Fatal(e)
+	}
+	// A stored record can't name another TPM type.
+	var v model.VM
+	if e := store.Read(c.path("vms", "asked"), &v); e != nil {
+		t.Fatal(e)
+	}
+	v.TPM = "passthru"
+	if e := store.Write(c.path("vms", "asked"), v); e != nil {
+		t.Fatal(e)
+	}
+	if _, e := c.load("asked"); e == nil {
+		t.Fatal("loaded an unknown TPM type")
+	}
+}
+
+func TestBhyveTPMStartsSwtpmThroughSupervisor(t *testing.T) {
+	dir, r, c := testController(t)
+	seed(t, c, dir)
+	c.Config.Swtpm = config.SwtpmPrograms[0]
+	plain := createTest(t, c, "plain", false, true)
+	if args := bhyveArgs(c, plain); slices.ContainsFunc(args, func(a string) bool { return strings.HasPrefix(a, "tpm,") }) {
+		t.Fatal(args)
+	}
+	v, e := c.create(protocol.Request{Name: "tpm", Template: "base", Symbols: "debug", TPM: "swtpm", Disposable: true})
+	if e != nil {
+		t.Fatal(e)
+	}
+	socket := filepath.Join(c.runtime("tpm"), "tpm", "swtpm.sock")
+	if args := bhyveArgs(c, v); !slices.Contains(args, "tpm,swtpm,"+socket) || args[len(args)-1] != "tpm" {
+		t.Fatal(args)
+	}
+	if v, e = c.start("tpm"); e != nil {
+		t.Fatal(e)
+	}
+	args := supervisorArgs(t, r, c)
+	state := filepath.Join(c.Config.StateRoot, "tpm", "tpm")
+	want := []string{"--tpm-program", config.SwtpmPrograms[0], "--tpm-state", state, "--tpm-socket", socket}
+	at := slices.Index(args, "--tpm-program")
+	if at < 0 || !slices.Equal(args[at:at+len(want)], want) || slices.Contains(args, "--tpm-control") || slices.Index(args, "--") < at {
+		t.Fatal(args)
+	}
+	for _, d := range []string{state, filepath.Dir(state), filepath.Dir(socket)} {
+		if info, e := os.Stat(d); e != nil || info.Mode().Perm() != 0700 {
+			t.Fatal(d, info, e)
+		}
+	}
+	if v.TPMDevice == nil || v.TPMDevice.StateDir != state || v.TPMDevice.Socket != socket {
+		t.Fatalf("%+v", v.TPMDevice)
+	}
+	// The reported device is not stored.
+	b, e := os.ReadFile(c.path("vms", "tpm"))
+	if e != nil || strings.Contains(string(b), "tpm_device") {
+		t.Fatal(string(b), e)
+	}
+}
+
+func TestQEMUTPMUsesControlChannel(t *testing.T) {
+	dir, _, c := qemuController(t, "zfs")
+	seedLinux(t, c, dir)
+	v, e := c.create(protocol.Request{Name: "tpm", Template: "debian", Symbols: "linux-debug", TPM: "swtpm", Disposable: true})
+	if e != nil {
+		t.Fatal(e)
+	}
+	args, e := (&qemuHost{c}).args(v)
+	if e != nil {
+		t.Fatal(e)
+	}
+	socket := filepath.Join(c.runtime("tpm"), "tpm", "swtpm.sock")
+	joined := strings.Join(args, " ")
+	for _, want := range []string{"-chardev socket,id=chrtpm,path=" + socket, "-tpmdev emulator,id=tpm0,chardev=chrtpm", "-device tpm-crb,tpmdev=tpm0"} {
+		if !strings.Contains(joined, want) {
+			t.Fatal(want, args)
+		}
+	}
+	if flags := c.tpmFlags(v); !slices.Contains(flags, "--tpm-control") || !slices.Contains(flags, config.SwtpmPrograms[1]) {
+		t.Fatal(flags)
+	}
+}
+
+func TestTPMResetDestroyAndLogs(t *testing.T) {
+	dir, _, c := testController(t)
+	seed(t, c, dir)
+	if _, e := c.create(protocol.Request{Name: "kept", Template: "base", Symbols: "debug", TPM: "swtpm"}); e != nil {
+		t.Fatal(e)
+	}
+	createTest(t, c, "plain", false, true)
+	state := c.tpmState("kept")
+	writeTest(t, filepath.Join(state, "tpm2-00.permall"), "identity")
+	writeTest(t, c.tpmLog("kept"), "swtpm started\n")
+	if _, e := c.resetTPM("plain", true); e == nil || !strings.Contains(e.Error(), "no TPM") {
+		t.Fatal(e)
+	}
+	if _, e := c.resetTPM("kept", false); e == nil || !strings.Contains(e.Error(), "--confirm") {
+		t.Fatal(e)
+	}
+	if !exists(filepath.Join(state, "tpm2-00.permall")) {
+		t.Fatal("reset without confirmation")
+	}
+	logs, e := c.logs("kept", 10)
+	if e != nil || !slices.Equal(logs["tpm"], []string{"swtpm started"}) {
+		t.Fatal(logs, e)
+	}
+	if _, e = c.resetTPM("kept", true); e != nil || exists(filepath.Join(state, "tpm2-00.permall")) || !exists(state) {
+		t.Fatal(e)
+	}
+	response := c.Handle(context.Background(), protocol.Request{Version: protocol.Version, Operation: "vm_tpm_reset", Name: "kept", Confirm: true})
+	if !response.OK {
+		t.Fatal(response)
+	}
+	writeTest(t, filepath.Join(state, "tpm2-00.permall"), "identity")
+	if e = c.destroy("kept", true); e != nil || exists(state) {
+		t.Fatal(e)
+	}
+}
+
+func TestHostDoctorRequiresSwtpmOnlyWhenUsed(t *testing.T) {
+	dir, _, c := testController(t)
+	seed(t, c, dir)
+	c.Config.Swtpm = filepath.Join(dir, "missing-swtpm")
+	find := func() protocol.DoctorCheck {
+		for _, check := range c.doctor() {
+			if check.Name == "tpm:swtpm" {
+				return check
+			}
+		}
+		t.Fatal("no swtpm check")
+		return protocol.DoctorCheck{}
+	}
+	if check := find(); !check.OK || !strings.Contains(check.Detail, "unavailable") {
+		t.Fatal(check)
+	}
+	if _, e := c.create(protocol.Request{Name: "tpm", Template: "base", Symbols: "debug", TPM: "swtpm", Disposable: true}); e != nil {
+		t.Fatal(e)
+	}
+	if check := find(); check.OK || !strings.Contains(check.Detail, "needed by VM tpm") {
+		t.Fatal(check)
+	}
+	c.Config.DryRun = false
+	if e := c.prepareTPM(model.VM{Name: "tpm", TPM: model.TPMSwtpm}); e == nil || !strings.Contains(e.Error(), "not installed") {
+		t.Fatal(e)
+	}
+}
+
+// tpmProcesses owns the supervisor and swtpm PIDs it is told are running.
+type tpmProcesses struct{ running map[uint32]string }
+
+func (p *tpmProcesses) Owned(_ context.Context, pid uint32, program, _ string) bool {
+	return p.running[pid] == program
+}
+func (p *tpmProcesses) Live(pid uint32) bool { return p.running[pid] != "" }
+func (p *tpmProcesses) Signal(pid uint32) error {
+	delete(p.running, pid)
+	return nil
+}
+
+func TestStartWaitsForTPM(t *testing.T) {
+	dir, _, c := testController(t)
+	seed(t, c, dir)
+	v, e := c.create(protocol.Request{Name: "tpm", Template: "base", Symbols: "debug", TPM: "swtpm", Disposable: true})
+	if e != nil {
+		t.Fatal(e)
+	}
+	c.Config.DryRun = false
+	c.Clock = fakeClock{}
+	p := &tpmProcesses{running: map[uint32]string{42: c.helper(supervisorProgram)}}
+	c.Processes = p
+	// Supervisor running, swtpm not ready: not failed, so nothing is undone.
+	if failed, e := c.waitTPM(v, 42); failed || e == nil || !strings.Contains(e.Error(), "did not become ready") {
+		t.Fatal(failed, e)
+	}
+	writeTest(t, c.tpmOptions(v).PIDFile, "43\n")
+	writeTest(t, c.tpmSocket("tpm"), "")
+	p.running[43] = c.Config.Swtpm
+	if failed, e := c.waitTPM(v, 42); failed || e != nil {
+		t.Fatal(failed, e)
+	}
+	if d := c.tpmDevice(v); d.PID == nil || *d.PID != 43 {
+		t.Fatalf("%+v", d)
+	}
+	// The supervisor gave up: the error carries swtpm's log.
+	p.running = map[uint32]string{}
+	writeTest(t, c.tpmLog("tpm"), "cannot open state\n")
+	if failed, e := c.waitTPM(v, 42); !failed || e == nil || !strings.Contains(e.Error(), "cannot open state") {
+		t.Fatal(failed, e)
+	}
+	if failed, e := c.waitTPM(model.VM{Name: "plain"}, 42); failed || e != nil {
+		t.Fatal(failed, e)
+	}
+}
+
+func TestDoctorCapabilitiesListTPMAsArray(t *testing.T) {
+	dir, _, c := testController(t)
+	for swtpm, want := range map[string]string{filepath.Join(dir, "missing"): `"tpm":[]`, c.Config.Firmware: `"tpm":["swtpm"]`} {
+		c.Config.Swtpm = swtpm
+		response := c.Handle(context.Background(), protocol.Request{Version: protocol.Version, Operation: "host_doctor"})
+		if !strings.Contains(string(response.Data), want) {
+			t.Fatal(want, string(response.Data))
+		}
+	}
+}

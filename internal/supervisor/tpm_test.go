@@ -7,6 +7,7 @@ import (
 	"os/signal"
 	"path/filepath"
 	"slices"
+	"strconv"
 	"strings"
 	"syscall"
 	"testing"
@@ -69,7 +70,8 @@ func TestMain(m *testing.M) {
 		_ = os.WriteFile(filepath.Join(value("--tpmstate", "dir="), "saved"), nil, 0600)
 		os.Exit(0)
 	case <-time.After(after):
-		os.Exit(1)
+		code, _ := strconv.Atoi(os.Getenv("FAKE_SWTPM_EXIT_CODE"))
+		os.Exit(code)
 	}
 }
 
@@ -136,6 +138,7 @@ func TestTPMRunsAroundHypervisor(t *testing.T) {
 func TestTPMExitIsTheExitReason(t *testing.T) {
 	tpm := fakeTPM(t)
 	t.Setenv("FAKE_SWTPM_EXIT_AFTER", "200ms")
+	t.Setenv("FAKE_SWTPM_EXIT_CODE", "1")
 	status := filepath.Join(t.TempDir(), "exit.json")
 	marker := tpm.ExitedMarker
 	// The hypervisor sees the marker the supervisor writes, then exits as
@@ -148,6 +151,28 @@ func TestTPMExitIsTheExitReason(t *testing.T) {
 	var record model.ExitRecord
 	if e = store.Read(status, &record); e != nil || record.Reason != model.ExitTPM {
 		t.Fatal(record, e)
+	}
+}
+
+// QEMU shuts swtpm down through the control channel as it exits; a crash
+// there is still a failure.
+func TestTPMControlChannelShutdown(t *testing.T) {
+	for code, want := range map[string]bool{"0": false, "3": true} {
+		tpm := fakeTPM(t)
+		tpm.Control = true
+		t.Setenv("FAKE_SWTPM_EXIT_AFTER", "200ms")
+		t.Setenv("FAKE_SWTPM_EXIT_CODE", code)
+		status := filepath.Join(t.TempDir(), "exit.json")
+		if _, e := runChild(context.Background(), Options{Status: status, TPM: &tpm, Command: []string{"/bin/sleep", "1"}}, make(chan os.Signal)); e != nil {
+			t.Fatal(e)
+		}
+		var record model.ExitRecord
+		if e := store.Read(status, &record); e != nil || (record.Reason == model.ExitTPM) != want {
+			t.Fatal(code, record, e)
+		}
+		if _, e := os.Stat(tpm.ExitedMarker); (e == nil) != want {
+			t.Fatal(code, "marker", e)
+		}
 	}
 }
 

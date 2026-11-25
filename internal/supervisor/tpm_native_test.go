@@ -247,3 +247,38 @@ func TestNativeTPMPIDFile(t *testing.T) {
 		t.Fatal(string(out), e)
 	}
 }
+
+// With the real swtpm and QEMU: QEMU shuts swtpm down as it exits, which is
+// not a TPM failure. Emulation is enough; no guest runs.
+func TestNativeTPMNormalQEMUExit(t *testing.T) {
+	tpm := nativeTPM(t)
+	tpm.Control = true
+	program := ""
+	for _, p := range config.QEMUPrograms {
+		if _, e := os.Stat(p); e == nil {
+			program = p
+			break
+		}
+	}
+	if program == "" {
+		t.Skip("QEMU is not installed")
+	}
+	status := filepath.Join(t.TempDir(), "exit.json")
+	events := filepath.Join(filepath.Dir(tpm.Socket), "qmp")
+	signals := make(chan os.Signal, 1)
+	go func() { time.Sleep(4 * time.Second); signals <- syscall.SIGTERM }()
+	code, e := runChild(context.Background(), Options{Status: status, TPM: &tpm, QMPEvents: events, Command: []string{program,
+		"-machine", "q35,accel=tcg", "-display", "none", "-nodefaults", "-no-user-config", "-S",
+		"-qmp", "unix:" + events + ",server=on,wait=off",
+		"-chardev", "socket,id=chrtpm,path=" + tpm.Socket, "-tpmdev", "emulator,id=tpm0,chardev=chrtpm", "-device", "tpm-crb,tpmdev=tpm0"}}, signals)
+	if e != nil || code != 0 {
+		t.Fatal(code, e)
+	}
+	var record model.ExitRecord
+	if e = store.Read(status, &record); e != nil || record.Reason != model.ExitSignal {
+		t.Fatalf("%+v %v", record, e)
+	}
+	if _, e = os.Stat(tpm.ExitedMarker); !os.IsNotExist(e) {
+		t.Fatal("marked a normal exit as a TPM failure", e)
+	}
+}

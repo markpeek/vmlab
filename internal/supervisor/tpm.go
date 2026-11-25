@@ -105,13 +105,32 @@ func (p *tpmProcess) exited() bool {
 	}
 }
 
-// watch creates the exited marker if swtpm ends before stop is called.
+// failed reports whether swtpm ended by itself. QEMU tells swtpm to shut down
+// as it exits, through the control channel, so there a clean exit isn't a
+// failure. bhyve has no such channel.
+func (p *tpmProcess) failed() bool {
+	return p.exited() && (!p.t.Control || !p.cmd.ProcessState.Success())
+}
+
+// shutdownGrace is how long QEMU may take to exit after it has shut swtpm down.
+const shutdownGrace = 5 * time.Second
+
+// watch creates the exited marker if swtpm ends before stopped is closed. A
+// clean exit with a control channel is marked only if QEMU then keeps running.
 func (p *tpmProcess) watch(stopped <-chan struct{}) {
 	select {
 	case <-p.done:
-		_ = os.WriteFile(p.t.ExitedMarker, nil, 0600)
 	case <-stopped:
+		return
 	}
+	if !p.failed() {
+		select {
+		case <-stopped:
+			return
+		case <-time.After(shutdownGrace):
+		}
+	}
+	_ = os.WriteFile(p.t.ExitedMarker, nil, 0600)
 }
 
 // stop ends swtpm and removes its socket. swtpm 0.10 ignores a SIGTERM that

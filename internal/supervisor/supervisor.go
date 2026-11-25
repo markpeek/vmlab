@@ -275,7 +275,7 @@ func runOnce(ctx context.Context, o Options, signals <-chan os.Signal) (int, *ex
 	e := cmd.Wait()
 	close(done)
 	<-forwarded
-	if tpm != nil && tpm.exited() {
+	if tpm != nil && tpm.failed() {
 		r.mu.Lock()
 		r.tpmExited = true
 		r.mu.Unlock()

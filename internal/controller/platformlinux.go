@@ -287,6 +287,10 @@ func (h *linuxPlatform) unmount(mountpoint string) error {
 	_, e := h.c.run(linuxUmnt, mountpoint)
 	return e
 }
+func (h *linuxPlatform) checkUFS(string, bool) (string, error) {
+	return "", fmt.Errorf("a Linux host can't check UFS file systems")
+}
+
 func (h *linuxPlatform) fsType(name string) string {
 	return map[string]string{"ufs": "ufs", "ext4": "ext4", "msdos": "vfat"}[name]
 }

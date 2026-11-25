@@ -141,7 +141,10 @@ func (c *Controller) helperCommand(program, pidfile, output string, args ...stri
 	return e
 }
 
-func (c *Controller) start(name string) (v model.VM, err error) {
+func (c *Controller) start(name string) (model.VM, error) { return c.startRepair(name, false) }
+
+// startRepair starts a VM, repairing a damaged root file system if asked.
+func (c *Controller) startRepair(name string, repair bool) (v model.VM, err error) {
 	v, e := c.status(name)
 	if e != nil {
 		return v, e
@@ -151,6 +154,9 @@ func (c *Controller) start(name string) (v model.VM, err error) {
 	}
 	if e = c.runnable(v); e != nil {
 		return v, e
+	}
+	if repair && v.Provisioning() != model.ProvisionMount {
+		return v, fmt.Errorf("--repair applies only to VMs prepared by mounting their disk")
 	}
 	engine := c.engineFor(v)
 	// Establish the group-accessible parent before the private mount directory
@@ -179,7 +185,7 @@ func (c *Controller) start(name string) (v model.VM, err error) {
 	if e = c.prepareTPM(v); e != nil {
 		return v, e
 	}
-	if v, e = c.prepareGuest(v); e != nil {
+	if v, e = c.prepareGuest(v, repair); e != nil {
 		return v, e
 	}
 	if v.StorageBackend == "file" {
@@ -396,6 +402,13 @@ func (c *Controller) logs(name string, n uint64) (map[string][]string, error) {
 		return nil, e
 	}
 	out := map[string][]string{}
+	if exists(c.fsckLog(name)) {
+		lines, e := tail(c.fsckLog(name), n)
+		if e != nil {
+			return nil, e
+		}
+		out["fsck"] = lines
+	}
 	if v.TPM != "" {
 		lines, e := tail(c.tpmLog(name), n)
 		if e != nil {

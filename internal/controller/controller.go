@@ -143,7 +143,7 @@ func (c *Controller) dispatch(r protocol.Request) (any, string, error) {
 		v, e := c.list()
 		return v, "VMs", e
 	case "vm_start":
-		v, e := c.start(r.Name)
+		v, e := c.startRepair(r.Name, r.Repair)
 		return v, "VM started", e
 	case "vm_status", "run_status":
 		v, e := c.status(r.Name)

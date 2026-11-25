@@ -123,7 +123,7 @@ A hypervisor escape yields root on both platforms (see section 6).
 
 | Data | Where | Protection |
 |------|-------|------------|
-| Template UFS root (mount provisioning, FreeBSD guests on bhyve) | host kernel UFS, read-write | Writes go through `os.Root`, so symlinks cannot redirect them. The host kernel still parses the image. |
+| Template UFS root (mount provisioning, FreeBSD guests on bhyve) | host kernel UFS, read-write | Writes go through `os.Root`, so symlinks cannot redirect them. `fsck_ffs -p` checks the file system first, and a damaged one is not mounted. The host kernel and `fsck_ffs`, as root, still parse the image. |
 | Linux dump disk (kdump) | host kernel ext4/ext2fs, read-only | Mounted `ro,noload,nosuid,nodev,noexec` on Linux and `ro` ext2fs on FreeBSD. Files are copied through `os.Root`, regular files only, and only from a crash directory newer than the VM's start. |
 | FreeBSD kernel dump headers | `internal/kerneldump` (Go) | Bounds and parity checks, version and block-size checks, and identical leading and trailing headers. Fuzzed. |
 | Flattened kdump records | `internal/flatdump` (Go) | Per-record size cap of 1 GiB; truncated input is rejected. |
@@ -204,7 +204,9 @@ In priority order:
    offsets and create a large sparse file. Cap the output at the dump disk or
    guest memory size.
 4. **Host kernel parsing of guest file systems.** This affects mount
-   provisioning (UFS) and kdump collection (ext4). Seed provisioning and
+   provisioning (UFS) and kdump collection (ext4). The check before a UFS
+   mount catches crash damage, not a deliberately crafted image, whose clean
+   flag skips it. Seed provisioning and
    guest-memory dumps avoid it.
 5. **No per-user ownership or quotas** within the lab group.
 

@@ -104,7 +104,7 @@ func (c *Controller) collect(name string) (string, error) {
 	if extractErr != nil {
 		verifyErr = fmt.Errorf("extraction failed before verification")
 	}
-	for _, file := range []string{"serial.log", "hypervisor.log", "hypervisor-argv.json"} {
+	for _, file := range []string{"serial.log", "hypervisor.log", "hypervisor-argv.json", "fsck.log"} {
 		src := filepath.Join(c.runtime(name), file)
 		if exists(src) {
 			if e = copyFile(src, filepath.Join(output, file)); e != nil {

@@ -97,7 +97,7 @@ func TestNativeFileStorage(t *testing.T) {
 			}
 		}
 	}()
-	if _, err = c.prepareGuest(v); err != nil {
+	if _, err = c.prepareGuest(v, false); err != nil {
 		t.Fatal(err)
 	}
 	err = c.withImage(v.Disk, mountpoint, func(device string) error {

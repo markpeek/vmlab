@@ -466,7 +466,7 @@ func TestFilePreparationUsesMDPartitionAndDetaches(t *testing.T) {
 		}
 		return r.Run(ctx, p, args, input)
 	})
-	if _, err := c.prepareGuest(v); err != nil {
+	if _, err := c.prepareGuest(v, false); err != nil {
 		t.Fatal(err)
 	}
 	if len(r.images) != 0 || len(r.mounts) != 0 {
@@ -646,7 +646,7 @@ func TestFileGuestRejectsSymlinkMountAndCleansAttachment(t *testing.T) {
 		}
 		return r.Run(ctx, p, args, input)
 	})
-	if _, err := c.prepareGuest(v); err == nil {
+	if _, err := c.prepareGuest(v, false); err == nil {
 		t.Fatal("mounted through symlink")
 	}
 	if len(r.images) != 0 {

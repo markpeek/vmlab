@@ -133,7 +133,7 @@ func macFor(tap uint16) string {
 
 // prepareGuest configures the guest before boot. Mount mode edits the
 // FreeBSD root directly; seed mode regenerates the seed and payload disks.
-func (c *Controller) prepareGuest(v model.VM) (model.VM, error) {
+func (c *Controller) prepareGuest(v model.VM, repair bool) (model.VM, error) {
 	if v.Provisioning() == model.ProvisionSeed {
 		v, e := c.writeSeeds(v)
 		if e != nil {
@@ -148,13 +148,30 @@ func (c *Controller) prepareGuest(v model.VM) (model.VM, error) {
 		return v, c.withImage(v.Disk, filepath.Join(c.runtime(v.Name), "mount"), func(device string) error {
 			prepared := v
 			prepared.Disk = device
-			return c.prepareGuestDevice(prepared)
+			return c.prepareGuestDevice(prepared, repair)
 		})
 	}
-	return v, c.prepareGuestDevice(v)
+	return v, c.prepareGuestDevice(v, repair)
 }
 
-func (c *Controller) prepareGuestDevice(v model.VM) error {
+// fsckLog is the output of the check of v's root file system at its last
+// start, kept because the check changes a disk a crash left behind.
+func (c *Controller) fsckLog(name string) string { return filepath.Join(c.runtime(name), "fsck.log") }
+
+// checkGuestRoot checks v's root file system before the host mounts it.
+func (c *Controller) checkGuestRoot(v model.VM, device string, repair bool) error {
+	text, e := c.platform.checkUFS(device, repair)
+	if writeErr := os.WriteFile(c.fsckLog(v.Name), []byte(text), 0640); writeErr != nil {
+		return errors.Join(e, writeErr)
+	}
+	if e == nil {
+		return nil
+	}
+	lines, _ := tail(c.fsckLog(v.Name), 3)
+	return fmt.Errorf("the root file system of VM %s is damaged and was not mounted: %s; see vm logs (fsck). To repair it, which can remove damaged files, use vm start %s --repair (%w)", v.Name, strings.Join(lines, "; "), v.Name, e)
+}
+
+func (c *Controller) prepareGuestDevice(v model.VM, repair bool) error {
 	var symbols model.SymbolSet
 	if e := store.Read(c.path("symbols", v.Symbols), &symbols); e != nil {
 		return e
@@ -178,6 +195,9 @@ func (c *Controller) prepareGuestDevice(v model.VM) error {
 	// MkdirAll accepts a symlink to a directory; mount would follow it.
 	if info, e := os.Lstat(mountpoint); e != nil || !info.IsDir() {
 		return fmt.Errorf("guest mount point %s is not a directory", mountpoint)
+	}
+	if e = c.checkGuestRoot(v, "/dev/"+partition, repair); e != nil {
+		return e
 	}
 	if e = c.platform.mount(c.platform.fsType("ufs"), "/dev/"+partition, mountpoint, false); e != nil {
 		return e

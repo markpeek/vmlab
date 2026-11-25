@@ -141,6 +141,8 @@ func Command() *cobra.Command {
 				f.Uint16Var(&gdb, "gdb-port", 0, "Loopback GDB port")
 				f.BoolVar(&r.Disposable, "disposable", false, "Allow cleanup without confirmation")
 			}
+		case "vm_start":
+			f.BoolVar(&r.Repair, "repair", false, "If the guest's root file system is damaged, repair it with fsck_ffs -y, which can remove damaged files")
 		case "vm_stop":
 			f.BoolVar(&r.Force, "force", false, "Force poweroff")
 		case "vm_logs":

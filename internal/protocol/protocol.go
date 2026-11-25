@@ -45,6 +45,9 @@ type Request struct {
 	// TPM selects a VM's TPM at creation ("swtpm" or "none"; empty takes
 	// the template's) or a template's default at import.
 	TPM string `json:"tpm,omitempty"`
+	// Repair lets vm_start run a full fsck on a guest root file system that
+	// the automatic one can't fix.
+	Repair bool `json:"repair,omitempty"`
 	// Arch is an imported template's architecture; empty means amd64.
 	Arch string `json:"arch,omitempty"`
 }

@@ -152,6 +152,12 @@ Each `vm start` installs the registered kernel:
   guest applies at boot. A FreeBSD guest on QEMU reboots once when its kernel
   changes. A Linux guest on QEMU boots the symbol set's `bzImage` directly.
 
+Before mounting a FreeBSD guest's root, `vm start` runs `fsck_ffs -p` on it;
+`vm logs` shows the output as `fsck`. If the file system is damaged beyond
+that, the start fails and nothing is mounted. `vm start NAME --repair` runs
+`fsck_ffs -y`, which can remove damaged files: ask the user first, especially
+when the test concerns file systems.
+
 `vm stop` asks for an ACPI poweroff: SIGTERM to bhyve, or QMP
 `system_powerdown` on QEMU. Request an orderly shutdown inside the guest when
 preserving guest data.

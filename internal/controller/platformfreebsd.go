@@ -20,6 +20,7 @@ const (
 	ifconfig = "/sbin/ifconfig"
 	mdconfig = "/sbin/mdconfig"
 	gpart    = "/sbin/gpart"
+	fsckFFS  = "/sbin/fsck_ffs"
 	bsdMount = "/sbin/mount"
 	bsdUmnt  = "/sbin/umount"
 	kldstat  = "/sbin/kldstat"
@@ -42,7 +43,7 @@ func (h *freebsdPlatform) doctor() []protocol.DoctorCheck {
 	if h.c.Config.StorageBackend == "file" {
 		storageProgram = mdconfig
 	}
-	checks := binaryChecks(storageProgram, savecore, ifconfig, gpart, bsdMount, bsdUmnt)
+	checks := binaryChecks(storageProgram, savecore, ifconfig, gpart, fsckFFS, bsdMount, bsdUmnt)
 	return append(checks, h.c.kernelChecks("tuntap", "bridge")...)
 }
 
@@ -224,6 +225,23 @@ func (h *freebsdPlatform) unmount(mountpoint string) error {
 	_, e := h.c.run(bsdUmnt, mountpoint)
 	return e
 }
+
+// checkUFS preens: fsck_ffs -p skips a clean file system, fixes what an
+// interrupted soft-updates file system is expected to need, and fails on
+// anything else. The kernel would mount such a file system read-write as it
+// is, and allocate from metadata a crashing guest left behind.
+func (h *freebsdPlatform) checkUFS(device string, repair bool) (string, error) {
+	out := ""
+	if repair {
+		text, e := h.c.run(fsckFFS, "-y", device)
+		if out = text; e != nil {
+			return out, e
+		}
+	}
+	text, e := h.c.run(fsckFFS, "-p", device)
+	return out + text, e
+}
+
 func (h *freebsdPlatform) fsType(name string) string {
 	return map[string]string{"ufs": "ufs", "ext4": "ext2fs", "msdos": "msdosfs"}[name]
 }

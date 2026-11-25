@@ -1,5 +1,6 @@
 analyzer:crash
 analyzer:kgdb
+binary:/sbin/fsck_ffs
 binary:/sbin/gpart
 binary:/sbin/ifconfig
 binary:/sbin/mount

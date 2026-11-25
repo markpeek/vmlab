@@ -43,6 +43,10 @@ type platform interface {
 	detachImage(device string) error
 	mount(fstype, device, mountpoint string, readOnly bool) error
 	unmount(mountpoint string) error
+	// checkUFS checks an unmounted UFS file system before it is mounted,
+	// fixing what is safe to fix; with repair it fixes everything. It
+	// returns the checker's output.
+	checkUFS(device string, repair bool) (string, error)
 	// fsType maps a portable file system name ("ufs", "ext4", "msdos") to
 	// this host's mount type.
 	fsType(name string) string

@@ -189,21 +189,40 @@ using real PTYs; an operator may additionally inspect the live console.
 
 ## Verification status
 
-Verified on real systems so far:
+**Linux/QEMU-KVM**, checked on 2026-11-25 on Debian 13 (kernel 7.2, AMD
+Ryzen AI MAX+ 395) with QEMU 10.0.13, OVMF 2025.02, swtpm 0.7.1, squid 6.13,
+crash 8.0.6 and file storage on ext4:
 
-- a real Linux kernel boots under KVM through the controller, broker and
-  supervisor, and its memory is collected after a panic
-  (`make test-qemu-smoke`);
-- the QMP client against QEMU 10;
-- generated FAT32 seed and payload images, read back with mtools.
+- `make ci`, `make test-qemu-smoke` and `make test-qemu-freebsd`;
+- native acceptance (`make test-lab`, with the panic opt-in) for a Debian 13
+  guest and a FreeBSD 15.1 guest: boot, counters, SSH/SCP, 9P, console,
+  reset, stop/start, dump collection, and crash analysis of the Linux core;
+- tap and bridge networking under systemd and NetworkManager: one tap per VM,
+  taps made by other tools left alone, nothing left after `vm destroy`;
+- the FreeBSD seed hook: the provisioning reboot, a second start with no
+  reboot, a panic dump to the dump disk, and `vmcore.N` from the built-in
+  reader;
+- Linux guests with `guest-memory` and with `kdump` (kdump-tools);
+- the systemd unit: guests, consoles and swtpm survive `systemctl restart
+  vmlabd`, and VMs from an earlier build are recognized through `/proc`
+  after their helpers are replaced;
+- stop reasons: `poweroff`, `forced`, `reboot`, `signal`, `tpm-exited`;
+- swtpm TPMs for Linux and FreeBSD guests: state and PCR persistence,
+  `vm tpm reset`, a killed swtpm, and collection from a TPM guest;
+- the squid package proxy for apt and pkg, the domain allowlist, caching with
+  `guest_proxy_apt_http`, and removal when `guest_proxy` is unset;
+- `vm list`, `vm wait`, identity order and `--ssh-option` limits;
+- FreeBSD/arm64 under emulation: seed provisioning, a panic and its dump;
+- the permission checks: the lab group can reach the control and console
+  sockets but not QMP, serial or swtpm sockets.
 
-The FreeBSD guest on bhyve path is unchanged behind the host interface; its
-exact-argv and recorded-command tests still pass.
+Not verified on Linux: ZFS storage, PCI passthrough, Fedora or Ubuntu guests,
+and kgdb analysis (the dump is left for offline analysis).
 
-Not yet verified on real hardware: tap and bridge networking on Linux (needs
-root), the FreeBSD guest seed hook on QEMU, the Linux kdump path, and Linux
-guests on bhyve. Treat these as implemented but unproven until a native
-acceptance run passes for that pairing.
+**FreeBSD/bhyve**: changes up to 722d0b4 were tested there live, including a
+Debian guest. Later changes to the Linux guest script (module installation and
+SSH setup at every boot) have run only on QEMU so far; check Linux guests on
+bhyve again before relying on them.
 
 ## Local checks
 

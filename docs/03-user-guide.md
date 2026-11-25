@@ -472,7 +472,7 @@ vmlab vm status test-1
 
 `vm stop` asks for an ACPI poweroff: SIGTERM to the bhyve supervisor, which
 forwards it to bhyve as a power-button press, or QMP `system_powerdown` on
-QEMU. It waits up to 10 seconds. Request a shutdown inside the guest when
+QEMU. It waits up to 10 seconds (30 for an emulated VM). Request a shutdown inside the guest when
 preserving guest data matters:
 
 ```text
@@ -578,13 +578,16 @@ vmlab vm create arm-1 --template arm64-15 --symbols arm64-generic --cpus 2 --dis
   architecture, emulation for others. `vm list` shows `qemu (emulated)`, and
   `host doctor` lists `architectures`.
 - Emulated VMs have no 9P share, passthrough, TPM or `vm stats`. Crash dumps,
-  `run analyze`, the GDB stub and SSH are meant to work as for amd64.
-- Boot takes about a minute, and `vm stop` can exceed its 10-second wait while
-  the guest is still shutting down; check `vm status`.
+  `run analyze`, the GDB stub, SSH and package access work as for amd64.
+- Boot takes about a minute. A guest that is still booting may not react to
+  `vm stop`; check `vm status` before using `--force`. Other vmlab commands
+  wait while `vm stop` does.
 - Timing, memory-ordering and hardware-driver results from an emulated guest
   are not evidence about real arm64 hardware.
 
-The full lifecycle with a tap and a mounted disk has not been verified yet.
+Building only `kernel` and its modules is enough: each `vm start` installs the
+symbol set's kernel and modules in the guest. Copy or register the cross-built
+`sys/GENERIC` directory from an approved import root.
 
 ## 9. Use the hybrid access channels
 

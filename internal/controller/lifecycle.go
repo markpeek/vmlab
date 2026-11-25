@@ -298,6 +298,16 @@ func (c *Controller) start(name string) (v model.VM, err error) {
 	v.TPMDevice = c.tpmDevice(v)
 	return v, nil
 }
+
+// stopSeconds is how long stop waits for the VM to end. The wait holds the
+// controller's lock, so it stays short even for slow emulated guests.
+func stopSeconds(v model.VM) int {
+	if v.Emulated {
+		return 30
+	}
+	return 10
+}
+
 func (c *Controller) stop(name string, force bool) (model.VM, error) {
 	v, e := c.status(name)
 	if e != nil || v.Phase != model.Running {
@@ -312,11 +322,12 @@ func (c *Controller) stop(name string, force bool) (model.VM, error) {
 		return v, e
 	}
 	if !c.Config.DryRun {
-		for i := 0; i < 100 && c.owned(v.PID, name); i++ {
+		seconds := stopSeconds(v)
+		for i := 0; i < seconds*10 && c.owned(v.PID, name); i++ {
 			c.Clock.Sleep(100 * time.Millisecond)
 		}
 		if c.owned(v.PID, name) {
-			return v, fmt.Errorf("VM did not stop within 10 seconds; use --force")
+			return v, fmt.Errorf("VM did not stop within %d seconds; it may still be shutting down, so check vm status before using --force", seconds)
 		}
 	}
 	v.Phase = model.Stopped

@@ -558,7 +558,8 @@ logs for offline analysis.
 - A stopped process causes status to record its exit status and reason and
   stop the console broker.
 - Graceful stop signals only the verified supervisor (bhyve) or sends QMP
-  `system_powerdown` (QEMU), then waits up to 10 seconds.
+  `system_powerdown` (QEMU), then waits up to 10 seconds, or 30 for
+  an emulated VM.
 - Forced stop uses the scoped bhyvectl operation for the named VM, or QMP
   `quit`.
 - Reset ends the VM on both hypervisors, because a guest reboot does; start

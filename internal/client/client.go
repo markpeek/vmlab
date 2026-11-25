@@ -8,10 +8,13 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"maps"
 	"net"
 	"os"
 	"os/exec"
+	"slices"
 	"strconv"
+	"strings"
 	"syscall"
 	"text/tabwriter"
 	"time"
@@ -268,7 +271,7 @@ func render(w io.Writer, jsonOutput bool, operation string, r protocol.Response)
 			}
 		}
 		caps := d.Capabilities
-		if _, e := fmt.Fprintf(w, "Hypervisor: %s on %s, storage %s\nGuests: %v\nArchitectures: %v\nDump methods: %v\nAnalyzers: %v\n", caps.Hypervisor, caps.HostOS, caps.Storage, caps.GuestOS, caps.Architectures, caps.DumpMethods, caps.Analyzers); e != nil {
+		if _, e := fmt.Fprintf(w, "Hypervisor: %s on %s, storage %s\nGuests: %v\nArchitectures: %v\nDump methods: %v\nAnalyzers: %v\n", caps.Hypervisor, caps.HostOS, caps.Storage, caps.GuestOS, architectures(caps.Architectures), caps.DumpMethods, caps.Analyzers); e != nil {
 			return e
 		}
 		_, e := fmt.Fprintln(w, "Result:", r.Message)
@@ -287,6 +290,15 @@ func render(w io.Writer, jsonOutput bool, operation string, r protocol.Response)
 		return enc.Encode(value)
 	}
 	return nil
+}
+
+// architectures lists how a host runs each guest architecture.
+func architectures(m map[string]string) string {
+	out := []string{}
+	for _, arch := range slices.Sorted(maps.Keys(m)) {
+		out = append(out, arch+" ("+m[arch]+")")
+	}
+	return strings.Join(out, ", ")
 }
 
 // renderVMs prints one line per VM; --json gives the complete records.

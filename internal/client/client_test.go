@@ -114,3 +114,9 @@ func TestVMListTable(t *testing.T) {
 		t.Fatal(out.String(), e)
 	}
 }
+
+func TestArchitecturesLine(t *testing.T) {
+	if got := architectures(map[string]string{"arm64": "emulated", "amd64": "hardware"}); got != "amd64 (hardware), arm64 (emulated)" {
+		t.Fatal(got)
+	}
+}

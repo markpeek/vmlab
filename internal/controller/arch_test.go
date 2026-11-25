@@ -238,3 +238,9 @@ func TestRunnableExplainsForeignVMs(t *testing.T) {
 		t.Fatal(e)
 	}
 }
+
+func TestStopWaitsLongerForEmulatedVMs(t *testing.T) {
+	if stopSeconds(model.VM{}) != 10 || stopSeconds(model.VM{Emulated: true}) != 30 {
+		t.Fatal(stopSeconds(model.VM{}), stopSeconds(model.VM{Emulated: true}))
+	}
+}

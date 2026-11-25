@@ -174,9 +174,14 @@ func (h *qemuEngine) args(v model.VM) ([]string, error) {
 	if v.Payload != "" {
 		args = append(args, "-drive", "if=none,id=payload0,format=raw,readonly=on,file="+q(v.Payload), "-device", "virtio-blk-pci,drive=payload0,bus=pcie.0,addr=0x6,serial=vmlab-payload")
 	}
+	nic := "virtio-net-pci,netdev=net0,bus=pcie.0,addr=0x7,mac=" + v.MAC
+	if v.Emulated {
+		// The card's option ROM is x86 code, which other firmware rejects.
+		nic += ",romfile="
+	}
 	args = append(args,
 		"-netdev", "tap,id=net0,ifname="+v.Tap+",script=no,downscript=no",
-		"-device", "virtio-net-pci,netdev=net0,bus=pcie.0,addr=0x7,mac="+v.MAC)
+		"-device", nic)
 	if v.DumpMethodName() == model.DumpGuestMemory {
 		args = append(args, "-device", "pvpanic")
 	}

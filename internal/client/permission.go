@@ -1,9 +1,12 @@
 package client
 
 import (
+	"errors"
 	"fmt"
+	"io/fs"
 	"os"
 	"os/user"
+	"path/filepath"
 	"slices"
 	"strconv"
 	"syscall"
@@ -43,6 +46,10 @@ type systemGroups struct{}
 
 func (systemGroups) socketGroup(path string) (int, string, error) {
 	info, e := os.Stat(path)
+	if errors.Is(e, fs.ErrPermission) {
+		// The runtime directory is closed to others and has the same group.
+		info, e = os.Stat(filepath.Dir(path))
+	}
 	if e != nil {
 		return 0, "", e
 	}

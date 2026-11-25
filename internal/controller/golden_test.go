@@ -130,6 +130,7 @@ func goldenFileController(t *testing.T) (string, *runner.Real, *Controller) {
 	t.Helper()
 	dir, r, c := testController(t)
 	c.Config.StorageBackend = "file"
+	c.Config.DumpSize = "4K" // dump images are allocated in full
 	c.Config.StorageRoot = filepath.Join(c.Config.StateRoot, "storage")
 	if e := c.initFileStorage(); e != nil {
 		t.Fatal(e)
@@ -144,7 +145,9 @@ func qemuZFS(t *testing.T) (string, *runner.Real, *Controller) {
 
 func qemuFile(t *testing.T) (string, *runner.Real, *Controller) {
 	t.Helper()
-	return qemuController(t, "file")
+	dir, r, c := qemuController(t, "file")
+	c.Config.DumpSize = "4K" // dump images are allocated in full
+	return dir, r, c
 }
 
 func TestGoldenDoctor(t *testing.T) {

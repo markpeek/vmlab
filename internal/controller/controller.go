@@ -17,6 +17,8 @@ import (
 	"vmlab/internal/runner"
 	"vmlab/internal/stats"
 	"vmlab/internal/store"
+
+	"golang.org/x/sys/unix"
 )
 
 const (
@@ -216,6 +218,22 @@ func (c *Controller) path(kind, name string) string {
 func (c *Controller) runtime(name string) string {
 	return filepath.Join(c.Config.RuntimeRoot(), "vms", name)
 }
+
+// socketPathMax is the longest Unix socket path this system accepts: 107
+// bytes on Linux and 103 on FreeBSD.
+var socketPathMax = len(unix.RawSockaddrUnix{}.Path) - 1
+
+// checkSocketPaths refuses a VM whose sockets in the runtime directory would
+// be too long to bind, which otherwise surfaces only as a console broker or
+// QEMU failing to start.
+func (c *Controller) checkSocketPaths(name string) error {
+	longest := filepath.Join(c.runtime(name), model.QEMUPrivateDir, "qmp-events.sock")
+	if len(longest) > socketPathMax {
+		return fmt.Errorf("VM %s's sockets under %s would be %d bytes long, more than the %d this system allows; use a shorter VM name or socket_path", name, c.runtime(name), len(longest), socketPathMax)
+	}
+	return nil
+}
+
 func (c *Controller) share(name string) string {
 	return filepath.Join(c.Config.StateRoot, "shares", name)
 }
@@ -361,6 +379,9 @@ func (c *Controller) create(r protocol.Request) (v model.VM, err error) {
 	}
 	if exists(c.path("vms", r.Name)) {
 		return v, fmt.Errorf("VM already exists")
+	}
+	if e := c.checkSocketPaths(r.Name); e != nil {
+		return v, e
 	}
 	var t model.Template
 	if e := store.Read(c.path("templates", r.Template), &t); e != nil {

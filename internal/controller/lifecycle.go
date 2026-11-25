@@ -152,6 +152,9 @@ func (c *Controller) startRepair(name string, repair bool) (v model.VM, err erro
 	if v.Phase == model.Running {
 		return v, fmt.Errorf("VM is running")
 	}
+	if e = c.checkSocketPaths(name); e != nil {
+		return v, e
+	}
 	if e = c.runnable(v); e != nil {
 		return v, e
 	}
@@ -237,7 +240,7 @@ func (c *Controller) startRepair(name string, repair bool) (v model.VM, err erro
 			c.Clock.Sleep(10 * time.Millisecond)
 		}
 		if !ready {
-			return v, fmt.Errorf("console broker did not become ready")
+			return v, fmt.Errorf("console broker did not become ready%s", logTail(filepath.Join(runtime, "console-broker.log")))
 		}
 	}
 	args, e := engine.args(v)

@@ -33,7 +33,10 @@ test-arm64:
 test-lab: build
 	sh scripts/test-lab.sh
 
-install: build
+# Uses the binaries from a previous make when they exist, so "make && sudo
+# make install" works when root's PATH has no go. Run make after changes.
+install:
+	@for b in vmlab vmlabd vmlab-supervise vmlab-console; do [ -x bin/$$b ] || { $(MAKE) build; break; }; done
 	sh scripts/install.sh "$(PREFIX)" "$(DESTDIR)"
 
 install-skill:

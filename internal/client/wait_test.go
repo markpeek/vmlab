@@ -54,6 +54,7 @@ func TestWait(t *testing.T) {
 	stopped := model.VM{Name: "case", Phase: model.Stopped, ExitReason: model.ExitReboot}
 	refused := sshResult{text: "connect to host 192.0.2.10 port 22: Connection refused"}
 	denied := sshResult{text: "root@192.0.2.10: Permission denied (publickey)."}
+	dropped := sshResult{text: "kex_exchange_identification: read: Connection reset by peer"}
 	for _, tc := range []struct {
 		name    string
 		ssh     bool
@@ -74,6 +75,9 @@ func TestWait(t *testing.T) {
 		{"panics", true, "", []model.VM{running, panicked}, []sshResult{refused}, "panicked", 2},
 		{"denied for a while", true, "", []model.VM{running}, []sshResult{denied, denied, {out: "x"}}, "", 4},
 		{"denied", true, "", []model.VM{running}, []sshResult{denied}, "keeps refusing the SSH key", 60},
+		// sshd penalizes the failed logins and drops later connections.
+		{"denied then penalized", true, "", []model.VM{running}, []sshResult{denied, denied, dropped}, "keeps refusing the SSH key", 60},
+		{"dropped while booting", true, "", []model.VM{running}, []sshResult{dropped}, "not ready after 1m30s", 90},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			w, elapsed := fakeWaiter(tc.release, tc.vms, tc.results)

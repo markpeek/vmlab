@@ -79,7 +79,7 @@ func (w waiter) wait(ctx context.Context, ssh bool, timeout time.Duration) (prot
 				if text != "" {
 					last = fmt.Errorf("%s (%w)", text, e)
 				}
-				if !strings.Contains(text, "Permission denied") {
+				if !strings.Contains(text, "Permission denied") && (deniedSince.IsZero() || !penaltyDrop(text)) {
 					deniedSince = time.Time{}
 				} else if deniedSince.IsZero() {
 					deniedSince = w.now()
@@ -96,6 +96,14 @@ func (w waiter) wait(ctx context.Context, ssh bool, timeout time.Duration) (prot
 		}
 		w.sleep(ctx, waitInterval)
 	}
+}
+
+// penaltyDrop reports an ssh failure that OpenSSH 9.8 and later produce once
+// sshd's PerSourcePenalties, on by default, penalize the host for failed
+// logins: sshd drops the connection during the key exchange. After a refused
+// key it means the guest still refuses it.
+func penaltyDrop(text string) bool {
+	return strings.Contains(text, "Connection reset by peer") || strings.Contains(text, "Connection closed by")
 }
 
 // newWaiter waits for the named VM through the controller socket.

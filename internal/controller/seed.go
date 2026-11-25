@@ -226,26 +226,31 @@ func (c *Controller) seedFiles(v model.VM, s model.SymbolSet, key string) ([]fat
 		return append(files, fat.File{Path: "user-data", Data: []byte("#cloud-config\n")}), nil
 	}
 	script := linuxGuestScript(v, s, c.linuxProxyScript(""))
-	files = append(files, fat.File{Path: "vmlab/linux-guest.sh", Data: []byte(script)}, fat.File{Path: "user-data", Data: []byte(linuxUserData(v, key))})
-	return files, nil
+	files = append(files, fat.File{Path: "vmlab/linux-guest.sh", Data: []byte(script)}, fat.File{Path: "vmlab/sshd_config", Data: []byte(sshdSettings + "\n")})
+	if key != "" {
+		files = append(files, fat.File{Path: "vmlab/authorized_keys", Data: []byte(key + "\n")})
+	}
+	aptHTTP := c.Config.GuestProxy != "" && c.Config.GuestProxyAptHTTP
+	if aptHTTP {
+		files = append(files, fat.File{Path: "vmlab/apt-http.sh", Data: []byte(c.linuxAptHTTPScript(""))})
+	}
+	return append(files, fat.File{Path: "user-data", Data: []byte(linuxUserData(v, aptHTTP))}), nil
 }
 
 // linuxUserData is the cloud-init configuration for a Linux guest. The guest
-// script runs from the seed volume on every boot, before services start.
-func linuxUserData(v model.VM, key string) string {
+// script runs from the seed volume on every boot, before services start, and
+// installs root's key, the sshd settings and host keys itself: cloud-init
+// writes those only on an instance's first boot and doesn't flush them, so a
+// panic soon after that boot could leave the guest unreachable. With aptHTTP,
+// the switch to plain-HTTP archives runs again at the end of the instance's
+// first boot, after cloud-init has written apt's mirror lists.
+func linuxUserData(v model.VM, aptHTTP bool) string {
 	var b strings.Builder
-	fmt.Fprintf(&b, "#cloud-config\nhostname: %s\npreserve_hostname: false\ndisable_root: false\nssh_pwauth: false\n", v.Name)
-	if key != "" {
-		fmt.Fprintf(&b, "ssh_authorized_keys:\n  - %q\n", key)
-	}
-	b.WriteString("write_files:\n  - path: /etc/ssh/sshd_config.d/50-vmlab.conf\n    permissions: \"0644\"\n    content: |\n")
-	for _, line := range strings.Split(sshdSettings, "\n") {
-		fmt.Fprintf(&b, "      %s\n", line)
-	}
-	if key != "" {
-		fmt.Fprintf(&b, "  - path: /root/.ssh/authorized_keys\n    permissions: \"0600\"\n    content: %q\n", key+"\n")
-	}
+	fmt.Fprintf(&b, "#cloud-config\nhostname: %s\npreserve_hostname: false\ndisable_root: false\nssh_pwauth: false\nssh_deletekeys: false\n", v.Name)
 	b.WriteString("bootcmd:\n  - [/bin/sh, -c, \"mkdir -p /run/vmlab/seed && mount -o ro /dev/disk/by-label/" + seedLabel + " /run/vmlab/seed && /bin/sh /run/vmlab/seed/vmlab/linux-guest.sh; umount /run/vmlab/seed\"]\n")
+	if aptHTTP {
+		b.WriteString("runcmd:\n  - [/bin/sh, -c, \"mkdir -p /run/vmlab/seed && mount -o ro /dev/disk/by-label/" + seedLabel + " /run/vmlab/seed && /bin/sh /run/vmlab/seed/vmlab/apt-http.sh; umount /run/vmlab/seed\"]\n")
+	}
 	return b.String()
 }
 
@@ -263,6 +268,30 @@ kdump=%[3]t
 install=%[4]t
 payload=/dev/disk/by-label/%[5]s
 dump=/dev/disk/by-id/virtio-%[6]s
+here=$(dirname "$0")
+# SSH. This runs before sshd at every boot and flushes what it writes, so a
+# panic or hard reset soon after the first boot can't leave the guest without
+# host keys, root's key or sshd settings. Host keys are made once per
+# instance, so clones of one template still differ, and again if one is
+# empty.
+instance=$(sed -n 's/^instance-id: //p' "$here/../meta-data" 2>/dev/null)
+renew=false
+[ -n "$instance" ] && [ "$instance" != "$(cat /var/lib/vmlab/host-keys 2>/dev/null)" ] && renew=true
+for k in /etc/ssh/ssh_host_*_key /etc/ssh/ssh_host_*_key.pub; do
+	[ -e "$k" ] && [ ! -s "$k" ] && renew=true
+done
+$renew && rm -f /etc/ssh/ssh_host_*_key /etc/ssh/ssh_host_*_key.pub
+ssh-keygen -A >/dev/null 2>&1 || :
+if $renew && [ -n "$instance" ]; then
+	sync
+	mkdir -p /var/lib/vmlab && echo "$instance" > /var/lib/vmlab/host-keys
+fi
+if [ -f "$here/authorized_keys" ]; then
+	install -d -m 0700 /root/.ssh
+	cmp -s "$here/authorized_keys" /root/.ssh/authorized_keys || install -m 0600 "$here/authorized_keys" /root/.ssh/authorized_keys
+fi
+install -d -m 0755 /etc/ssh/sshd_config.d
+cmp -s "$here/sshd_config" /etc/ssh/sshd_config.d/50-vmlab.conf || install -m 0644 "$here/sshd_config" /etc/ssh/sshd_config.d/50-vmlab.conf
 if $kdump && [ -e "$dump" ]; then
 	if ! blkid "$dump" >/dev/null 2>&1; then
 		# No journal or newer ext4 features: a FreeBSD host mounts this
@@ -276,16 +305,29 @@ if $kdump && [ -e "$dump" ]; then
 	[ -f /etc/kdump.conf ] && { grep -q '^path ' /etc/kdump.conf && sed -i 's|^path .*|path /var/crash|' /etc/kdump.conf || echo 'path /var/crash' >> /etc/kdump.conf; }
 fi
 %[9]s
+sync
 [ -e "$payload" ] || exit 0
 mkdir -p /run/vmlab/payload
 mount -o ro "$payload" /run/vmlab/payload || exit 0
-if [ -n "$release" ] && [ -f "/run/vmlab/payload/modules/$release.tar" ]; then
-	rm -rf "/lib/modules/$release.vmlab-new"
-	mkdir -p "/lib/modules/$release.vmlab-new" &&
-		tar -xf "/run/vmlab/payload/modules/$release.tar" -C "/lib/modules/$release.vmlab-new" &&
-		rm -rf "/lib/modules/$release" &&
-		mv "/lib/modules/$release.vmlab-new" "/lib/modules/$release" &&
-		depmod -a "$release"
+manifest=$(cat /run/vmlab/payload/MANIFEST 2>/dev/null)
+modules="/lib/modules/$release"
+if [ -n "$release" ] && [ -f "/run/vmlab/payload/modules/$release.tar" ] &&
+	{ [ -z "$manifest" ] || [ "$manifest" != "$(cat "$modules/.vmlab-manifest" 2>/dev/null)" ]; }; then
+	# A panic or hard reset soon after boot must not catch a half-written
+	# module tree: the guest needs it, vfat included, to read this seed. The
+	# new tree is flushed before it replaces the old one, and the marker that
+	# skips an unchanged set on later boots is written last.
+	rm -rf "$modules.vmlab-new" "$modules.vmlab-old"
+	mkdir -p "$modules.vmlab-new" &&
+		tar -xf "/run/vmlab/payload/modules/$release.tar" -C "$modules.vmlab-new" &&
+		sync &&
+		{ [ ! -e "$modules" ] || mv "$modules" "$modules.vmlab-old"; } &&
+		mv "$modules.vmlab-new" "$modules" &&
+		depmod -a "$release" &&
+		sync &&
+		echo "$manifest" > "$modules/.vmlab-manifest" &&
+		sync &&
+		rm -rf "$modules.vmlab-old"
 fi
 if $kdump && [ -x /etc/kernel/postinst.d/kdump-tools ] && [ ! -e "/var/lib/kdump/initrd.img-$(uname -r)" ]; then
 	/etc/kernel/postinst.d/kdump-tools "$(uname -r)" "/boot/vmlinuz-$(uname -r)"

@@ -20,8 +20,8 @@ On either host you need:
 - The analyzer for each guest OS you will debug: `kgdb` suitable for the
   FreeBSD guest kernel, or `crash` for Linux guests. A host without one can
   still collect dumps for offline analysis.
-- Optionally `swtpm` 0.10 or later (FreeBSD package `swtpm`, Debian
-  `swtpm`), only for VMs with a TPM (section 8.3).
+- Optionally `swtpm` (FreeBSD package `swtpm`, Debian `swtpm`; tested with
+  0.10 on FreeBSD and 0.7.1 on Debian 13), only for VMs with a TPM (section 8.3).
 
 A FreeBSD host additionally needs:
 
@@ -969,8 +969,10 @@ human output rather than JSON transport of command streams.
 
 The default target runs `go build` for all four binaries under `bin/`. Go
 reuses cached build results when sources and dependencies are unchanged.
-`make install` depends on that build target, then installs the binaries and
-service files for the host OS.
+`make install` installs the binaries already in `bin/` and the service files
+for the host OS; it builds only when a binary is missing, so it doesn't need
+Go on root's `PATH`. Run `make` after changing the source, before
+`sudo make install`.
 
 ### `host doctor` still prints JSON
 
@@ -1064,7 +1066,7 @@ before restarting a VM whose dump you need.
 ### VM restart reports existing bridge membership
 
 Current versions detect existing membership and reuse it. If this occurs with
-an older installed binary, rebuild, run `sudo make install`, and restart
+an older installed binary, run `make` and `sudo make install`, and restart
 `vmlabd`.
 
 ### Collection fails

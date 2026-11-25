@@ -8,6 +8,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"syscall"
 	"testing"
 	"vmlab/internal/config"
 	"vmlab/internal/protocol"
@@ -147,7 +148,7 @@ func TestTightenTreeRemovesGroupWrite(t *testing.T) {
 	if e = os.Chmod(filepath.Join(top, "console.sock"), 0660); e != nil {
 		t.Fatal(e)
 	}
-	if e = tightenTree(top, filepath.Join(top, "shares")); e != nil {
+	if e = tightenTree(top, nil, filepath.Join(top, "shares")); e != nil {
 		t.Fatal(e)
 	}
 	for p, want := range map[string]os.FileMode{".": os.ModeSetgid | 0750, "vms": 0750, "vms/old.json": 0640, "shares/guest": 0777, "console.sock": 0660} {
@@ -176,7 +177,7 @@ func TestTightenTreeFollowsSymlinkedRoot(t *testing.T) {
 	if e := os.Symlink(target, link); e != nil {
 		t.Fatal(e)
 	}
-	if e := tightenTree(link, filepath.Join(link, "shares")); e != nil {
+	if e := tightenTree(link, nil, filepath.Join(link, "shares")); e != nil {
 		t.Fatal(e)
 	}
 	for p, want := range map[string]os.FileMode{"vms": 0750, "shares/guest": 0777} {
@@ -226,5 +227,65 @@ func TestPrepareDirectoriesMigratesExternalFileStorage(t *testing.T) {
 		if info.Mode().Perm() != want {
 			t.Fatal(path, info.Mode(), want)
 		}
+	}
+}
+
+// systemd resets a RuntimeDirectory to root:root at every start; the runtime
+// tree gets its group back. The test moves entries between two of the
+// caller's own groups instead of from root.
+func TestTightenTreeRestoresRuntimeGroup(t *testing.T) {
+	groups, e := os.Getgroups()
+	if e != nil {
+		t.Fatal(e)
+	}
+	from, to := os.Getgid(), -1
+	for _, g := range groups {
+		if g != from {
+			to = g
+			break
+		}
+	}
+	if to < 0 {
+		t.Skip("needs membership of a second group")
+	}
+	top := t.TempDir()
+	vm := filepath.Join(top, "vms/a")
+	if e = os.MkdirAll(filepath.Join(vm, "qemu"), 0750); e != nil {
+		t.Fatal(e)
+	}
+	listener, e := net.Listen("unix", filepath.Join(vm, "console.sock"))
+	if e != nil {
+		t.Fatal(e)
+	}
+	defer func() { _ = listener.Close() }()
+	outside := filepath.Join(t.TempDir(), "outside")
+	if e = os.WriteFile(outside, nil, 0600); e != nil {
+		t.Fatal(e)
+	}
+	if e = os.Symlink(outside, filepath.Join(vm, "link")); e != nil {
+		t.Fatal(e)
+	}
+	other := filepath.Join(vm, "other.log")
+	if e = os.WriteFile(other, nil, 0640); e != nil {
+		t.Fatal(e)
+	}
+	if e = os.Chown(other, -1, to); e != nil {
+		t.Fatal(e)
+	}
+	if e = tightenTree(top, &groupChange{from: from, to: to}); e != nil {
+		t.Fatal(e)
+	}
+	for _, p := range []string{top, filepath.Join(top, "vms"), vm, filepath.Join(vm, "qemu"), filepath.Join(vm, "console.sock"), filepath.Join(vm, "link"), other} {
+		var st syscall.Stat_t
+		if e = syscall.Lstat(p, &st); e != nil {
+			t.Fatal(e)
+		}
+		if int(st.Gid) != to {
+			t.Fatal(p, "group", st.Gid, "want", to)
+		}
+	}
+	var st syscall.Stat_t
+	if e = syscall.Stat(outside, &st); e != nil || int(st.Gid) != from {
+		t.Fatal("followed a symlink out of the tree", st.Gid, e)
 	}
 }

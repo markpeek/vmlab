@@ -18,8 +18,9 @@ import (
 // directory is closed to the group before its entries are listed. It never
 // follows symlinks, leaves sockets writable for clients, does not cross into
 // another filesystem such as a guest mounted for preparation, and skips the
-// given subtrees.
-func tightenTree(top string, skip ...string) error {
+// given subtrees. With a regroup rule, entries in group regroup.from are
+// moved to group regroup.to.
+func tightenTree(top string, regroup *groupChange, skip ...string) error {
 	// Configured roots are trusted and may be symlinks, such as /var/db on
 	// another volume. Walk their targets, and match skips against the same
 	// resolved paths.
@@ -63,6 +64,11 @@ func tightenTree(top string, skip ...string) error {
 				return e
 			}
 		}
+		if regroup != nil && int(st.Gid) == regroup.from && (root || int(st.Uid) == os.Geteuid()) {
+			if e = os.Lchown(path, -1, regroup.to); e != nil {
+				return e
+			}
+		}
 		kind := uint32(st.Mode) & unix.S_IFMT
 		mode := uint32(st.Mode) & 07777
 		if kind == unix.S_IFLNK || kind == unix.S_IFSOCK || mode&0022 == 0 {
@@ -74,6 +80,9 @@ func tightenTree(top string, skip ...string) error {
 		return chmodNoFollow(path, mode&^0022)
 	})
 }
+
+// groupChange moves entries from one group to another.
+type groupChange struct{ from, to int }
 
 // chmodNoFollow changes a mode without following a symlink swapped in after
 // the walk examined path. Linux kernels before 6.6 reject fchmodat with
@@ -121,8 +130,18 @@ func prepareDirectories(cfg config.Config, gid int) error {
 			return err
 		}
 	}
+	// systemd resets a unit's RuntimeDirectory to root:root, recursively, at
+	// every start. Units from earlier releases declared one, which left
+	// vms/NAME and console.sock out of the lab group after a restart. Entries
+	// under the runtime root get the group they inherited from its set-group-ID
+	// directory back; their modes already limit what the group can do.
+	runtime := filepath.Clean(cfg.RuntimeRoot())
 	for _, root := range roots {
-		if err := tightenTree(root.path, filepath.Join(cfg.StateRoot, "shares")); err != nil {
+		var regroup *groupChange
+		if filepath.Clean(root.path) == runtime && gid != 0 {
+			regroup = &groupChange{from: 0, to: gid}
+		}
+		if err := tightenTree(root.path, regroup, filepath.Join(cfg.StateRoot, "shares")); err != nil {
 			return err
 		}
 	}

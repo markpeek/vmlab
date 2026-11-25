@@ -71,6 +71,16 @@ func tail(path string, n uint64) ([]string, error) {
 	return all[len(all)-int(n):], nil
 }
 
+// logTail is ": LINE" for the last line of a helper's log, or "" when it is
+// empty, so a failed start can say why.
+func logTail(path string) string {
+	lines, e := tail(path, 1)
+	if e != nil || len(lines) == 0 {
+		return ""
+	}
+	return ": " + lines[0]
+}
+
 const managedStart = "# BEGIN vmlab managed settings"
 const managedEnd = "# END vmlab managed settings"
 

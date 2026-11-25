@@ -71,18 +71,24 @@ template's file system), and include `CONFIG_PVPANIC=y`,
 
 ## What the seed does at every boot
 
-cloud-init applies the hostname, root's authorized key, an sshd drop-in and
-a static address matched by MAC. Its `bootcmd` then runs
-`vmlab/linux-guest.sh` from the seed disk, which:
+cloud-init applies the hostname and a static address matched by MAC. Its
+`bootcmd` then runs `vmlab/linux-guest.sh` from the seed disk, before sshd
+starts. Everything it writes is flushed to disk before it finishes, so a
+panic or hard reset soon after boot can't leave the guest broken. It:
 
-1. for kdump, formats the dump disk (`/dev/disk/by-id/virtio-vmlab-dump`)
+1. installs root's authorized key and the sshd drop-in
+   (`/etc/ssh/sshd_config.d/50-vmlab.conf`), and creates the SSH host keys
+   once per VM, or again if one is empty. cloud-init would write these only
+   on the first boot, without flushing them;
+2. for kdump, formats the dump disk (`/dev/disk/by-id/virtio-vmlab-dump`)
    as ext4 the first time, mounts it at `/var/crash` and points
    kdump-tools or kexec-tools there;
-2. writes or removes the proxy settings for apt, dnf and SSH sessions,
+3. writes or removes the proxy settings for apt, dnf and SSH sessions,
    following `guest_proxy`;
-3. installs `lib/modules/RELEASE` from the payload disk (label `VMLABPAYLD`)
-   and runs `depmod`;
-4. on bhyve, if it is not already running the delivered kernel:
+4. installs `lib/modules/RELEASE` from the payload disk (label `VMLABPAYLD`)
+   and runs `depmod`, when the payload's `MANIFEST` differs from the one
+   recorded in `/lib/modules/RELEASE/.vmlab-manifest`;
+5. on bhyve, if it is not already running the delivered kernel:
    - installs it as `/boot/vmlinuz-RELEASE`;
    - builds an initrd with update-initramfs or dracut when none is
      delivered;

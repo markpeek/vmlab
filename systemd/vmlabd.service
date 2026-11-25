@@ -7,12 +7,11 @@ After=network.target
 Type=simple
 ExecStart=/usr/local/sbin/vmlabd --config /usr/local/etc/vmlab.toml
 # Guests keep running while the controller restarts, as they do with the
-# FreeBSD rc script: only the daemon itself is stopped, and the runtime
-# directory holding their console and QMP sockets is kept.
+# FreeBSD rc script: only the daemon itself is stopped. vmlabd creates its
+# runtime directory itself, with the socket group. No RuntimeDirectory: systemd
+# would reset its whole tree to root:root at every start, closing running
+# guests' console sockets to the lab group.
 KillMode=process
-RuntimeDirectory=vmlab
-RuntimeDirectoryMode=2750
-RuntimeDirectoryPreserve=yes
 Restart=on-failure
 NoNewPrivileges=yes
 

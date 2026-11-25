@@ -245,13 +245,48 @@ func TestLinuxSeedAndPayload(t *testing.T) {
 		t.Fatal(network)
 	}
 	user := readFAT(t, v.Seed, "user-data")
-	if !strings.HasPrefix(user, "#cloud-config\n") || !strings.Contains(user, "ssh-ed25519 AAAAC3Nza lab@test") || !strings.Contains(user, "/dev/disk/by-label/CIDATA") {
+	if !strings.HasPrefix(user, "#cloud-config\n") || !strings.Contains(user, "ssh_deletekeys: false\n") || !strings.Contains(user, "/dev/disk/by-label/CIDATA") {
 		t.Fatal(user)
+	}
+	// cloud-init writes SSH settings only on the first boot, unflushed; the
+	// guest script installs them from the seed at every boot instead.
+	if strings.Contains(user, "ssh_authorized_keys") || strings.Contains(user, "write_files") {
+		t.Fatal("user-data still has per-instance SSH writes", user)
+	}
+	if readFAT(t, v.Seed, "vmlab/authorized_keys") != "ssh-ed25519 AAAAC3Nza lab@test\n" || readFAT(t, v.Seed, "vmlab/sshd_config") != sshdSettings+"\n" {
+		t.Fatal("seed SSH files")
 	}
 	script := readFAT(t, v.Seed, "vmlab/linux-guest.sh")
 	if !strings.Contains(script, `release="6.12.0-vmlab"`) || !strings.Contains(script, "kdump=true") || !strings.Contains(script, "install=false") {
 		t.Fatal(script)
 	}
+	if strings.Contains(user, "runcmd") {
+		t.Fatal("runcmd without guest_proxy_apt_http", user)
+	}
+	// Debian cloud images rewrite apt's mirror lists with https:// after
+	// bootcmd on an instance's first boot, so the switch runs again later.
+	c.Config.GuestProxy, c.Config.GuestProxyAptHTTP = "http://192.0.2.1:3128", true
+	if v, e = c.writeSeeds(v); e != nil {
+		t.Fatal(e)
+	}
+	user = readFAT(t, v.Seed, "user-data")
+	if !strings.Contains(user, "runcmd:\n") || !strings.Contains(user, "/bin/sh /run/vmlab/seed/vmlab/apt-http.sh") {
+		t.Fatal(user)
+	}
+	if readFAT(t, v.Seed, "vmlab/apt-http.sh") != c.linuxAptHTTPScript("") {
+		t.Fatal("apt-http.sh")
+	}
+	root := t.TempDir()
+	writeTest(t, filepath.Join(root, "etc/apt/mirrors/debian.list"), "https://deb.debian.org/debian\n")
+	apt := filepath.Join(t.TempDir(), "apt-http.sh")
+	writeTest(t, apt, c.linuxAptHTTPScript(root))
+	if out, e := exec.Command("/bin/sh", apt).CombinedOutput(); e != nil {
+		t.Fatal(string(out), e)
+	}
+	if b, _ := os.ReadFile(filepath.Join(root, "etc/apt/mirrors/debian.list")); string(b) != "http://deb.debian.org/debian\n" {
+		t.Fatalf("%q", b)
+	}
+	c.Config.GuestProxy, c.Config.GuestProxyAptHTTP = "", false
 	archive := readFAT(t, v.Payload, "modules/6.12.0-vmlab.tar")
 	tr := tar.NewReader(strings.NewReader(archive))
 	names := map[string]string{}
@@ -694,6 +729,22 @@ func TestLinuxGuestScriptOnBhyve(t *testing.T) {
 	}
 	if strings.Contains(script, "kexec") || strings.Contains(script, "%!") {
 		t.Fatal("script uses kexec or has a formatting error")
+	}
+	for _, want := range []string{`"$instance" != "$(cat /var/lib/vmlab/host-keys`, "ssh-keygen -A", `install -m 0600 "$here/authorized_keys" /root/.ssh/authorized_keys`, `"$here/sshd_config" /etc/ssh/sshd_config.d/50-vmlab.conf`} {
+		if !strings.Contains(script, want) {
+			t.Errorf("script lacks %q", want)
+		}
+	}
+	// Modules are flushed before they replace the installed tree, and the
+	// marker that skips an unchanged set is written after a second flush.
+	order := []string{`"$manifest" != "$(cat "$modules/.vmlab-manifest"`, `tar -xf`, `sync &&`, `mv "$modules.vmlab-new" "$modules"`, `depmod -a "$release"`, `sync &&`, `echo "$manifest" > "$modules/.vmlab-manifest"`, `sync &&`}
+	rest := script
+	for _, want := range order {
+		i := strings.Index(rest, want)
+		if i < 0 {
+			t.Fatalf("module install lacks %q in order", want)
+		}
+		rest = rest[i+len(want):]
 	}
 	path := filepath.Join(t.TempDir(), "linux-guest.sh")
 	writeTest(t, path, script)

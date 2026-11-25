@@ -66,6 +66,7 @@ On FreeBSD:
 ```sh
 sudo pw groupadd vmlab                       # if not already present
 sudo pw groupmod vmlab -m USER
+make
 sudo make install
 ```
 
@@ -74,6 +75,7 @@ On Linux:
 ```sh
 sudo groupadd vmlab                          # if not already present
 sudo usermod -aG vmlab USER
+make
 sudo make install
 ```
 

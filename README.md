@@ -147,7 +147,9 @@ client; configure only its matching public-key path in `ssh_authorized_key`.
 vmlab template import freebsd-base /approved/base.raw
 vmlab symbols register driver-debug /approved/kernel-build --kind host-build
 vmlab run start repro-1 --template freebsd-base --symbols driver-debug
-vmlab vm ssh repro-1 -i /path/to/private-key -- uname -a
+export VMLAB_IDENTITY=/path/to/private-key
+vmlab vm wait repro-1 --ssh
+vmlab vm ssh repro-1 -- uname -a
 vmlab vm push repro-1 ./driver.ko /tmp/driver.ko -i /path/to/private-key
 vmlab vm logs repro-1 --lines 200
 vmlab vm console repro-1

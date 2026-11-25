@@ -169,8 +169,8 @@ func Command() *cobra.Command {
 		add("run", verb+" NAME", "run_"+verb, 1)
 	}
 	for _, verb := range []string{"console", "ssh", "push", "pull"} {
-		var identity string
-		var recursive bool
+		var remote Remote
+		var connectTimeout uint16
 		v := verb
 		cmd := &cobra.Command{Use: v + " NAME", Args: cobra.MinimumNArgs(1)}
 		if v == "console" {
@@ -184,12 +184,17 @@ func Command() *cobra.Command {
 			cmd.Use += " [-- COMMAND...]"
 		}
 		if v != "console" {
-			cmd.Flags().StringVarP(&identity, "identity", "i", "", "Client SSH private key")
+			remoteFlags(cmd, &remote, &connectTimeout)
 		}
 		if v == "push" || v == "pull" {
-			cmd.Flags().BoolVarP(&recursive, "recursive", "r", false, "Copy directories recursively")
+			cmd.Flags().BoolVarP(&remote.Recursive, "recursive", "r", false, "Copy directories recursively")
 		}
 		cmd.RunE = func(cmd *cobra.Command, args []string) error {
+			if v != "console" {
+				if e := remote.resolve(cmd, connectTimeout); e != nil {
+					return e
+				}
+			}
 			op := "vm_status"
 			if v == "console" {
 				op = "vm_console"
@@ -221,7 +226,7 @@ func Command() *cobra.Command {
 			if vm.Phase != model.Running {
 				return fmt.Errorf("VM is not running")
 			}
-			program, argv, e := RemoteArgs(v, vm, identity, recursive, args[1:])
+			program, argv, e := RemoteArgs(v, vm, remote, args[1:])
 			if e != nil {
 				return e
 			}
@@ -243,7 +248,53 @@ func Command() *cobra.Command {
 		}
 		groups["vm"].AddCommand(cmd)
 	}
+	groups["vm"].AddCommand(waitCommand(&socket, &jsonOutput))
 	return root
+}
+
+// remoteFlags adds the flags of commands that connect to a guest.
+func remoteFlags(cmd *cobra.Command, remote *Remote, connectTimeout *uint16) {
+	f := cmd.Flags()
+	f.StringVarP(&remote.Identity, "identity", "i", "", "Client SSH private key (default: "+IdentityVariable+", then identity in vmlab/client.toml)")
+	f.Uint16Var(connectTimeout, "connect-timeout", 10, "Seconds to wait for the guest's SSH server")
+	f.StringArrayVar(&remote.Options, "ssh-option", nil, "ssh option KEY=VALUE: "+strings.Join(sshOptions, ", "))
+}
+
+// resolve completes the connection settings from flags and defaults.
+func (r *Remote) resolve(cmd *cobra.Command, connectTimeout uint16) (e error) {
+	if cmd.Flags().Changed("connect-timeout") {
+		if connectTimeout == 0 {
+			return fmt.Errorf("--connect-timeout must be positive")
+		}
+		r.Options = append(r.Options, fmt.Sprintf("ConnectTimeout=%d", connectTimeout))
+	}
+	for _, option := range r.Options {
+		if e = validateSSHOption(option); e != nil {
+			return e
+		}
+	}
+	r.Identity, e = resolveIdentity(r.Identity)
+	return e
+}
+
+func waitCommand(socket *string, jsonOutput *bool) *cobra.Command {
+	var remote Remote
+	var connectTimeout uint16
+	var ssh bool
+	var timeout uint32
+	cmd := &cobra.Command{Use: "wait NAME", Short: "Wait until a VM runs and, with --ssh, its guest accepts commands", Args: cobra.ExactArgs(1)}
+	remoteFlags(cmd, &remote, &connectTimeout)
+	cmd.Flags().BoolVar(&ssh, "ssh", false, "Also wait until the guest runs a command over SSH, on the symbol set's kernel release if it has one")
+	cmd.Flags().Uint32Var(&timeout, "timeout", 300, "Seconds to wait")
+	cmd.RunE = func(cmd *cobra.Command, args []string) error {
+		if ssh {
+			if e := remote.resolve(cmd, connectTimeout); e != nil {
+				return e
+			}
+		}
+		return runWait(cmd.Context(), newWaiter(*socket, args[0], remote), cmd.OutOrStdout(), *jsonOutput, args[0], ssh, time.Duration(timeout)*time.Second)
+	}
+	return cmd
 }
 func render(w io.Writer, jsonOutput bool, operation string, r protocol.Response) error {
 	if jsonOutput {

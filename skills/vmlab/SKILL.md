@@ -39,7 +39,8 @@ the same on every host and guest.
 4. Poll `run status NAME`. Use `vm logs NAME` for bounded serial, hypervisor
    and broker output; do not attach an interactive console merely to poll
    progress.
-5. Use `vm ssh`, `vm push` and `vm pull` for routine control and file transfer
+5. Use `vm wait NAME --ssh` to learn when the guest is ready, then `vm ssh`,
+   `vm push` and `vm pull` for routine control and file transfer
    while the guest network is healthy. Use `vm console` only for boot recovery,
    panic capture, or an interactive kernel debugger. It connects through the
    exclusive console broker, so serial logging continues during the session.

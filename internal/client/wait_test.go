@@ -1,0 +1,167 @@
+package client
+
+import (
+	"bytes"
+	"context"
+	"encoding/json"
+	"errors"
+	"os"
+	"path/filepath"
+	"slices"
+	"strings"
+	"testing"
+	"time"
+
+	"vmlab/internal/model"
+	"vmlab/internal/protocol"
+)
+
+type sshResult struct{ out, text string }
+
+// fakeWaiter plays back VM states and ssh results; the last of each repeats.
+func fakeWaiter(release string, vms []model.VM, ssh []sshResult) (*waiter, *time.Duration) {
+	elapsed := time.Duration(0)
+	base := time.Unix(1000, 0)
+	next := func(i *int, n int) int {
+		k := min(*i, n-1)
+		*i++
+		return k
+	}
+	var a, b int
+	return &waiter{
+		status: func(context.Context) (model.VM, protocol.Response, error) {
+			vm := vms[next(&a, len(vms))]
+			return vm, protocol.Success("VM status", vm), nil
+		},
+		release: func(context.Context, string) (string, error) { return release, nil },
+		ssh: func(context.Context, model.VM) (string, string, error) {
+			r := ssh[next(&b, len(ssh))]
+			if r.text != "" {
+				return "", r.text, errors.New("exit status 255")
+			}
+			return r.out, "", nil
+		},
+		now:   func() time.Time { return base.Add(elapsed) },
+		sleep: func(_ context.Context, d time.Duration) { elapsed += d },
+	}, &elapsed
+}
+
+func TestWait(t *testing.T) {
+	created := model.VM{Name: "case", Phase: model.Created}
+	running := model.VM{Name: "case", Phase: model.Running, Address: "192.0.2.10"}
+	panicked := running
+	panicked.GuestState = "guest-panicked"
+	stopped := model.VM{Name: "case", Phase: model.Stopped, ExitReason: model.ExitReboot}
+	refused := sshResult{text: "connect to host 192.0.2.10 port 22: Connection refused"}
+	denied := sshResult{text: "root@192.0.2.10: Permission denied (publickey)."}
+	for _, tc := range []struct {
+		name    string
+		ssh     bool
+		release string
+		vms     []model.VM
+		results []sshResult
+		want    string
+		seconds float64
+	}{
+		{"running", false, "", []model.VM{running}, nil, "", 0},
+		{"starts later", false, "", []model.VM{created, created, running}, nil, "", 4},
+		{"never starts", false, "", []model.VM{created}, nil, "not ready after 1m30s: VM case is created", 90},
+		{"ssh", true, "", []model.VM{running}, []sshResult{refused, refused, {out: "15.2"}}, "", 4},
+		{"ssh never", true, "", []model.VM{running}, []sshResult{refused}, "Connection refused", 90},
+		{"release", true, "6.12.0", []model.VM{running}, []sshResult{{out: "6.1.0"}, refused, {out: "6.12.0"}}, "", 4},
+		{"wrong release", true, "6.12.0", []model.VM{running}, []sshResult{{out: "6.1.0"}}, "runs kernel 6.1.0, not 6.12.0", 90},
+		{"stops", true, "", []model.VM{running, stopped}, []sshResult{refused}, "VM case is stopped: reboot", 2},
+		{"panics", true, "", []model.VM{running, panicked}, []sshResult{refused}, "panicked", 2},
+		{"denied for a while", true, "", []model.VM{running}, []sshResult{denied, denied, {out: "x"}}, "", 4},
+		{"denied", true, "", []model.VM{running}, []sshResult{denied}, "keeps refusing the SSH key", 60},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			w, elapsed := fakeWaiter(tc.release, tc.vms, tc.results)
+			_, e := w.wait(context.Background(), tc.ssh, 90*time.Second)
+			if tc.want == "" && e != nil || tc.want != "" && (e == nil || !strings.Contains(e.Error(), tc.want)) {
+				t.Fatal(e)
+			}
+			if elapsed.Seconds() != tc.seconds {
+				t.Fatal(elapsed)
+			}
+		})
+	}
+}
+
+func TestWaitOutput(t *testing.T) {
+	stopped := model.VM{Name: "case", Phase: model.Stopped}
+	w, _ := fakeWaiter("", []model.VM{stopped}, nil)
+	var out bytes.Buffer
+	e := runWait(context.Background(), *w, &out, true, "case", false, time.Second)
+	var exit *ExitError
+	var r protocol.Response
+	if !errors.As(e, &exit) || exit.Code != 2 || json.Unmarshal(out.Bytes(), &r) != nil || r.OK || !strings.Contains(r.Message, "is stopped") {
+		t.Fatal(e, out.String())
+	}
+	out.Reset()
+	if e = runWait(context.Background(), *w, &out, false, "case", false, time.Second); e == nil || errors.As(e, &exit) && exit == nil || out.Len() != 0 {
+		t.Fatal(e, out.String())
+	}
+	w, _ = fakeWaiter("", []model.VM{{Name: "case", Phase: model.Running}}, nil)
+	if e = runWait(context.Background(), *w, &out, false, "case", false, time.Second); e != nil || out.String() != "VM case is ready\n" {
+		t.Fatal(e, out.String())
+	}
+	out.Reset()
+	if e = runWait(context.Background(), *w, &out, true, "case", false, time.Second); e != nil || !strings.Contains(out.String(), `"phase": "running"`) {
+		t.Fatal(e, out.String())
+	}
+}
+
+func TestIdentityDefaults(t *testing.T) {
+	dir := t.TempDir()
+	t.Setenv("HOME", dir)
+	t.Setenv("XDG_CONFIG_HOME", filepath.Join(dir, "config"))
+	t.Setenv(IdentityVariable, "")
+	write := func(p, body string) string {
+		t.Helper()
+		if e := os.MkdirAll(filepath.Dir(p), 0700); e != nil {
+			t.Fatal(e)
+		}
+		if e := os.WriteFile(p, []byte(body), 0600); e != nil {
+			t.Fatal(e)
+		}
+		return p
+	}
+	check := func(flag, want, message string) {
+		t.Helper()
+		got, e := resolveIdentity(flag)
+		if got != want || message == "" && e != nil || message != "" && (e == nil || !strings.Contains(e.Error(), message)) {
+			t.Fatal(got, e)
+		}
+	}
+	check("", "", "")
+	env, file := write(filepath.Join(dir, "env-key"), "k"), write(filepath.Join(dir, "file-key"), "k")
+	settings := filepath.Join(dir, "config/vmlab/client.toml")
+	write(settings, "identity = \"~/file-key\"\n")
+	check("", file, "")
+	t.Setenv(IdentityVariable, env)
+	check("", env, "")
+	check("relative-flag", "relative-flag", "")
+	t.Setenv(IdentityVariable, "relative")
+	check("", "", "absolute path")
+	t.Setenv(IdentityVariable, filepath.Join(dir, "missing"))
+	check("", "", "VMLAB_IDENTITY")
+	t.Setenv(IdentityVariable, dir)
+	check("", "", "not a regular file")
+	t.Setenv(IdentityVariable, "")
+	write(settings, "identity = \"/k\"\nkey = 1\n")
+	check("", "", "client.toml")
+}
+
+func TestSSHOptions(t *testing.T) {
+	vm := model.VM{Phase: model.Running, Address: "192.0.2.10"}
+	_, args, e := RemoteArgs("ssh", vm, Remote{Options: []string{"ConnectTimeout=3", "LogLevel=DEBUG1"}}, nil)
+	if e != nil || slices.Index(args, "ConnectTimeout=3") > slices.Index(args, "ConnectTimeout=10") || slices.Index(args, "LogLevel=DEBUG1") > slices.Index(args, "LogLevel=ERROR") {
+		t.Fatal(args, e)
+	}
+	for _, bad := range []string{"ProxyCommand=x", "StrictHostKeyChecking=yes", "ConnectTimeout", "ConnectTimeout=", "ConnectTimeout=1 -oProxyCommand=x", "LocalCommand=ls", "connecttimeout=3"} {
+		if _, _, e := RemoteArgs("ssh", vm, Remote{Options: []string{bad}}, nil); e == nil {
+			t.Error("accepted", bad)
+		}
+	}
+}

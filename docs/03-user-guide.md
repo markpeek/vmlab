@@ -593,19 +593,40 @@ symbol set's kernel and modules in the guest. Copy or register the cross-built
 
 ### 9.1 SSH for normal work
 
-Wait until the guest has finished first-boot SSH host-key generation. Then run
-a command:
+Set the private key once, in the environment or in
+`~/.config/vmlab/client.toml` (or under `XDG_CONFIG_HOME`). `-i` overrides both,
+and the environment overrides the file. The key stays with the client:
 
 ```text
-vmlab vm ssh test-1 \
-  -i /home/USER/.ssh/vmlab -- uname -a
+export VMLAB_IDENTITY=$HOME/.ssh/vmlab
 ```
+
+```toml
+identity = "~/.ssh/vmlab"
+```
+
+Wait until the guest accepts commands, then run one:
+
+```text
+vmlab vm wait test-1 --ssh
+vmlab vm ssh test-1 -- uname -a
+```
+
+`vm wait NAME` returns when the VM is running. With `--ssh` it also waits until
+the guest runs a command, on the symbol set's kernel release if it records one,
+so a Linux guest that still has to reboot into its kernel isn't ready. It fails
+at once when the VM stops or panics, after a minute of refused keys, or after
+`--timeout` seconds (default 300), with the last error. A VM that has been
+created but not started is waited for.
+
+`vm ssh`, `vm push`, `vm pull` and `vm wait` accept `--connect-timeout SECONDS`
+and `--ssh-option KEY=VALUE` with `ConnectTimeout`, `ConnectionAttempts`,
+`LogLevel`, `ServerAliveCountMax` or `ServerAliveInterval`.
 
 Copy a module into the guest:
 
 ```text
-vmlab vm push test-1 ./if_example.ko /tmp/if_example.ko \
-  -i /home/USER/.ssh/vmlab
+vmlab vm push test-1 ./if_example.ko /tmp/if_example.ko
 ```
 
 On a Linux guest, load a pushed module with `insmod` over `vm ssh`.
@@ -742,9 +763,9 @@ vmlab run start panic-1 \
 Confirm the dump device and debugger policy over SSH:
 
 ```text
-vmlab vm ssh panic-1 -i /home/USER/.ssh/vmlab -- \
+vmlab vm ssh panic-1 -- \
   /sbin/dumpon -l
-vmlab vm ssh panic-1 -i /home/USER/.ssh/vmlab -- \
+vmlab vm ssh panic-1 -- \
   /sbin/sysctl debug.debugger_on_panic
 ```
 
@@ -758,7 +779,7 @@ vmlab vm console panic-1
 Trigger the controlled panic through SSH:
 
 ```text
-vmlab vm ssh panic-1 -i /home/USER/.ssh/vmlab -- \
+vmlab vm ssh panic-1 -- \
   /sbin/sysctl debug.kdb.panic=1
 ```
 
@@ -783,7 +804,7 @@ An oops is not a panic unless the guest runs with `oops=panic` (through
 `--kernel-args`) or `panic_on_oops=1`. Trigger a controlled crash with:
 
 ```text
-vmlab vm ssh panic-2 -i /home/USER/.ssh/vmlab -- \
+vmlab vm ssh panic-2 -- \
   /bin/sh -c "'echo 1 > /proc/sys/kernel/sysrq; echo c > /proc/sysrq-trigger'"
 ```
 
@@ -833,7 +854,7 @@ Restart the VM and verify it is reachable:
 
 ```text
 vmlab vm start panic-1
-vmlab vm ssh panic-1 -i /home/USER/.ssh/vmlab -- uname -a
+vmlab vm ssh panic-1 -- uname -a
 ```
 
 Analyze the preserved core:

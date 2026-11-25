@@ -16,18 +16,18 @@ import (
 
 func TestRemoteArguments(t *testing.T) {
 	vm := model.VM{Phase: model.Running, Address: "192.0.2.10"}
-	p, args, e := RemoteArgs("ssh", vm, "/keys/private", false, []string{"uname", "-a"})
+	p, args, e := RemoteArgs("ssh", vm, Remote{Identity: "/keys/private"}, []string{"uname", "-a"})
 	if e != nil || p != "/usr/bin/ssh" || !slices.Equal(args[len(args)-4:], []string{"--", "root@192.0.2.10", "uname", "-a"}) {
 		t.Fatal(p, args, e)
 	}
 	for _, verb := range []string{"push", "pull"} {
-		p, args, e = RemoteArgs(verb, vm, "", true, []string{"-source", "-destination"})
+		p, args, e = RemoteArgs(verb, vm, Remote{Recursive: true}, []string{"-source", "-destination"})
 		if e != nil || p != "/usr/bin/scp" || !slices.Contains(args, "--") {
 			t.Fatal(p, args, e)
 		}
 	}
 	vm.Address = "-oProxyCommand=bad"
-	if _, _, e = RemoteArgs("ssh", vm, "", false, nil); e == nil {
+	if _, _, e = RemoteArgs("ssh", vm, Remote{}, nil); e == nil {
 		t.Fatal("accepted invalid address")
 	}
 }

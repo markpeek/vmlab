@@ -178,6 +178,7 @@ Use the host-only SSH channel for commands and file transfer while the guest
 is responsive:
 
 ```text
+vmlab --json vm wait NAME [--ssh] [--timeout SECONDS]
 vmlab vm ssh NAME [-i PRIVATE_KEY] -- COMMAND [ARG ...]
 vmlab vm push NAME LOCAL_PATH REMOTE_PATH [-i PRIVATE_KEY] [-r]
 vmlab vm pull NAME REMOTE_PATH LOCAL_PATH [-i PRIVATE_KEY] [-r]
@@ -185,7 +186,13 @@ vmlab vm pull NAME REMOTE_PATH LOCAL_PATH [-i PRIVATE_KEY] [-r]
 
 These commands require `ssh_authorized_key` in the daemon configuration. They
 run `ssh` or `scp` as the unprivileged client and never give the private key to
-the controller.
+the controller. Without `-i`, the key is `VMLAB_IDENTITY`, then `identity` in
+`~/.config/vmlab/client.toml`.
+
+Use `vm wait NAME --ssh` after a start instead of a polling loop. It succeeds
+when the guest runs a command (on the symbol set's kernel release, if it records
+one) and fails at once, with the reason, when the VM stops or panics.
+`--connect-timeout SECONDS` and `--ssh-option KEY=VALUE` tune all four commands.
 
 ## Crash workflow
 

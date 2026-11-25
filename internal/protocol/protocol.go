@@ -45,6 +45,8 @@ type Request struct {
 	// TPM selects a VM's TPM at creation ("swtpm" or "none"; empty takes
 	// the template's) or a template's default at import.
 	TPM string `json:"tpm,omitempty"`
+	// Arch is an imported template's architecture; empty means amd64.
+	Arch string `json:"arch,omitempty"`
 }
 
 var Operations = []string{"host_init", "host_doctor", "template_import", "template_list", "template_remove", "symbols_register", "symbols_list", "vm_create", "vm_list", "vm_start", "vm_status", "vm_stats", "vm_stop", "vm_reset", "vm_destroy", "vm_console", "vm_logs", "vm_tpm_reset", "run_start", "run_status", "run_collect", "run_analyze", "run_clean"}
@@ -111,6 +113,9 @@ type Capabilities struct {
 	GDBStub     bool     `json:"gdb_stub"`
 	// TPM lists the TPM types VMs can be created with.
 	TPM []string `json:"tpm"`
+	// Architectures maps each guest architecture the host runs to how:
+	// "hardware" or "emulated".
+	Architectures map[string]string `json:"architectures"`
 }
 
 // Doctor is the data of a host_doctor response.

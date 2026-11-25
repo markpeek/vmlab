@@ -22,7 +22,10 @@ the same on every host and guest.
    - `analyzers`: whether `kgdb` (FreeBSD guests) or `crash` (Linux guests) is
      installed;
    - `gdb_stub`: whether `--gdb-port` can expose a loopback GDB stub;
-   - `tpm`: the TPM types VMs can have (`["swtpm"]`, or empty).
+   - `tpm`: the TPM types VMs can have (`["swtpm"]`, or empty);
+   - `architectures`: guest architectures and how they run, such as
+     `{"amd64": "hardware", "arm64": "emulated"}`. A template and symbol set
+     must share one (`arch`, absent means `amd64`).
 
    Plan with them; do not discover limits by trial.
 2. Inspect `template list`, `symbols list` and `vm list` (existing VMs and
@@ -110,6 +113,10 @@ reasons. When diagnosing a panic, read
   the administrator. Use `B/S/F` selectors on bhyve and `DDDD:BB:SS.F`
   addresses on QEMU. Passthrough also requires host boot-time reservation or
   vfio-pci binding.
+- Treat emulated VMs (`emulated: true`) as a weak boundary: use them only for
+  kernels the user trusts. Results about timing, memory ordering or hardware
+  drivers there are not evidence about real hardware. They have no 9P share,
+  passthrough, TPM or `vm stats`.
 - Keep GDB listeners on loopback. Use an SSH tunnel for remote access.
 - Do not open nmdm devices, QEMU serial sockets or QMP sockets directly. The
   console broker must remain the sole owner so interactive input cannot steal

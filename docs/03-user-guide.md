@@ -558,6 +558,34 @@ has on 15, or `tpm_load="YES"` in `/boot/loader.conf`, for `/dev/tpm0`;
 Linux kernels with `CONFIG_TCG_CRB` find it as `/dev/tpm0` and
 `/dev/tpmrm0`.
 
+### 8.4 arm64 guests (experimental)
+
+FreeBSD/arm64 guests can run on an amd64 host under QEMU's software emulation,
+beside ordinary bhyve VMs. Install QEMU (FreeBSD package `qemu-nox11`), set
+`allow_emulation = true`, and read "Emulated guests" in `SECURITY.md` first:
+run only trusted kernels.
+
+```text
+vmlab template import arm64-15 /approved/FreeBSD-arm64-aarch64-ufs.raw --arch arm64
+make -C /usr/src buildkernel TARGET=arm64 TARGET_ARCH=aarch64 KERNCONF=GENERIC
+vmlab symbols register arm64-generic /usr/obj/usr/src/arm64.aarch64/sys/GENERIC
+vmlab vm create arm-1 --template arm64-15 --symbols arm64-generic --cpus 2 --disposable
+```
+
+- `symbols register` reads the architecture from the kernel. A template and
+  symbol set must match. The template's `--arch` is taken as given.
+- vmlab chooses how a VM runs: hardware virtualization for the host's own
+  architecture, emulation for others. `vm list` shows `qemu (emulated)`, and
+  `host doctor` lists `architectures`.
+- Emulated VMs have no 9P share, passthrough, TPM or `vm stats`. Crash dumps,
+  `run analyze`, the GDB stub and SSH are meant to work as for amd64.
+- Boot takes about a minute, and `vm stop` can exceed its 10-second wait while
+  the guest is still shutting down; check `vm status`.
+- Timing, memory-ordering and hardware-driver results from an emulated guest
+  are not evidence about real arm64 hardware.
+
+The full lifecycle with a tap and a mounted disk has not been verified yet.
+
 ## 9. Use the hybrid access channels
 
 ### 9.1 SSH for normal work

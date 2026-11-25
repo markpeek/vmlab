@@ -23,7 +23,8 @@ vmlab --json vm list
 {"hypervisor": "qemu", "host_os": "linux", "storage": "file",
  "guest_os": ["freebsd", "linux"],
  "dump_methods": ["dump-disk", "guest-memory", "kdump"],
- "analyzers": ["crash"], "gdb_stub": true, "tpm": ["swtpm"]}
+ "analyzers": ["crash"], "gdb_stub": true, "tpm": ["swtpm"],
+ "architectures": {"amd64": "hardware"}}
 ```
 
 `tpm` lists the TPM types VMs can be created with: `["swtpm"]` when swtpm is
@@ -40,6 +41,9 @@ vmlab --json template import NAME /approved/path/disk.raw
 vmlab --json symbols register NAME /usr/obj/.../sys/KERNEL --kind host-build
 vmlab --json symbols register NAME /approved/path/bundle --kind bundle
 ```
+
+Add `--arch arm64` to `template import` for a FreeBSD/arm64 image;
+`symbols register` reads the architecture from the kernel.
 
 A FreeBSD symbol source must contain `kernel`, `kernel.debug`, and any
 required `*.ko`/`*.ko.debug` pairs.

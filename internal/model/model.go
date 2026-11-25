@@ -43,6 +43,22 @@ const (
 	DumpKdump = "kdump"
 )
 
+// Architectures.
+const (
+	AMD64 = "amd64"
+	ARM64 = "arm64"
+)
+
+// Arches are the guest architectures vmlab knows.
+var Arches = []string{AMD64, ARM64}
+
+func archOrDefault(s string) string {
+	if s == "" {
+		return AMD64
+	}
+	return s
+}
+
 func osOrDefault(s string) string {
 	if s == "" {
 		return FreeBSD
@@ -66,9 +82,12 @@ type Template struct {
 	// TPM is the TPM VMs created from this template get unless they ask
 	// for none: TPMSwtpm or empty.
 	TPM string `json:"tpm,omitempty"`
+	// ArchName is the guest architecture; absent means amd64.
+	ArchName string `json:"arch,omitempty"`
 }
 
 func (t Template) GuestOS() string { return osOrDefault(t.GuestOSName) }
+func (t Template) Arch() string    { return archOrDefault(t.ArchName) }
 
 type SymbolFile struct {
 	Path   string `json:"path"`
@@ -87,9 +106,12 @@ type SymbolSet struct {
 	GuestOSName    string       `json:"guest_os,omitempty"`
 	// Release is the Linux kernel release (uname -r) of the modules.
 	Release string `json:"release,omitempty"`
+	// ArchName is the architecture of the kernel; absent means amd64.
+	ArchName string `json:"arch,omitempty"`
 }
 
 func (s SymbolSet) GuestOS() string { return osOrDefault(s.GuestOSName) }
+func (s SymbolSet) Arch() string    { return archOrDefault(s.ArchName) }
 
 type Phase string
 
@@ -152,6 +174,10 @@ type VM struct {
 	// TPMDevice describes the TPM's files and process. It is reported by
 	// status and never trusted from a stored record.
 	TPMDevice *TPMDevice `json:"tpm_device,omitempty"`
+	// ArchName is the guest architecture; absent means amd64. Emulated is
+	// set when the VM runs without hardware virtualization.
+	ArchName string `json:"arch,omitempty"`
+	Emulated bool   `json:"emulated,omitempty"`
 }
 
 // TPM types. A swtpm TPM is a software TPM process per VM run.
@@ -171,6 +197,7 @@ type TPMDevice struct {
 func (v VM) ConsoleHost() string  { return consoleDevice(v.ConsoleUnit, "B") }
 func (v VM) ConsoleGuest() string { return consoleDevice(v.ConsoleUnit, "A") }
 func (v VM) GuestOS() string      { return osOrDefault(v.GuestOSName) }
+func (v VM) Arch() string         { return archOrDefault(v.ArchName) }
 func (v VM) Hypervisor() string {
 	if v.HypervisorName == "" {
 		return "bhyve"

@@ -39,17 +39,27 @@ func (c *Controller) authorizedKey() (string, error) {
 }
 
 // guest holds the guest decisions made when a VM is created.
-type guest struct{ os, provisioning, dumpMethod string }
+type guest struct {
+	os, arch, hypervisor, provisioning, dumpMethod string
+	emulated                                       bool
+}
 
 var kernelArgsRE = regexp.MustCompile(`^[A-Za-z0-9_.,:=/+@-]+( [A-Za-z0-9_.,:=/+@-]+)*$`)
 
 func (c *Controller) guestSettings(r protocol.Request, t model.Template, s model.SymbolSet) (guest, error) {
-	g := guest{os: t.GuestOS(), provisioning: defaultProvisioning(c.platform.name(), t.GuestOS())}
-	methods := dumpMethods(c.Config.Hypervisor, g.os)
+	g := guest{os: t.GuestOS(), arch: t.Arch(), provisioning: defaultProvisioning(c.platform.name(), t.GuestOS())}
+	var e error
+	if g.hypervisor, g.emulated, e = c.selectEngine(g.arch); e != nil {
+		return g, e
+	}
+	if g.os != model.FreeBSD && g.arch != model.AMD64 {
+		return g, fmt.Errorf("%s guests must be FreeBSD", g.arch)
+	}
+	methods := dumpMethods(g.hypervisor, g.os)
 	g.dumpMethod = methods[0]
 	if r.DumpMethod != "" {
 		if !slices.Contains(methods, r.DumpMethod) {
-			return g, fmt.Errorf("dump method %s is not available for %s guests on %s; use one of %s", r.DumpMethod, g.os, c.Config.Hypervisor, strings.Join(methods, ", "))
+			return g, fmt.Errorf("dump method %s is not available for %s guests on %s; use one of %s", r.DumpMethod, g.os, g.hypervisor, strings.Join(methods, ", "))
 		}
 		g.dumpMethod = r.DumpMethod
 	}
@@ -83,9 +93,16 @@ func validateGuest(v model.VM) error {
 	if !slices.Contains(dumpMethods(v.Hypervisor(), v.GuestOS()), v.DumpMethodName()) {
 		return fmt.Errorf("invalid dump method %q", v.DumpMethodName())
 	}
+	if !slices.Contains(model.Arches, v.Arch()) {
+		return fmt.Errorf("invalid architecture %q", v.Arch())
+	}
+	if v.Emulated && v.Hypervisor() != config.QEMU || v.Arch() != model.AMD64 && v.GuestOS() != model.FreeBSD {
+		return fmt.Errorf("invalid emulated or %s guest", v.Arch())
+	}
 	switch v.Provisioning() {
 	case model.ProvisionMount:
-		if defaultProvisioning(hostOS(v.Hypervisor()), v.GuestOS()) != model.ProvisionMount {
+		// The host is checked at start: emulated guests use QEMU on FreeBSD.
+		if v.GuestOS() != model.FreeBSD || v.Hypervisor() == config.QEMU && !v.Emulated {
 			return fmt.Errorf("mount provisioning needs a FreeBSD guest on a FreeBSD host")
 		}
 	case model.ProvisionSeed:

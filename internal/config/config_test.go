@@ -231,3 +231,31 @@ func TestSquidConfigMatchesLab(t *testing.T) {
 		t.Fatal(got)
 	}
 }
+
+func TestEmulationSettings(t *testing.T) {
+	base := Default()
+	base.Hypervisor = Bhyve
+	off := base
+	off.Normalize()
+	if e := off.Validate(); e != nil || off.ARM64QEMUBinary != "" {
+		t.Fatal(off.ARM64QEMUBinary, e)
+	}
+	off.ARM64Firmware = "/x"
+	if e := off.Validate(); e == nil || !strings.Contains(e.Error(), "allow_emulation") {
+		t.Fatal(e)
+	}
+	on := base
+	on.AllowEmulation = true
+	on.Normalize()
+	if e := on.Validate(); e != nil {
+		t.Fatal(e)
+	}
+	on.ARM64QEMUBinary = "/tmp/qemu-system-aarch64"
+	if e := on.Validate(); e == nil || !strings.Contains(e.Error(), "arm64_qemu_binary must be one of") {
+		t.Fatal(e)
+	}
+	on.ARM64QEMUBinary, on.ARM64FirmwareVars = EmulatorPrograms[0], "relative"
+	if e := on.Validate(); e == nil || !strings.Contains(e.Error(), "arm64_firmware_vars") {
+		t.Fatal(e)
+	}
+}

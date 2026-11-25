@@ -48,6 +48,10 @@ var QEMUPrograms = []string{"/usr/bin/qemu-system-x86_64", "/usr/local/bin/qemu-
 // the FreeBSD package's and the Linux distributions' locations.
 var SwtpmPrograms = []string{"/usr/local/bin/swtpm", "/usr/bin/swtpm"}
 
+// EmulatorPrograms are the only emulators the supervisor executes for guests
+// of another architecture.
+var EmulatorPrograms = []string{"/usr/local/bin/qemu-system-aarch64", "/usr/bin/qemu-system-aarch64"}
+
 // DefaultHypervisor is the hypervisor native to the build platform.
 func DefaultHypervisor() string {
 	if runtime.GOOS == "linux" {
@@ -89,7 +93,49 @@ type Config struct {
 	// GuestProxyAptHTTP switches Debian archive sources in Linux guests from
 	// https to http so the proxy can cache them; apt still checks signatures.
 	GuestProxyAptHTTP bool `toml:"guest_proxy_apt_http"`
-	DryRun            bool `toml:"dry_run"`
+	// AllowEmulation lets guests of another architecture run under QEMU's
+	// software emulation, which is not a security boundary.
+	AllowEmulation bool `toml:"allow_emulation"`
+	// ARM64QEMUBinary, ARM64Firmware and ARM64FirmwareVars emulate arm64
+	// guests; their defaults depend on the host operating system.
+	ARM64QEMUBinary   string `toml:"arm64_qemu_binary,omitempty"`
+	ARM64Firmware     string `toml:"arm64_firmware,omitempty"`
+	ARM64FirmwareVars string `toml:"arm64_firmware_vars,omitempty"`
+	DryRun            bool   `toml:"dry_run"`
+}
+
+// normalizeEmulation fills the emulator settings left unset.
+func (c *Config) normalizeEmulation() {
+	if !c.AllowEmulation {
+		return
+	}
+	defaults := []string{EmulatorPrograms[0], "/usr/local/share/qemu/edk2-aarch64-code.fd", "/usr/local/share/qemu/edk2-arm-vars.fd"}
+	if runtime.GOOS == "linux" {
+		defaults = []string{EmulatorPrograms[1], "/usr/share/AAVMF/AAVMF_CODE.fd", "/usr/share/AAVMF/AAVMF_VARS.fd"}
+	}
+	for i, p := range []*string{&c.ARM64QEMUBinary, &c.ARM64Firmware, &c.ARM64FirmwareVars} {
+		if *p == "" {
+			*p = defaults[i]
+		}
+	}
+}
+
+func (c Config) validateEmulation() error {
+	if !c.AllowEmulation {
+		if c.ARM64QEMUBinary != "" || c.ARM64Firmware != "" || c.ARM64FirmwareVars != "" {
+			return fmt.Errorf("arm64_qemu_binary, arm64_firmware and arm64_firmware_vars need allow_emulation = true")
+		}
+		return nil
+	}
+	if !slices.Contains(EmulatorPrograms, c.ARM64QEMUBinary) {
+		return fmt.Errorf("arm64_qemu_binary must be one of %s", strings.Join(EmulatorPrograms, ", "))
+	}
+	for key, p := range map[string]string{"arm64_firmware": c.ARM64Firmware, "arm64_firmware_vars": c.ARM64FirmwareVars} {
+		if !filepath.IsAbs(p) || strings.ContainsAny(p, "\x00\r\n") {
+			return fmt.Errorf("%s must be an absolute path", key)
+		}
+	}
+	return nil
 }
 
 // DefaultProxyProbe is fetched by host doctor when guest_proxy_probe is unset.
@@ -212,8 +258,12 @@ func (c *Config) Normalize() {
 		}
 	}
 	if c.Swtpm == "" {
-		c.Swtpm = map[string]string{Bhyve: SwtpmPrograms[0], QEMU: SwtpmPrograms[1]}[c.Hypervisor]
+		c.Swtpm = SwtpmPrograms[0]
+		if runtime.GOOS == "linux" {
+			c.Swtpm = SwtpmPrograms[1]
+		}
 	}
+	c.normalizeEmulation()
 	if c.KGDB == "" {
 		c.KGDB = DefaultKGDB
 	}
@@ -349,6 +399,9 @@ func (c Config) Validate() error {
 		}
 	default:
 		return fmt.Errorf("hypervisor must be bhyve or qemu")
+	}
+	if e := c.validateEmulation(); e != nil {
+		return e
 	}
 	if !slices.Contains(SwtpmPrograms, c.Swtpm) {
 		return fmt.Errorf("swtpm must be one of %s", strings.Join(SwtpmPrograms, ", "))

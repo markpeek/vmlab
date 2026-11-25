@@ -158,6 +158,18 @@ Passthrough gives the guest DMA access. It depends on the host IOMMU, the
 administrator's allowlist and, on Linux, binding the device to vfio-pci, which
 `host doctor` checks. bhyve also requires boot-time reservation (`pptdevs`).
 
+### Emulated guests
+
+With `allow_emulation`, guests of another architecture run under QEMU's
+software emulation. QEMU's documentation says not to rely on that mode for
+guest isolation. On a FreeBSD host QEMU also runs as root with no sandbox:
+`-sandbox` is Linux-only and QEMU doesn't use Capsicum. A guest that escapes
+the emulator is root on the host, so run only trusted kernels in emulated VMs.
+
+The setting is off by default and `host doctor` warns when it is on. Emulated
+VMs can't have a 9P share, passthrough or TPM; the refusal is repeated whenever
+their state is read.
+
 ### TPM
 
 A VM's TPM is swtpm, a software TPM the supervisor runs as root for that VM

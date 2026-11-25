@@ -72,7 +72,7 @@ func (c *Controller) collect(name string) (string, error) {
 	switch method {
 	case model.DumpGuestMemory:
 		core := filepath.Join(output, guestMemoryCore)
-		extractErr = c.engine.dumpMemory(v, core)
+		extractErr = c.engineFor(v).dumpMemory(v, core)
 		// The core is complete, or failed, before the guest is released.
 		if _, e = c.stop(name, true); e != nil {
 			return "", e

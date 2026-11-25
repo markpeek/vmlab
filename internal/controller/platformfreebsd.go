@@ -32,6 +32,7 @@ type freebsdPlatform struct{ c *Controller }
 
 func (h *freebsdPlatform) name() string      { return model.FreeBSD }
 func (h *freebsdPlatform) hasSavecore() bool { return true }
+func (h *freebsdPlatform) seccomp() bool     { return false }
 func (h *freebsdPlatform) processes(r runner.Runner) Processes {
 	return procstatProcesses{r: r, uid: os.Geteuid()}
 }

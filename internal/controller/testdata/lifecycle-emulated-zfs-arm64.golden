@@ -1,0 +1,217 @@
+== create
+{
+ "schema_version": 2,
+ "storage_backend": "zfs",
+ "name": "case",
+ "template": "arm",
+ "symbols": "arm-debug",
+ "dataset": "tank/vmlab/vms/case",
+ "disk": "/dev/zvol/tank/vmlab/vms/case/disk",
+ "dump_dataset": "tank/vmlab/vms/case/dump",
+ "dump_device": "/dev/zvol/tank/vmlab/vms/case/dump",
+ "memory": "2G",
+ "cpus": 2,
+ "console_unit": 0,
+ "tap": "tap0",
+ "address": "192.0.2.10",
+ "disposable": true,
+ "passthrough": [],
+ "share_9p": false,
+ "gdb_port": 2345,
+ "phase": "created",
+ "pid": null,
+ "created_at": 12345,
+ "started_at": null,
+ "stopped_at": null,
+ "exit_status": null,
+ "guest_os": "freebsd",
+ "hypervisor": "qemu",
+ "provisioning": "mount",
+ "mac": "02:76:6d:00:00:00",
+ "dump_method": "dump-disk",
+ "arch": "arm64",
+ "emulated": true
+}
+== start
+{
+ "schema_version": 2,
+ "storage_backend": "zfs",
+ "name": "case",
+ "template": "arm",
+ "symbols": "arm-debug",
+ "dataset": "tank/vmlab/vms/case",
+ "disk": "/dev/zvol/tank/vmlab/vms/case/disk",
+ "dump_dataset": "tank/vmlab/vms/case/dump",
+ "dump_device": "/dev/zvol/tank/vmlab/vms/case/dump",
+ "memory": "2G",
+ "cpus": 2,
+ "console_unit": 0,
+ "tap": "tap0",
+ "address": "192.0.2.10",
+ "disposable": true,
+ "passthrough": [],
+ "share_9p": false,
+ "gdb_port": 2345,
+ "phase": "running",
+ "pid": 1,
+ "created_at": 12345,
+ "started_at": 12345,
+ "stopped_at": null,
+ "exit_status": null,
+ "guest_os": "freebsd",
+ "hypervisor": "qemu",
+ "provisioning": "mount",
+ "mac": "02:76:6d:00:00:00",
+ "dump_method": "dump-disk",
+ "arch": "arm64",
+ "emulated": true
+}
+== argv
+{
+  "schema_version": 2,
+  "program": "/usr/local/bin/qemu-system-aarch64",
+  "args": [
+    "-name",
+    "guest=case,debug-threads=on",
+    "-machine",
+    "virt,gic-version=3",
+    "-accel",
+    "tcg,thread=multi",
+    "-cpu",
+    "cortex-a72",
+    "-smp",
+    "2",
+    "-m",
+    "2G",
+    "-nodefaults",
+    "-no-user-config",
+    "-display",
+    "none",
+    "-qmp",
+    "unix:$DIR/run/vms/case/qemu/qmp.sock,server=on,wait=off",
+    "-qmp",
+    "unix:$DIR/run/vms/case/qemu/qmp-events.sock,server=on,wait=off",
+    "-chardev",
+    "socket,id=serial0,path=$DIR/run/vms/case/qemu/serial.sock,server=off",
+    "-serial",
+    "chardev:serial0",
+    "-action",
+    "reboot=shutdown,shutdown=poweroff",
+    "-drive",
+    "if=pflash,format=raw,unit=0,readonly=on,file=$DIR/arm64-code.fd",
+    "-drive",
+    "if=pflash,format=raw,unit=1,file=$DIR/state/nvram/case.fd",
+    "-drive",
+    "if=none,id=disk0,format=raw,file=/dev/zvol/tank/vmlab/vms/case/disk",
+    "-device",
+    "virtio-blk-pci,drive=disk0,bus=pcie.0,addr=0x3,bootindex=1",
+    "-drive",
+    "if=none,id=dump0,format=raw,file=/dev/zvol/tank/vmlab/vms/case/dump",
+    "-device",
+    "virtio-blk-pci,drive=dump0,bus=pcie.0,addr=0x4,serial=vmlab-dump",
+    "-netdev",
+    "tap,id=net0,ifname=tap0,script=no,downscript=no",
+    "-device",
+    "virtio-net-pci,netdev=net0,bus=pcie.0,addr=0x7,mac=02:76:6d:00:00:00",
+    "-gdb",
+    "tcp:127.0.0.1:2345"
+  ]
+}
+
+== vm_reset true VM reset
+== stop
+{
+ "schema_version": 2,
+ "storage_backend": "zfs",
+ "name": "case",
+ "template": "arm",
+ "symbols": "arm-debug",
+ "dataset": "tank/vmlab/vms/case",
+ "disk": "/dev/zvol/tank/vmlab/vms/case/disk",
+ "dump_dataset": "tank/vmlab/vms/case/dump",
+ "dump_device": "/dev/zvol/tank/vmlab/vms/case/dump",
+ "memory": "2G",
+ "cpus": 2,
+ "console_unit": 0,
+ "tap": "tap0",
+ "address": "192.0.2.10",
+ "disposable": true,
+ "passthrough": [],
+ "share_9p": false,
+ "gdb_port": 2345,
+ "phase": "stopped",
+ "pid": null,
+ "created_at": 12345,
+ "started_at": 12345,
+ "stopped_at": 12345,
+ "exit_status": null,
+ "guest_os": "freebsd",
+ "hypervisor": "qemu",
+ "provisioning": "mount",
+ "mac": "02:76:6d:00:00:00",
+ "dump_method": "dump-disk",
+ "arch": "arm64",
+ "emulated": true
+}
+== force stop
+{
+ "schema_version": 2,
+ "storage_backend": "zfs",
+ "name": "case",
+ "template": "arm",
+ "symbols": "arm-debug",
+ "dataset": "tank/vmlab/vms/case",
+ "disk": "/dev/zvol/tank/vmlab/vms/case/disk",
+ "dump_dataset": "tank/vmlab/vms/case/dump",
+ "dump_device": "/dev/zvol/tank/vmlab/vms/case/dump",
+ "memory": "2G",
+ "cpus": 2,
+ "console_unit": 0,
+ "tap": "tap0",
+ "address": "192.0.2.10",
+ "disposable": true,
+ "passthrough": [],
+ "share_9p": false,
+ "gdb_port": 2345,
+ "phase": "stopped",
+ "pid": null,
+ "created_at": 12345,
+ "started_at": 12345,
+ "stopped_at": 12345,
+ "exit_status": null,
+ "guest_os": "freebsd",
+ "hypervisor": "qemu",
+ "provisioning": "mount",
+ "mac": "02:76:6d:00:00:00",
+ "dump_method": "dump-disk",
+ "arch": "arm64",
+ "emulated": true
+}
+== extract
+null
+== clear
+null
+== destroy
+null
+== commands
+/sbin/zfs create -p -o canmount=off -o mountpoint=none tank/vmlab/templates
+/sbin/zfs create -V 1048576 tank/vmlab/templates/base
+/sbin/zfs snapshot tank/vmlab/templates/base@ready
+/sbin/zfs create -p -o canmount=off -o mountpoint=none tank/vmlab/templates
+/sbin/zfs create -V 1048576 tank/vmlab/templates/arm
+/sbin/zfs snapshot tank/vmlab/templates/arm@ready
+/sbin/zfs create -p -o canmount=off -o mountpoint=none tank/vmlab/vms
+/sbin/zfs create -o canmount=off -o mountpoint=none tank/vmlab/vms/case
+/sbin/zfs clone tank/vmlab/templates/arm@ready tank/vmlab/vms/case/disk
+/sbin/zfs create -V 4G tank/vmlab/vms/case/dump
+/sbin/ifconfig bridge99 addm tap0 up
+/sbin/ifconfig tap0 up
+/usr/local/libexec/vmlab-console --detach --pidfile $DIR/run/vms/case/console.pid --output $DIR/run/vms/case/console-broker.log --serial-socket $DIR/run/vms/case/qemu/serial.sock --socket $DIR/run/vms/case/console.sock --log $DIR/run/vms/case/serial.log
+/usr/local/libexec/vmlab-supervise --detach --pidfile $DIR/run/vms/case/hypervisor.pid --output $DIR/run/vms/case/hypervisor.log --status $DIR/run/vms/case/exit.json --qmp-events $DIR/run/vms/case/qemu/qmp-events.sock -- /usr/local/bin/qemu-system-aarch64 -name guest=case,debug-threads=on -machine virt,gic-version=3 -accel tcg,thread=multi -cpu cortex-a72 -smp 2 -m 2G -nodefaults -no-user-config -display none -qmp unix:$DIR/run/vms/case/qemu/qmp.sock,server=on,wait=off -qmp unix:$DIR/run/vms/case/qemu/qmp-events.sock,server=on,wait=off -chardev socket,id=serial0,path=$DIR/run/vms/case/qemu/serial.sock,server=off -serial chardev:serial0 -action reboot=shutdown,shutdown=poweroff -drive if=pflash,format=raw,unit=0,readonly=on,file=$DIR/arm64-code.fd -drive if=pflash,format=raw,unit=1,file=$DIR/state/nvram/case.fd -drive if=none,id=disk0,format=raw,file=/dev/zvol/tank/vmlab/vms/case/disk -device virtio-blk-pci,drive=disk0,bus=pcie.0,addr=0x3,bootindex=1 -drive if=none,id=dump0,format=raw,file=/dev/zvol/tank/vmlab/vms/case/dump -device virtio-blk-pci,drive=dump0,bus=pcie.0,addr=0x4,serial=vmlab-dump -netdev tap,id=net0,ifname=tap0,script=no,downscript=no -device virtio-net-pci,netdev=net0,bus=pcie.0,addr=0x7,mac=02:76:6d:00:00:00 -gdb tcp:127.0.0.1:2345
+/sbin/ifconfig bridge99 addm tap0 up
+/sbin/ifconfig tap0 up
+/usr/local/libexec/vmlab-console --detach --pidfile $DIR/run/vms/case/console.pid --output $DIR/run/vms/case/console-broker.log --serial-socket $DIR/run/vms/case/qemu/serial.sock --socket $DIR/run/vms/case/console.sock --log $DIR/run/vms/case/serial.log
+/usr/local/libexec/vmlab-supervise --detach --pidfile $DIR/run/vms/case/hypervisor.pid --output $DIR/run/vms/case/hypervisor.log --status $DIR/run/vms/case/exit.json --qmp-events $DIR/run/vms/case/qemu/qmp-events.sock -- /usr/local/bin/qemu-system-aarch64 -name guest=case,debug-threads=on -machine virt,gic-version=3 -accel tcg,thread=multi -cpu cortex-a72 -smp 2 -m 2G -nodefaults -no-user-config -display none -qmp unix:$DIR/run/vms/case/qemu/qmp.sock,server=on,wait=off -qmp unix:$DIR/run/vms/case/qemu/qmp-events.sock,server=on,wait=off -chardev socket,id=serial0,path=$DIR/run/vms/case/qemu/serial.sock,server=off -serial chardev:serial0 -action reboot=shutdown,shutdown=poweroff -drive if=pflash,format=raw,unit=0,readonly=on,file=$DIR/arm64-code.fd -drive if=pflash,format=raw,unit=1,file=$DIR/state/nvram/case.fd -drive if=none,id=disk0,format=raw,file=/dev/zvol/tank/vmlab/vms/case/disk -device virtio-blk-pci,drive=disk0,bus=pcie.0,addr=0x3,bootindex=1 -drive if=none,id=dump0,format=raw,file=/dev/zvol/tank/vmlab/vms/case/dump -device virtio-blk-pci,drive=dump0,bus=pcie.0,addr=0x4,serial=vmlab-dump -netdev tap,id=net0,ifname=tap0,script=no,downscript=no -device virtio-net-pci,netdev=net0,bus=pcie.0,addr=0x7,mac=02:76:6d:00:00:00 -gdb tcp:127.0.0.1:2345
+/sbin/savecore -k $DIR/out /dev/zvol/tank/vmlab/vms/case/dump
+/sbin/savecore -c /dev/zvol/tank/vmlab/vms/case/dump
+/sbin/zfs destroy -r tank/vmlab/vms/case

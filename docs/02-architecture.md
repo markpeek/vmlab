@@ -196,10 +196,12 @@ losetup, mount, savecore, kgdb or crash commands.
 
 Host differences live in `internal/controller` behind two interfaces. An
 `engine` is a hypervisor. A `platform` is the host operating system and knows
-nothing of the hypervisor. Both follow from the `hypervisor` setting (default:
-`bhyve` on FreeBSD, `qemu` on Linux); `hostOS` is the only function in
-the controller that derives the operating system from the hypervisor.
-`config.Normalize` still picks default paths, such as `swtpm`, by hypervisor.
+nothing of the hypervisor. The platform is the host's own. The engine is
+chosen per VM (`selectEngine`): the `hypervisor` setting (default: `bhyve` on
+FreeBSD, `qemu` on Linux) for guests of the host's architecture, and emulation
+with QEMU for others when `allow_emulation` is set. An engine's `features`
+decide what a VM may have. A dry run models the amd64 host its hypervisor is
+native to.
 
 | Engine concern | `bhyveEngine` | `qemuEngine` |
 |---|---|---|

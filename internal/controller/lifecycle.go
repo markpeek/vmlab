@@ -103,7 +103,7 @@ func (c *Controller) refresh(name string) (model.VM, error) {
 	if pe == nil && c.owned(&pid, name) {
 		state := ""
 		if !c.Config.DryRun {
-			state = c.engine.guestState(v)
+			state = c.engineFor(v).guestState(v)
 		}
 		if v.Phase != model.Running || v.PID == nil || *v.PID != pid || v.GuestState != state {
 			v.Phase = model.Running
@@ -149,9 +149,10 @@ func (c *Controller) start(name string) (v model.VM, err error) {
 	if v.Phase == model.Running {
 		return v, fmt.Errorf("VM is running")
 	}
-	if v.Hypervisor() != c.engine.name() {
-		return v, fmt.Errorf("VM %s was created for %s; this host runs %s", name, v.Hypervisor(), c.engine.name())
+	if e = c.runnable(v); e != nil {
+		return v, e
 	}
+	engine := c.engineFor(v)
 	// Establish the group-accessible parent before the private mount directory
 	// is created during guest preparation. MkdirAll does not repair an existing
 	// parent mode, so creating the mount first would make console.sock unreachable
@@ -172,7 +173,7 @@ func (c *Controller) start(name string) (v model.VM, err error) {
 	if e = os.Chmod(runtime, 0750|(info.Mode()&os.ModeSetgid)); e != nil {
 		return v, e
 	}
-	if e = c.engine.beforeStart(v); e != nil {
+	if e = engine.beforeStart(v); e != nil {
 		return v, e
 	}
 	if e = c.prepareTPM(v); e != nil {
@@ -214,7 +215,7 @@ func (c *Controller) start(name string) (v model.VM, err error) {
 	if e = c.stopConsole(name); e != nil {
 		return v, e
 	}
-	consoleArgs := append(c.engine.consoleFlags(v), "--socket", filepath.Join(runtime, "console.sock"), "--log", filepath.Join(runtime, "serial.log"))
+	consoleArgs := append(engine.consoleFlags(v), "--socket", filepath.Join(runtime, "console.sock"), "--log", filepath.Join(runtime, "serial.log"))
 	if e = c.helperCommand(consoleProgram, filepath.Join(runtime, "console.pid"), filepath.Join(runtime, "console-broker.log"), consoleArgs...); e != nil {
 		return v, e
 	}
@@ -233,7 +234,7 @@ func (c *Controller) start(name string) (v model.VM, err error) {
 			return v, fmt.Errorf("console broker did not become ready")
 		}
 	}
-	args, e := c.engine.args(v)
+	args, e := engine.args(v)
 	if e != nil {
 		return v, e
 	}
@@ -241,7 +242,7 @@ func (c *Controller) start(name string) (v model.VM, err error) {
 		model.Record
 		Program string   `json:"program"`
 		Args    []string `json:"args"`
-	}{model.NewRecord(), c.engine.program(), args}); e != nil {
+	}{model.NewRecord(), engine.program(v), args}); e != nil {
 		return v, e
 	}
 	pidfile := filepath.Join(runtime, "hypervisor.pid")
@@ -249,8 +250,8 @@ func (c *Controller) start(name string) (v model.VM, err error) {
 	if e = os.Remove(pidfile); e != nil && !os.IsNotExist(e) {
 		return v, e
 	}
-	supervise := append(append([]string{"--status", exitPath}, c.engine.supervisorFlags(v)...), c.tpmFlags(v)...)
-	supervise = append(append(supervise, "--", c.engine.program()), args...)
+	supervise := append(append([]string{"--status", exitPath}, engine.supervisorFlags(v)...), c.tpmFlags(v)...)
+	supervise = append(append(supervise, "--", engine.program(v)), args...)
 	if e = c.helperCommand(supervisorProgram, pidfile, filepath.Join(runtime, "hypervisor.log"), supervise...); e != nil {
 		return v, e
 	}
@@ -303,9 +304,9 @@ func (c *Controller) stop(name string, force bool) (model.VM, error) {
 		return v, e
 	}
 	if force {
-		e = c.engine.powerOff(v)
+		e = c.engineFor(v).powerOff(v)
 	} else {
-		e = c.engine.requestStop(v)
+		e = c.engineFor(v).requestStop(v)
 	}
 	if e != nil {
 		return v, e
@@ -350,7 +351,7 @@ func (c *Controller) destroy(name string, confirm bool) error {
 	}
 	// Release hypervisor kernel state before disks/state so ownership is
 	// retained if this step fails.
-	if e = c.engine.release(v); e != nil {
+	if e = c.engineFor(v).release(v); e != nil {
 		return e
 	}
 	if e = c.removeDisks(v); e != nil {

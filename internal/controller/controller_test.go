@@ -43,6 +43,7 @@ func testController(t *testing.T) (string, *runner.Real, *Controller) {
 	cfg.ArtifactRoot = filepath.Join(dir, "artifacts")
 	cfg.ZFSRoot = "tank/vmlab"
 	cfg.Hypervisor = config.Bhyve
+	cfg.Swtpm = config.SwtpmPrograms[0]
 	cfg.DryRun = true
 	cfg.Firmware = filepath.Join(dir, "firmware")
 	cfg.AllowedImportRoots = []string{dir}

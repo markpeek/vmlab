@@ -112,6 +112,7 @@ func Command() *cobra.Command {
 			f.StringVar(&size, "size", "", "Template volume size")
 			f.StringVar(&r.GuestOS, "guest-os", "freebsd", "Guest operating system: freebsd or linux")
 			f.StringVar(&r.RootDevice, "root-device", "", "Linux root= argument for direct kernel boot, such as /dev/vda1")
+			f.StringVar(&r.Arch, "arch", "amd64", "Guest architecture: amd64 or arm64")
 			f.StringVar(&r.TPM, "tpm", "", "Default TPM for VMs created from this template: swtpm or none")
 		case "host_init", "template_remove", "vm_destroy":
 			f.BoolVar(&r.Confirm, "confirm", false, "Confirm destruction")
@@ -267,7 +268,7 @@ func render(w io.Writer, jsonOutput bool, operation string, r protocol.Response)
 			}
 		}
 		caps := d.Capabilities
-		if _, e := fmt.Fprintf(w, "Hypervisor: %s on %s, storage %s\nGuests: %v\nDump methods: %v\nAnalyzers: %v\n", caps.Hypervisor, caps.HostOS, caps.Storage, caps.GuestOS, caps.DumpMethods, caps.Analyzers); e != nil {
+		if _, e := fmt.Fprintf(w, "Hypervisor: %s on %s, storage %s\nGuests: %v\nArchitectures: %v\nDump methods: %v\nAnalyzers: %v\n", caps.Hypervisor, caps.HostOS, caps.Storage, caps.GuestOS, caps.Architectures, caps.DumpMethods, caps.Analyzers); e != nil {
 			return e
 		}
 		_, e := fmt.Fprintln(w, "Result:", r.Message)
@@ -299,7 +300,7 @@ func renderVMs(w io.Writer, data json.RawMessage) error {
 		return e
 	}
 	tw := tabwriter.NewWriter(w, 0, 0, 2, ' ', 0)
-	if _, e := fmt.Fprintln(tw, "NAME\tPHASE\tPID\tADDRESS\tGUEST\tHYPERVISOR\tTEMPLATE\tSYMBOLS"); e != nil {
+	if _, e := fmt.Fprintln(tw, "NAME\tPHASE\tPID\tADDRESS\tGUEST\tARCH\tHYPERVISOR\tTEMPLATE\tSYMBOLS"); e != nil {
 		return e
 	}
 	for _, v := range vms {
@@ -309,11 +310,15 @@ func renderVMs(w io.Writer, data json.RawMessage) error {
 		} else if v.Phase == model.Stopped && v.ExitStatus != nil {
 			phase += fmt.Sprintf(" (exit %d)", *v.ExitStatus)
 		}
+		hypervisor := v.Hypervisor()
+		if v.Emulated {
+			hypervisor += " (emulated)"
+		}
 		pid := "-"
 		if v.PID != nil {
 			pid = strconv.FormatUint(uint64(*v.PID), 10)
 		}
-		if _, e := fmt.Fprintf(tw, "%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\n", v.Name, phase, pid, v.Address, v.GuestOS(), v.Hypervisor(), v.Template, v.Symbols); e != nil {
+		if _, e := fmt.Fprintf(tw, "%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\n", v.Name, phase, pid, v.Address, v.GuestOS(), v.Arch(), hypervisor, v.Template, v.Symbols); e != nil {
 			return e
 		}
 	}

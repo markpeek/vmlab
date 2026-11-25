@@ -29,11 +29,41 @@ var minQEMU = [2]int{7, 2}
 // as /dev/disk/by-id/virtio-vmlab-dump regardless of enumeration order.
 const dumpSerial = "vmlab-dump"
 
-// qemuEngine drives QEMU with KVM through QMP.
+// qemuEngine drives QEMU through QMP: with KVM as a Linux host's native
+// hypervisor, or emulating guests of another architecture on any host.
 type qemuEngine struct{ c *Controller }
 
-func (h *qemuEngine) name() string    { return config.QEMU }
-func (h *qemuEngine) program() string { return h.c.Config.QEMUBinary }
+func (h *qemuEngine) name() string { return config.QEMU }
+func (h *qemuEngine) program(v model.VM) string {
+	return h.machine(v).binary
+}
+
+// features: an emulated VM has no 9P share, passthrough or TPM, to keep what
+// a guest can reach small where emulation is the only barrier, and QEMU
+// reports statistics only for KVM.
+func (h *qemuEngine) features(v model.VM) features {
+	return features{share9P: !v.Emulated, passthrough: !v.Emulated, tpm: !v.Emulated, stats: !v.Emulated}
+}
+
+// machine is how QEMU runs a VM: its program, UEFI firmware, and machine,
+// accelerator and CPU arguments.
+type machine struct {
+	binary, firmware, vars string
+	args                   []string
+}
+
+// emulatedMachines are the machine arguments of each emulated architecture.
+var emulatedMachines = map[string][]string{
+	model.ARM64: {"-machine", "virt,gic-version=3", "-accel", "tcg,thread=multi", "-cpu", "cortex-a72"},
+}
+
+func (h *qemuEngine) machine(v model.VM) machine {
+	c := h.c.Config
+	if v.Emulated {
+		return machine{c.ARM64QEMUBinary, c.ARM64Firmware, c.ARM64FirmwareVars, emulatedMachines[v.Arch()]}
+	}
+	return machine{c.QEMUBinary, c.Firmware, c.FirmwareVars, []string{"-machine", "q35,accel=kvm", "-cpu", "host"}}
+}
 
 // private is the root-only runtime directory for QEMU's sockets.
 func (h *qemuEngine) private(v model.VM) string {
@@ -59,7 +89,12 @@ func (h *qemuEngine) doctor() []protocol.DoctorCheck {
 		checks = append(checks, protocol.DoctorCheck{Name: "host-os", OK: false, Detail: "qemu with KVM requires a Linux host; this is " + runtime.GOOS})
 	}
 	checks = append(checks, deviceChecks("/dev/kvm")...)
-	out, e := c.run(c.Config.QEMUBinary, "-version")
+	checks = append(checks, h.versionCheck("qemu-version", c.Config.QEMUBinary))
+	return append(checks, protocol.DoctorCheck{Name: "firmware-vars", OK: regularFile(c.Config.FirmwareVars), Detail: c.Config.FirmwareVars})
+}
+
+func (h *qemuEngine) versionCheck(name, program string) protocol.DoctorCheck {
+	out, e := h.c.run(program, "-version")
 	version, ok := qemuVersion(out)
 	detail := version
 	if e != nil {
@@ -67,8 +102,17 @@ func (h *qemuEngine) doctor() []protocol.DoctorCheck {
 	} else if !ok {
 		detail = fmt.Sprintf("%s; require %d.%d or later", version, minQEMU[0], minQEMU[1])
 	}
-	checks = append(checks, protocol.DoctorCheck{Name: "qemu-version", OK: e == nil && ok, Detail: detail})
-	return append(checks, protocol.DoctorCheck{Name: "firmware-vars", OK: regularFile(c.Config.FirmwareVars), Detail: c.Config.FirmwareVars})
+	return protocol.DoctorCheck{Name: name, OK: e == nil && ok, Detail: detail}
+}
+
+// emulationDoctor checks what emulated guests need.
+func (h *qemuEngine) emulationDoctor() []protocol.DoctorCheck {
+	c := h.c.Config
+	checks := append(binaryChecks(c.ARM64QEMUBinary), h.versionCheck("emulation:arm64", c.ARM64QEMUBinary))
+	for name, p := range map[string]string{"emulation:arm64-firmware": c.ARM64Firmware, "emulation:arm64-firmware-vars": c.ARM64FirmwareVars} {
+		checks = append(checks, protocol.DoctorCheck{Name: name, OK: regularFile(p), Detail: p})
+	}
+	return append(checks, protocol.DoctorCheck{Name: "emulation:isolation", OK: true, Detail: "allow_emulation is set: QEMU does not treat emulation as a security boundary; run only trusted kernels in emulated VMs"})
 }
 
 func qemuVersion(out string) (string, bool) {
@@ -99,27 +143,31 @@ func (h *qemuEngine) args(v model.VM) ([]string, error) {
 	if v.DumpMethodName() == model.DumpGuestMemory {
 		action += ",panic=pause"
 	}
-	args := []string{
-		"-name", "guest=" + q(v.Name) + ",debug-threads=on",
-		"-machine", "q35,accel=kvm",
-		"-cpu", "host",
+	m := h.machine(v)
+	if len(m.args) == 0 {
+		return nil, fmt.Errorf("no QEMU machine for %s", v.Arch())
+	}
+	args := append([]string{"-name", "guest=" + q(v.Name) + ",debug-threads=on"}, m.args...)
+	args = append(args,
 		"-smp", fmt.Sprint(v.CPUs),
 		"-m", v.Memory,
-		"-nodefaults", "-no-user-config", "-display", "none",
-		"-sandbox", "on,obsolete=deny,elevateprivileges=deny,spawn=deny,resourcecontrol=deny",
-		"-qmp", "unix:" + q(h.qmpSocket(v)) + ",server=on,wait=off",
-		"-qmp", "unix:" + q(h.eventSocket(v)) + ",server=on,wait=off",
+		"-nodefaults", "-no-user-config", "-display", "none")
+	if c.platform.seccomp() {
+		args = append(args, "-sandbox", "on,obsolete=deny,elevateprivileges=deny,spawn=deny,resourcecontrol=deny")
+	}
+	args = append(args,
+		"-qmp", "unix:"+q(h.qmpSocket(v))+",server=on,wait=off",
+		"-qmp", "unix:"+q(h.eventSocket(v))+",server=on,wait=off",
 		// The console broker listens before QEMU starts, so no output is lost.
-		"-chardev", "socket,id=serial0,path=" + q(h.serialSocket(v)) + ",server=off",
+		"-chardev", "socket,id=serial0,path="+q(h.serialSocket(v))+",server=off",
 		"-serial", "chardev:serial0",
 		"-action", action,
-		"-drive", "if=pflash,format=raw,unit=0,readonly=on,file=" + q(c.Config.Firmware),
-		"-drive", "if=pflash,format=raw,unit=1,file=" + q(h.vars(v)),
-		"-drive", "if=none,id=disk0,format=raw,file=" + q(v.Disk),
+		"-drive", "if=pflash,format=raw,unit=0,readonly=on,file="+q(m.firmware),
+		"-drive", "if=pflash,format=raw,unit=1,file="+q(h.vars(v)),
+		"-drive", "if=none,id=disk0,format=raw,file="+q(v.Disk),
 		"-device", "virtio-blk-pci,drive=disk0,bus=pcie.0,addr=0x3,bootindex=1",
-		"-drive", "if=none,id=dump0,format=raw,file=" + q(v.DumpDevice),
-		"-device", "virtio-blk-pci,drive=dump0,bus=pcie.0,addr=0x4,serial=" + dumpSerial,
-	}
+		"-drive", "if=none,id=dump0,format=raw,file="+q(v.DumpDevice),
+		"-device", "virtio-blk-pci,drive=dump0,bus=pcie.0,addr=0x4,serial="+dumpSerial)
 	if v.Seed != "" {
 		args = append(args, "-drive", "if=none,id=seed0,format=raw,readonly=on,file="+q(v.Seed), "-device", "virtio-blk-pci,drive=seed0,bus=pcie.0,addr=0x5,serial=vmlab-seed")
 	}
@@ -190,7 +238,7 @@ func (h *qemuEngine) beforeStart(v model.VM) error {
 	if e = os.MkdirAll(filepath.Dir(h.vars(v)), 0700); e != nil {
 		return e
 	}
-	in, e := os.Open(h.c.Config.FirmwareVars)
+	in, e := os.Open(h.machine(v).vars)
 	if e != nil {
 		if h.c.Config.DryRun {
 			return nil

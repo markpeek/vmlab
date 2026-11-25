@@ -1,7 +1,10 @@
 package controller
 
 import (
+	"cmp"
 	"crypto/sha256"
+	"debug/elf"
+	"encoding/binary"
 	"encoding/hex"
 	"encoding/json"
 	"fmt"
@@ -70,6 +73,16 @@ func (c *Controller) importTemplate(r protocol.Request) (t model.Template, err e
 	case r.RootDevice != "" && !rootDeviceRE.MatchString(r.RootDevice):
 		return t, fmt.Errorf("invalid root device %q", r.RootDevice)
 	}
+	arch := r.Arch
+	if arch == "" {
+		arch = model.AMD64
+	}
+	switch {
+	case !slices.Contains(model.Arches, arch):
+		return t, fmt.Errorf("unsupported architecture %q; use one of %s", arch, strings.Join(model.Arches, ", "))
+	case arch != model.AMD64 && osName != model.FreeBSD:
+		return t, fmt.Errorf("%s templates must be FreeBSD", arch)
+	}
 	root, rel, source, e := c.openImport(r.Source)
 	if e != nil {
 		return t, e
@@ -106,6 +119,9 @@ func (c *Controller) importTemplate(r protocol.Request) (t model.Template, err e
 	t.Bytes = uint64(info.Size())
 	if osName != model.FreeBSD {
 		t.GuestOSName = osName
+	}
+	if arch != model.AMD64 {
+		t.ArchName = arch
 	}
 	t.RootDevice = r.RootDevice
 	if t.TPM, e = tpmType(r.TPM, ""); e != nil {
@@ -303,13 +319,21 @@ func (c *Controller) registerSymbols(r protocol.Request) (s model.SymbolSet, err
 			_ = os.RemoveAll(dest)
 		}
 	}()
-	files := []model.SymbolFile{}
+	files, arch := []model.SymbolFile{}, ""
 	for _, p := range copies {
 		// The tree is opened through os.Root; From never leaves it.
 		hash, n, e := copyFromRoot(tree, filepath.FromSlash(p.from), filepath.Join(dest, filepath.FromSlash(p.to)))
 		if e != nil {
 			return s, e
 		}
+		fileArch, e := elfArch(filepath.Join(dest, filepath.FromSlash(p.to)))
+		if e != nil {
+			return s, fmt.Errorf("%s: %w", p.from, e)
+		}
+		if fileArch != "" && arch != "" && fileArch != arch {
+			return s, fmt.Errorf("%s is for %s but other files are for %s", p.from, fileArch, arch)
+		}
+		arch = cmp.Or(arch, fileArch)
 		files = append(files, model.SymbolFile{Path: filepath.FromSlash(p.to), SHA256: hash, Bytes: n})
 	}
 	b, e := json.Marshal(files)
@@ -321,8 +345,37 @@ func (c *Controller) registerSymbols(r protocol.Request) (s model.SymbolSet, err
 	if osName != model.FreeBSD {
 		s.GuestOSName = osName
 	}
+	if arch = cmp.Or(arch, model.AMD64); arch != model.AMD64 {
+		if osName != model.FreeBSD {
+			return s, fmt.Errorf("%s symbol sets must be FreeBSD", arch)
+		}
+		s.ArchName = arch
+	}
 	return s, store.Write(c.path("symbols", r.Name), s)
 }
+
+// elfArch is the architecture of an ELF file, or "" for another kind of file.
+func elfArch(path string) (string, error) {
+	f, e := os.Open(path)
+	if e != nil {
+		return "", e
+	}
+	defer func() { _ = f.Close() }()
+	// e_ident and e_machine; every supported architecture is little-endian.
+	b := make([]byte, 20)
+	if _, e = io.ReadFull(f, b); e != nil || string(b[:4]) != "\x7fELF" {
+		return "", nil
+	}
+	switch machine := elf.Machine(binary.LittleEndian.Uint16(b[18:])); machine {
+	case elf.EM_X86_64:
+		return model.AMD64, nil
+	case elf.EM_AARCH64:
+		return model.ARM64, nil
+	default:
+		return "", fmt.Errorf("unsupported architecture %s", machine)
+	}
+}
+
 func hashFile(path string) (string, error) {
 	f, e := os.Open(path)
 	if e != nil {

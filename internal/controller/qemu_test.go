@@ -29,6 +29,7 @@ func qemuController(t *testing.T, backend string) (string, *runner.Real, *Contro
 	dir := t.TempDir()
 	cfg := config.Default()
 	cfg.Hypervisor = config.QEMU
+	cfg.Swtpm = config.SwtpmPrograms[1]
 	cfg.SocketPath = filepath.Join(dir, "run/control.sock")
 	cfg.StateRoot = filepath.Join(dir, "state")
 	cfg.ArtifactRoot = filepath.Join(dir, "artifacts")
@@ -88,7 +89,7 @@ func seedLinux(t *testing.T, c *Controller, dir string) {
 
 func qemuArgs(t *testing.T, c *Controller, v model.VM) []string {
 	t.Helper()
-	args, e := c.engine.args(v)
+	args, e := c.engineFor(v).args(v)
 	if e != nil {
 		t.Fatal(e)
 	}
@@ -187,12 +188,12 @@ func TestQEMULinuxGuestArguments(t *testing.T) {
 	if argAfter(args, "-fsdev", "local,id=labshare,path="+c.share(v.Name)) == "" {
 		t.Error("missing 9p share")
 	}
-	flags := c.engine.supervisorFlags(v)
+	flags := c.engineFor(v).supervisorFlags(v)
 	if !slices.Equal(flags, []string{"--qmp-events", private + "/qmp-events.sock"}) {
 		t.Fatal(flags)
 	}
-	if !slices.Equal(c.engine.consoleFlags(v), []string{"--serial-socket", private + "/serial.sock"}) {
-		t.Fatal(c.engine.consoleFlags(v))
+	if !slices.Equal(c.engineFor(v).consoleFlags(v), []string{"--serial-socket", private + "/serial.sock"}) {
+		t.Fatal(c.engineFor(v).consoleFlags(v))
 	}
 	kdump, e := c.create(protocol.Request{Name: "linux-kdump", Template: "debian", Symbols: "linux-debug", DumpMethod: model.DumpKdump})
 	if e != nil {
@@ -320,7 +321,7 @@ func TestFreeBSDGuestOnQEMU(t *testing.T) {
 	if argAfter(args, "-action", "reboot=") != "reboot=shutdown,shutdown=poweroff" || slices.Contains(args, "-kernel") || slices.Contains(args, "pvpanic") {
 		t.Fatal(args)
 	}
-	flags := c.engine.supervisorFlags(v)
+	flags := c.engineFor(v).supervisorFlags(v)
 	if i := slices.Index(flags, "--reboot-disk"); !slices.Contains(flags, "--reboots") || i < 0 || flags[i+1] != v.DumpDevice {
 		t.Fatal(flags)
 	}

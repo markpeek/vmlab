@@ -20,8 +20,11 @@ const (
 // bhyveEngine drives bhyve, which runs only on FreeBSD.
 type bhyveEngine struct{ c *Controller }
 
-func (h *bhyveEngine) name() string    { return config.Bhyve }
-func (h *bhyveEngine) program() string { return bhyve }
+func (h *bhyveEngine) name() string            { return config.Bhyve }
+func (h *bhyveEngine) program(model.VM) string { return bhyve }
+func (h *bhyveEngine) features(model.VM) features {
+	return features{share9P: true, passthrough: true, tpm: true, stats: true}
+}
 
 func (h *bhyveEngine) doctor() []protocol.DoctorCheck {
 	checks := binaryChecks(bhyve, bhyvectl)

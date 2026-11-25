@@ -27,7 +27,9 @@ import (
 const BhyveProgram = "/usr/sbin/bhyve"
 
 // Programs are the only commands the supervisor executes.
-func Programs() []string { return append([]string{BhyveProgram}, config.QEMUPrograms...) }
+func Programs() []string {
+	return slices.Concat([]string{BhyveProgram}, config.QEMUPrograms, config.EmulatorPrograms)
+}
 
 // Options configure one supervised hypervisor.
 type Options struct {

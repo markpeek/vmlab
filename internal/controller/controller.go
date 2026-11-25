@@ -53,8 +53,8 @@ type Controller struct {
 	Clock      Clock
 	// ProxyProbe fetches a URL through guest_proxy for host doctor.
 	ProxyProbe func(ctx context.Context, proxy, target string) (int, error)
-	engine     engine
 	platform   platform
+	hostArch   string
 	mu         sync.Mutex
 	ctx        context.Context
 }
@@ -73,7 +73,8 @@ func New(cfg config.Config, r runner.Runner) (*Controller, error) {
 		}
 	}
 	c := &Controller{Config: cfg, Runner: r, Statistics: nativeStats{}, Clock: realClock{}, ProxyProbe: probeProxy, ctx: context.Background()}
-	c.engine, c.platform = newEngine(c), newPlatform(c)
+	hostOS, hostArch := hostSystem(cfg)
+	c.hostArch, c.platform = hostArch, newPlatform(c, hostOS)
 	c.Processes = c.platform.processes(r)
 	return c, nil
 }
@@ -155,7 +156,10 @@ func (c *Controller) dispatch(r protocol.Request) (any, string, error) {
 		if v.Phase != model.Running {
 			return nil, "", fmt.Errorf("VM is not running")
 		}
-		s, e := c.engine.stats(v)
+		if !c.engineFor(v).features(v).stats {
+			return nil, "", fmt.Errorf("statistics are not available for emulated VMs")
+		}
+		s, e := c.engineFor(v).stats(v)
 		return s, "VM stats", e
 	case "vm_stop":
 		v, e := c.stop(r.Name, r.Force)
@@ -166,7 +170,7 @@ func (c *Controller) dispatch(r protocol.Request) (any, string, error) {
 			e = fmt.Errorf("VM is not running")
 		}
 		if e == nil {
-			e = c.engine.reset(v)
+			e = c.engineFor(v).reset(v)
 		}
 		return v, "VM reset", e
 	case "vm_destroy", "run_clean":
@@ -257,6 +261,9 @@ func (c *Controller) load(name string) (model.VM, error) {
 	if v.TPM != "" && v.TPM != model.TPMSwtpm {
 		return v, fmt.Errorf("unknown TPM type %q", v.TPM)
 	}
+	if e := c.checkFeatures(v); e != nil {
+		return v, e
+	}
 	v.TPMDevice = nil
 	return v, nil
 }
@@ -297,7 +304,13 @@ func (c *Controller) datasetChild(s string) error {
 // capabilities adds what depends on the host and configuration to what the
 // hypervisor offers.
 func (c *Controller) capabilities() protocol.Capabilities {
-	out := c.engine.capabilities()
+	out := c.native().capabilities()
+	out.Architectures = map[string]string{}
+	for _, arch := range model.Arches {
+		if _, emulated, e := c.selectEngine(arch); e == nil {
+			out.Architectures[arch] = map[bool]string{false: "hardware", true: "emulated"}[emulated]
+		}
+	}
 	out.HostOS, out.Storage = c.platform.name(), c.Config.StorageBackend
 	out.Analyzers, out.TPM = []string{}, []string{}
 	if regularFile(c.Config.KGDB) {
@@ -312,7 +325,10 @@ func (c *Controller) capabilities() protocol.Capabilities {
 	return out
 }
 func (c *Controller) doctor() []protocol.DoctorCheck {
-	checks := append(c.platform.doctor(), c.engine.doctor()...)
+	checks := append(c.platform.doctor(), c.native().doctor()...)
+	if c.Config.AllowEmulation {
+		checks = append(checks, (&qemuEngine{c}).emulationDoctor()...)
+	}
 	checks = append(checks, binaryChecks(c.helper(supervisorProgram), c.helper(consoleProgram))...)
 	checks = append(checks, optionalBinary("analyzer:kgdb", c.Config.KGDB), optionalBinary("analyzer:crash", c.Config.Crash))
 	for name, p := range map[string]string{"firmware": c.Config.Firmware, "ssh-authorized-key": c.Config.SSHAuthorizedKey} {
@@ -360,12 +376,18 @@ func (c *Controller) create(r protocol.Request) (v model.VM, err error) {
 	if t.GuestOS() != symbols.GuestOS() {
 		return v, fmt.Errorf("template %s is a %s guest but symbol set %s is for %s", t.Name, t.GuestOS(), symbols.Name, symbols.GuestOS())
 	}
+	if t.Arch() != symbols.Arch() {
+		return v, fmt.Errorf("template %s is for %s but symbol set %s is for %s", t.Name, t.Arch(), symbols.Name, symbols.Arch())
+	}
 	guest, e := c.guestSettings(r, t, symbols)
 	if e != nil {
 		return v, e
 	}
 	tpm, e := tpmType(r.TPM, t.TPM)
 	if e != nil {
+		return v, e
+	}
+	if e := c.checkFeatures(model.VM{HypervisorName: guest.hypervisor, ArchName: guest.arch, Emulated: guest.emulated, Share9P: r.Share9P, Passthrough: r.Passthrough, TPM: tpm}); e != nil {
 		return v, e
 	}
 	if e := c.validateDevices(r.Passthrough, r.Share9P, r.GDBPort); e != nil {
@@ -443,7 +465,10 @@ func (c *Controller) create(r protocol.Request) (v model.VM, err error) {
 		}
 	}()
 	v = model.VM{Record: model.NewRecord(), Name: r.Name, Template: r.Template, Symbols: r.Symbols, StorageBackend: v.StorageBackend, Dataset: v.Dataset, Disk: v.Disk, DumpDataset: v.DumpDataset, DumpDevice: v.DumpDevice, Memory: mem, CPUs: cpus, ConsoleUnit: unit, Tap: fmt.Sprintf("tap%d", tap), Address: address, Disposable: r.Disposable, Passthrough: append([]string{}, r.Passthrough...), Share9P: r.Share9P, GDBPort: r.GDBPort, Phase: model.Created, CreatedAt: c.now(),
-		GuestOSName: guest.os, HypervisorName: c.engine.name(), ProvisionMode: guest.provisioning, MAC: macFor(tap), KernelArgs: r.KernelArgs, DumpMethod: guest.dumpMethod, RootDevice: t.RootDevice, GuestDebug: r.GuestDebug, TPM: tpm}
+		GuestOSName: guest.os, HypervisorName: guest.hypervisor, ProvisionMode: guest.provisioning, MAC: macFor(tap), KernelArgs: r.KernelArgs, DumpMethod: guest.dumpMethod, RootDevice: t.RootDevice, GuestDebug: r.GuestDebug, TPM: tpm, Emulated: guest.emulated}
+	if guest.arch != model.AMD64 {
+		v.ArchName = guest.arch
+	}
 	if r.Share9P {
 		if e = os.MkdirAll(c.share(r.Name), 0700); e != nil {
 			return v, e

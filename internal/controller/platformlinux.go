@@ -30,6 +30,7 @@ type linuxPlatform struct{ c *Controller }
 
 func (h *linuxPlatform) name() string      { return model.Linux }
 func (h *linuxPlatform) hasSavecore() bool { return false }
+func (h *linuxPlatform) seccomp() bool     { return true }
 func (h *linuxPlatform) processes(runner.Runner) Processes {
 	return procProcesses{root: "/proc", uid: os.Geteuid()}
 }

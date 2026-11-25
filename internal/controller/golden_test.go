@@ -73,6 +73,7 @@ func TestGoldenLifecycles(t *testing.T) {
 		{"bhyve-zfs-linux", testController, seedLinux, protocol.Request{Template: "debian", Symbols: "linux-debug", Share9P: true}},
 		{"qemu-zfs-linux", qemuZFS, seedLinux, protocol.Request{Template: "debian", Symbols: "linux-debug", Share9P: true, GDBPort: &port, TPM: "swtpm"}},
 		{"qemu-file-linux-kdump", qemuFile, seedLinux, protocol.Request{Template: "debian", Symbols: "linux-debug", DumpMethod: model.DumpKdump, KernelArgs: "nokaslr"}},
+		{"emulated-zfs-arm64", emulatedController, seedARM64, protocol.Request{Template: "arm", Symbols: "arm-debug", GDBPort: &port}},
 		{"qemu-zfs-freebsd", qemuZFS, seed, protocol.Request{Template: "base", Symbols: "debug"}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
@@ -147,7 +148,7 @@ func qemuFile(t *testing.T) (string, *runner.Real, *Controller) {
 }
 
 func TestGoldenDoctor(t *testing.T) {
-	for name, setup := range map[string]func(*testing.T) (string, *runner.Real, *Controller){"bhyve-zfs": testController, "bhyve-file": goldenFileController, "qemu-zfs": qemuZFS, "qemu-file": qemuFile} {
+	for name, setup := range map[string]func(*testing.T) (string, *runner.Real, *Controller){"bhyve-zfs": testController, "bhyve-file": goldenFileController, "qemu-zfs": qemuZFS, "qemu-file": qemuFile, "emulated": emulatedController} {
 		t.Run(name, func(t *testing.T) {
 			dir, _, c := setup(t)
 			c.Config.Normalize()
@@ -267,7 +268,7 @@ func TestGoldenGuestDecisions(t *testing.T) {
 	var out strings.Builder
 	for _, hypervisor := range []string{"bhyve", "qemu"} {
 		for _, guest := range []string{model.FreeBSD, model.Linux} {
-			fmt.Fprintf(&out, "%s %s provisioning=%s dumps=%v\n", hypervisor, guest, defaultProvisioning(hostOS(hypervisor), guest), dumpMethods(hypervisor, guest))
+			fmt.Fprintf(&out, "%s %s provisioning=%s dumps=%v\n", hypervisor, guest, defaultProvisioning(map[string]string{"bhyve": model.FreeBSD, "qemu": model.Linux}[hypervisor], guest), dumpMethods(hypervisor, guest))
 			for _, mode := range []string{"", model.ProvisionMount, model.ProvisionSeed} {
 				for _, dump := range []string{"", model.DumpDisk, model.DumpGuestMemory, model.DumpKdump} {
 					e := validateGuest(model.VM{HypervisorName: hypervisor, GuestOSName: guest, ProvisionMode: mode, DumpMethod: dump})

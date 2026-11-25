@@ -42,4 +42,11 @@ allowed_passthrough = []
 # guest_proxy_probe = "http://deb.debian.org/debian/"
 # Switch Debian archives in Linux guests to http so the proxy can cache them.
 # guest_proxy_apt_http = true
+# Experimental: run guests of another architecture (FreeBSD/arm64) under QEMU's
+# software emulation. QEMU doesn't treat emulation as a security boundary, and
+# on FreeBSD hosts it runs as root without a sandbox: run only trusted kernels.
+# allow_emulation = true
+# arm64_qemu_binary = "/usr/local/bin/qemu-system-aarch64"
+# arm64_firmware = "/usr/local/share/qemu/edk2-aarch64-code.fd"
+# arm64_firmware_vars = "/usr/local/share/qemu/edk2-arm-vars.fd"
 dry_run = false

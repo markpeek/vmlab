@@ -1,6 +1,10 @@
 package controller
 
 import (
+	"fmt"
+	"slices"
+	"strings"
+
 	"vmlab/internal/config"
 	"vmlab/internal/model"
 	"vmlab/internal/protocol"
@@ -12,11 +16,11 @@ import (
 // Everything above the two is shared, so every host enforces the same policy
 // for every guest.
 type engine interface {
-	// name is the configured hypervisor, config.Bhyve or config.QEMU.
+	// name is the hypervisor, config.Bhyve or config.QEMU.
 	name() string
-	// program is the hypervisor binary the supervisor executes.
-	program() string
-	// doctor checks the hypervisor and what it needs of the host.
+	// program is the hypervisor binary the supervisor executes for v.
+	program(v model.VM) string
+	// doctor checks the hypervisor as the host's native one.
 	doctor() []protocol.DoctorCheck
 	// capabilities reports what the hypervisor offers; the controller adds
 	// what depends on the host and configuration.
@@ -45,13 +49,82 @@ type engine interface {
 	// dumpMemory writes the memory of a running guest as a kdump-compressed
 	// core; only engines listing model.DumpGuestMemory support it.
 	dumpMemory(v model.VM, path string) error
+	// features are the optional devices and reports v can have.
+	features(v model.VM) features
 }
 
-func newEngine(c *Controller) engine {
-	if c.Config.Hypervisor == config.QEMU {
+// features are what an engine offers a VM beyond disks, network and console.
+type features struct{ share9P, passthrough, tpm, stats bool }
+
+// engineFor is the engine of v's hypervisor, whether or not this host can
+// start v; runnable decides that.
+func (c *Controller) engineFor(v model.VM) engine {
+	if v.Hypervisor() == config.QEMU {
 		return &qemuEngine{c: c}
 	}
 	return &bhyveEngine{c: c}
+}
+
+// native is the engine of the configured hypervisor, which runs guests of the
+// host's own architecture.
+func (c *Controller) native() engine {
+	return c.engineFor(model.VM{HypervisorName: c.Config.Hypervisor})
+}
+
+// selectEngine chooses how this host runs guests of an architecture: hardware
+// virtualization for its own, QEMU's emulation for others if the
+// administrator allows it.
+func (c *Controller) selectEngine(arch string) (hypervisor string, emulated bool, err error) {
+	if !slices.Contains(model.Arches, arch) {
+		return "", false, fmt.Errorf("unsupported architecture %q; use one of %s", arch, strings.Join(model.Arches, ", "))
+	}
+	if arch == c.hostArch {
+		if arch != model.AMD64 {
+			return "", false, fmt.Errorf("%s hosts are not supported yet", arch)
+		}
+		return c.Config.Hypervisor, false, nil
+	}
+	if _, ok := emulatedMachines[arch]; !ok {
+		return "", false, fmt.Errorf("%s guests can't be emulated on this %s host", arch, c.hostArch)
+	}
+	if !c.Config.AllowEmulation {
+		return "", false, fmt.Errorf("%s guests need emulation on this %s host; the administrator can set allow_emulation", arch, c.hostArch)
+	}
+	return config.QEMU, true, nil
+}
+
+// runnable reports why this host can't start v.
+func (c *Controller) runnable(v model.VM) error {
+	hypervisor, emulated, e := c.selectEngine(v.Arch())
+	switch {
+	case e != nil:
+		return fmt.Errorf("VM %s: %w", v.Name, e)
+	case v.Hypervisor() != hypervisor:
+		return fmt.Errorf("VM %s was created for %s; this host runs %s", v.Name, v.Hypervisor(), hypervisor)
+	case v.Emulated != emulated:
+		return fmt.Errorf("VM %s was created with emulated=%t; this host runs %s guests with emulated=%t", v.Name, v.Emulated, v.Arch(), emulated)
+	case v.Provisioning() == model.ProvisionMount && c.platform.name() != model.FreeBSD:
+		return fmt.Errorf("VM %s is prepared by mounting its disk, which needs a FreeBSD host", v.Name)
+	}
+	return nil
+}
+
+// checkFeatures refuses devices v's engine can't provide.
+func (c *Controller) checkFeatures(v model.VM) error {
+	f := c.engineFor(v).features(v)
+	kind := v.Hypervisor()
+	if v.Emulated {
+		kind = "emulated"
+	}
+	switch {
+	case v.Share9P && !f.share9P:
+		return fmt.Errorf("--share-9p is not available for %s VMs", kind)
+	case len(v.Passthrough) > 0 && !f.passthrough:
+		return fmt.Errorf("--passthrough is not available for %s VMs", kind)
+	case v.TPM != "" && !f.tpm:
+		return fmt.Errorf("a TPM is not available for %s VMs; use --tpm none", kind)
+	}
+	return nil
 }
 
 // dumpMethods lists the crash capture methods a hypervisor supports for a guest.

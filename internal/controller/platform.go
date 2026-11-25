@@ -4,6 +4,7 @@ import (
 	"errors"
 	"fmt"
 	"os"
+	"runtime"
 	"syscall"
 
 	"vmlab/internal/config"
@@ -23,6 +24,8 @@ type platform interface {
 	// hasSavecore reports whether FreeBSD's savecore(8) collects and clears
 	// FreeBSD dumps; other hosts use the built-in reader.
 	hasSavecore() bool
+	// seccomp reports whether QEMU's -sandbox works here.
+	seccomp() bool
 
 	// hostTaps reports tap units that exist on the host.
 	hostTaps() (map[uint16]bool, error)
@@ -48,17 +51,21 @@ type platform interface {
 // mountEntry is a mounted device (without /dev/) and its mount point.
 type mountEntry struct{ device, mountpoint string }
 
-// hostOS is the operating system of a host that runs hypervisor. It is the
-// only place in this package that derives one from the other.
-func hostOS(hypervisor string) string {
-	if hypervisor == config.QEMU {
-		return model.Linux
+// hostSystem is the operating system and architecture of this host. A dry run
+// models the amd64 host its hypervisor is native to, so either can be tried
+// anywhere.
+func hostSystem(cfg config.Config) (hostOS, arch string) {
+	if !cfg.DryRun {
+		return runtime.GOOS, runtime.GOARCH
 	}
-	return model.FreeBSD
+	if cfg.Hypervisor == config.QEMU {
+		return model.Linux, model.AMD64
+	}
+	return model.FreeBSD, model.AMD64
 }
 
-func newPlatform(c *Controller) platform {
-	if hostOS(c.Config.Hypervisor) == model.Linux {
+func newPlatform(c *Controller, hostOS string) platform {
+	if hostOS == model.Linux {
 		return &linuxPlatform{c: c}
 	}
 	return &freebsdPlatform{c: c}

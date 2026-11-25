@@ -22,7 +22,8 @@ group-restricted control.sock
       |      +------------------- guest preparation, dump extraction, kgdb/crash
       +-------------------------- process and resource lifecycle
         |
-        +-- host interface: bhyveHost (FreeBSD) | qemuHost (Linux)
+        +-- platform: FreeBSD | Linux      (host OS)
+        +-- engine:   bhyve   | QEMU       (hypervisor)
         |
         +-- vmlab-supervise -- bhyve | qemu-system-x86_64
         |                              (QMP: qemu/qmp.sock, qemu/qmp-events.sock)
@@ -191,26 +192,39 @@ directs Codex to read `host doctor` capabilities and use the structured client
 rather than direct bhyve, bhyvectl, QEMU, QMP, ip, ifconfig, ZFS, mdconfig,
 losetup, mount, savecore, kgdb or crash commands.
 
-### 3.6 Host interface
+### 3.6 Engine and platform
 
-Platform differences live in `internal/controller` behind the `host`
-interface, selected by the `hypervisor` setting (default: `bhyve` on FreeBSD,
-`qemu` on Linux):
+Host differences live in `internal/controller` behind two interfaces. An
+`engine` is a hypervisor. A `platform` is the host operating system and knows
+nothing of the hypervisor. Both follow from the `hypervisor` setting (default:
+`bhyve` on FreeBSD, `qemu` on Linux); `hostOS` is the only function in
+the controller that derives the operating system from the hypervisor.
+`config.Normalize` still picks default paths, such as `swtpm`, by hypervisor.
 
-| Concern | `bhyveHost` | `qemuHost` |
+| Engine concern | `bhyveEngine` | `qemuEngine` |
 |---|---|---|
 | Arguments | bhyve slots, `-l com1,nmdm`, `-G` | q35/KVM, OVMF pflash, `-gdb tcp:127.0.0.1:P` |
 | Stop, force, reset | SIGTERM, `bhyvectl --force-poweroff/--force-reset` | QMP `system_powerdown`, `quit`, `system_reset` |
 | Guest state | none | QMP `query-status` (`guest-panicked`) |
 | Statistics | libvmmapi per-vCPU counters | QMP `query-stats` (vCPU) |
 | Memory dump | unsupported | QMP `dump-guest-memory` |
+| Doctor | bhyve tools, `vmm` and `nmdm` | `/dev/kvm`, QEMU version, OVMF variables |
+
+| Platform concern | `freebsdPlatform` | `linuxPlatform` |
+|---|---|---|
 | Network | `ifconfig`, tap description | iproute2, tap alias |
 | Image attachment | `mdconfig`, `mount` | `losetup --partscan`, `findmnt`, `mount` |
 | Process identity | procstat | `/proc` |
-| Doctor | `kldstat` facilities, bhyve tools | `/dev/kvm`, `/dev/net/tun`, QEMU version, OVMF, sysctls, vfio-pci binding |
+| FreeBSD dumps | savecore | built-in reader (`internal/kerneldump`) |
+| FreeBSD guest preparation | mount the guest's UFS root | seed disk |
+| Doctor | storage tools, `tuntap` and `bridge` | storage tools, `/dev/net/tun`, bridge, sysctls, vfio-pci binding |
+
+`testdata/*.golden` records the commands, hypervisor arguments, checks and
+capabilities of both hosts. `VMLAB_UPDATE_GOLDEN=1 go test` rewrites them;
+review the difference as a change in behaviour.
 
 Pure argument builders and parsers have no build tags, so both hosts' code is
-unit-tested on either OS. Shared policy above the interface (validation,
+unit-tested on either OS. Shared policy above the interfaces (validation,
 allocation, storage ownership, collection ordering) is identical on both.
 
 `host doctor` returns `checks` and a `capabilities` block: hypervisor, host

@@ -5,12 +5,10 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"io"
 	"os"
 	"path/filepath"
 	"regexp"
 	"runtime"
-	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -23,15 +21,6 @@ import (
 	"vmlab/internal/stats"
 )
 
-// Linux host programs, at their usrmerge locations.
-const (
-	ipProgram = "/usr/sbin/ip"
-	losetup   = "/usr/sbin/losetup"
-	findmnt   = "/usr/bin/findmnt"
-	linuxMnt  = "/usr/bin/mount"
-	linuxUmnt = "/usr/bin/umount"
-)
-
 // minQEMU is the oldest QEMU with -action, query-stats and -sandbox options
 // as used here.
 var minQEMU = [2]int{7, 2}
@@ -40,47 +29,36 @@ var minQEMU = [2]int{7, 2}
 // as /dev/disk/by-id/virtio-vmlab-dump regardless of enumeration order.
 const dumpSerial = "vmlab-dump"
 
-// qemuHost drives QEMU with KVM through QMP, iproute2, losetup and /proc.
-type qemuHost struct{ c *Controller }
+// qemuEngine drives QEMU with KVM through QMP.
+type qemuEngine struct{ c *Controller }
 
-func (h *qemuHost) name() string    { return config.QEMU }
-func (h *qemuHost) program() string { return h.c.Config.QEMUBinary }
+func (h *qemuEngine) name() string    { return config.QEMU }
+func (h *qemuEngine) program() string { return h.c.Config.QEMUBinary }
 
 // private is the root-only runtime directory for QEMU's sockets.
-func (h *qemuHost) private(v model.VM) string {
+func (h *qemuEngine) private(v model.VM) string {
 	return filepath.Join(h.c.runtime(v.Name), model.QEMUPrivateDir)
 }
-func (h *qemuHost) qmpSocket(v model.VM) string { return filepath.Join(h.private(v), "qmp.sock") }
-func (h *qemuHost) eventSocket(v model.VM) string {
+func (h *qemuEngine) qmpSocket(v model.VM) string { return filepath.Join(h.private(v), "qmp.sock") }
+func (h *qemuEngine) eventSocket(v model.VM) string {
 	return filepath.Join(h.private(v), "qmp-events.sock")
 }
-func (h *qemuHost) serialSocket(v model.VM) string {
+func (h *qemuEngine) serialSocket(v model.VM) string {
 	return filepath.Join(h.private(v), model.SerialSocket)
 }
 
 // vars is the VM's persistent UEFI variable store.
-func (h *qemuHost) vars(v model.VM) string {
+func (h *qemuEngine) vars(v model.VM) string {
 	return filepath.Join(h.c.Config.StateRoot, "nvram", v.Name+".fd")
 }
 
-func (h *qemuHost) doctor() []protocol.DoctorCheck {
+func (h *qemuEngine) doctor() []protocol.DoctorCheck {
 	c := h.c
-	paths := []string{c.Config.QEMUBinary, ipProgram, linuxMnt, linuxUmnt, c.helper(supervisorProgram), c.helper(consoleProgram)}
-	if c.Config.StorageBackend == "file" {
-		paths = append(paths, losetup, findmnt)
-	} else {
-		paths = append(paths, zfs)
-	}
-	checks := binaryChecks(paths...)
-	checks = append(checks, optionalBinary("analyzer:crash", c.Config.Crash), optionalBinary("analyzer:kgdb", c.Config.KGDB))
+	checks := binaryChecks(c.Config.QEMUBinary)
 	if runtime.GOOS != "linux" {
 		checks = append(checks, protocol.DoctorCheck{Name: "host-os", OK: false, Detail: "qemu with KVM requires a Linux host; this is " + runtime.GOOS})
 	}
-	for _, dev := range []string{"/dev/kvm", "/dev/net/tun"} {
-		info, e := os.Stat(dev)
-		ok := e == nil && info.Mode()&os.ModeCharDevice != 0
-		checks = append(checks, protocol.DoctorCheck{Name: "device:" + dev, OK: ok, Detail: map[bool]string{true: "present", false: "missing"}[ok]})
-	}
+	checks = append(checks, deviceChecks("/dev/kvm")...)
 	out, e := c.run(c.Config.QEMUBinary, "-version")
 	version, ok := qemuVersion(out)
 	detail := version
@@ -90,47 +68,7 @@ func (h *qemuHost) doctor() []protocol.DoctorCheck {
 		detail = fmt.Sprintf("%s; require %d.%d or later", version, minQEMU[0], minQEMU[1])
 	}
 	checks = append(checks, protocol.DoctorCheck{Name: "qemu-version", OK: e == nil && ok, Detail: detail})
-	bridge := exists("/sys/module/bridge") || exists(filepath.Join("/sys/class/net", c.Config.Bridge))
-	checks = append(checks, protocol.DoctorCheck{Name: "kernel:bridge", OK: true, Detail: map[bool]string{true: "available", false: "not loaded; loaded on demand when the lab bridge is created"}[bridge]})
-	// Host forwarding and bridge netfilter change how lab traffic is
-	// handled; they are reported, not fixed.
-	for name, p := range map[string]string{"sysctl:ip_forward": "/proc/sys/net/ipv4/ip_forward", "sysctl:bridge-nf-call-iptables": "/proc/sys/net/bridge/bridge-nf-call-iptables"} {
-		b, e := os.ReadFile(p)
-		value := strings.TrimSpace(string(b))
-		detail := "0"
-		switch {
-		case e != nil:
-			detail = "unset"
-		case value == "1" && name == "sysctl:ip_forward":
-			detail = "1: the host routes; keep the lab subnet unrouted"
-		case value == "1":
-			detail = "1: firewall rules apply to bridged lab traffic"
-		}
-		checks = append(checks, protocol.DoctorCheck{Name: name, OK: true, Detail: detail})
-	}
-	for name, p := range map[string]string{"firmware-vars": c.Config.FirmwareVars} {
-		checks = append(checks, protocol.DoctorCheck{Name: name, OK: regularFile(p), Detail: p})
-	}
-	for _, dev := range c.Config.AllowedPassthrough {
-		checks = append(checks, vfioCheck("/sys/bus/pci/devices", dev))
-	}
-	return checks
-}
-
-// vfioCheck reports whether an allowlisted PCI device is bound to vfio-pci,
-// which QEMU needs to pass it through.
-func vfioCheck(sysfs, dev string) protocol.DoctorCheck {
-	driver, e := os.Readlink(filepath.Join(sysfs, dev, "driver"))
-	name := "passthrough:" + dev
-	switch {
-	case e != nil && os.IsNotExist(e) && !exists(filepath.Join(sysfs, dev)):
-		return protocol.DoctorCheck{Name: name, OK: false, Detail: "device not present"}
-	case e != nil:
-		return protocol.DoctorCheck{Name: name, OK: false, Detail: "not bound to a driver; bind it to vfio-pci"}
-	case filepath.Base(driver) != "vfio-pci":
-		return protocol.DoctorCheck{Name: name, OK: false, Detail: "bound to " + filepath.Base(driver) + "; bind it to vfio-pci"}
-	}
-	return protocol.DoctorCheck{Name: name, OK: true, Detail: "bound to vfio-pci"}
+	return append(checks, protocol.DoctorCheck{Name: "firmware-vars", OK: regularFile(c.Config.FirmwareVars), Detail: c.Config.FirmwareVars})
 }
 
 func qemuVersion(out string) (string, bool) {
@@ -144,21 +82,14 @@ func qemuVersion(out string) (string, bool) {
 	return v, major > minQEMU[0] || major == minQEMU[0] && minor >= minQEMU[1]
 }
 
-func (h *qemuHost) capabilities() protocol.Capabilities {
-	analyzers := []string{}
-	if regularFile(h.c.Config.KGDB) {
-		analyzers = append(analyzers, "kgdb")
-	}
-	if regularFile(h.c.Config.Crash) {
-		analyzers = append(analyzers, "crash")
-	}
-	return protocol.Capabilities{Hypervisor: config.QEMU, HostOS: "linux", Storage: h.c.Config.StorageBackend, GuestOS: []string{model.FreeBSD, model.Linux}, DumpMethods: []string{model.DumpDisk, model.DumpGuestMemory, model.DumpKdump}, Analyzers: analyzers, GDBStub: true}
+func (h *qemuEngine) capabilities() protocol.Capabilities {
+	return protocol.Capabilities{Hypervisor: config.QEMU, GuestOS: []string{model.FreeBSD, model.Linux}, DumpMethods: []string{model.DumpDisk, model.DumpGuestMemory, model.DumpKdump}, GDBStub: true}
 }
 
 // qemuValue escapes a QEMU option value: a comma is written as two commas.
 func qemuValue(s string) string { return strings.ReplaceAll(s, ",", ",,") }
 
-func (h *qemuHost) args(v model.VM) ([]string, error) {
+func (h *qemuEngine) args(v model.VM) ([]string, error) {
 	c := h.c
 	q := qemuValue
 	// Reboots end QEMU, as they end bhyve, so a panic that reboots is
@@ -228,17 +159,17 @@ func (h *qemuHost) args(v model.VM) ([]string, error) {
 	return args, nil
 }
 
-func (h *qemuHost) supervisorFlags(v model.VM) []string {
+func (h *qemuEngine) supervisorFlags(v model.VM) []string {
 	return append([]string{"--qmp-events", h.eventSocket(v)}, rebootFlags(h.c, v)...)
 }
-func (h *qemuHost) consoleFlags(v model.VM) []string {
+func (h *qemuEngine) consoleFlags(v model.VM) []string {
 	return []string{"--serial-socket", h.serialSocket(v)}
 }
 
 // beforeStart creates the private socket directory and the VM's UEFI
 // variable store. QEMU binds its QMP sockets with umask permissions, so they
 // must never be in the group-traversable runtime directory itself.
-func (h *qemuHost) beforeStart(v model.VM) error {
+func (h *qemuEngine) beforeStart(v model.VM) error {
 	dir := h.private(v)
 	if e := os.MkdirAll(dir, 0700); e != nil {
 		return e
@@ -272,7 +203,7 @@ func (h *qemuHost) beforeStart(v model.VM) error {
 }
 
 // qmp runs fn on a fresh connection to the VM's control socket.
-func (h *qemuHost) qmp(v model.VM, timeout time.Duration, fn func(context.Context, *qmp.Client) error) error {
+func (h *qemuEngine) qmp(v model.VM, timeout time.Duration, fn func(context.Context, *qmp.Client) error) error {
 	if h.c.Config.DryRun {
 		return nil
 	}
@@ -286,19 +217,19 @@ func (h *qemuHost) qmp(v model.VM, timeout time.Duration, fn func(context.Contex
 	return fn(ctx, client)
 }
 
-func (h *qemuHost) command(v model.VM, name string, args any) error {
+func (h *qemuEngine) command(v model.VM, name string, args any) error {
 	return h.qmp(v, 10*time.Second, func(ctx context.Context, c *qmp.Client) error {
 		_, e := c.Execute(ctx, name, args)
 		return e
 	})
 }
 
-func (h *qemuHost) reset(v model.VM) error       { return h.command(v, "system_reset", nil) }
-func (h *qemuHost) powerOff(v model.VM) error    { return h.command(v, "quit", nil) }
-func (h *qemuHost) requestStop(v model.VM) error { return h.command(v, "system_powerdown", nil) }
-func (h *qemuHost) release(model.VM) error       { return nil }
+func (h *qemuEngine) reset(v model.VM) error       { return h.command(v, "system_reset", nil) }
+func (h *qemuEngine) powerOff(v model.VM) error    { return h.command(v, "quit", nil) }
+func (h *qemuEngine) requestStop(v model.VM) error { return h.command(v, "system_powerdown", nil) }
+func (h *qemuEngine) release(model.VM) error       { return nil }
 
-func (h *qemuHost) guestState(v model.VM) string {
+func (h *qemuEngine) guestState(v model.VM) string {
 	state := ""
 	_ = h.qmp(v, 3*time.Second, func(ctx context.Context, c *qmp.Client) error {
 		s, e := c.QueryStatus(ctx)
@@ -308,7 +239,7 @@ func (h *qemuHost) guestState(v model.VM) string {
 	return state
 }
 
-func (h *qemuHost) stats(v model.VM) (stats.VMStats, error) {
+func (h *qemuEngine) stats(v model.VM) (stats.VMStats, error) {
 	out := stats.VMStats{Name: v.Name, VCPUs: []stats.VCPUStats{}}
 	if h.c.Config.DryRun {
 		return out, nil
@@ -354,7 +285,7 @@ func qemuStats(name string, raw json.RawMessage, now time.Time) (stats.VMStats, 
 	return out, nil
 }
 
-func (h *qemuHost) dumpMemory(v model.VM, path string) error {
+func (h *qemuEngine) dumpMemory(v model.VM, path string) error {
 	if h.c.Config.DryRun {
 		return os.WriteFile(path, []byte("KDUMP   dry run"), 0640)
 	}
@@ -379,265 +310,3 @@ func (h *qemuHost) dumpMemory(v model.VM, path string) error {
 		return flatdump.Reassemble(flat, path)
 	})
 }
-
-type ipLink struct {
-	Name   string `json:"ifname"`
-	Alias  string `json:"ifalias"`
-	Master string `json:"master"`
-}
-
-func (h *qemuHost) links(args ...string) ([]ipLink, error) {
-	out, e := h.c.run(ipProgram, append([]string{"-j"}, args...)...)
-	if e != nil {
-		return nil, e
-	}
-	links := []ipLink{}
-	if strings.TrimSpace(out) == "" {
-		return links, nil
-	}
-	return links, json.Unmarshal([]byte(out), &links)
-}
-
-func (h *qemuHost) hostTaps() (map[uint16]bool, error) {
-	links, e := h.links("link", "show")
-	if e != nil {
-		return nil, e
-	}
-	names := []string{}
-	for _, l := range links {
-		names = append(names, l.Name)
-	}
-	return tapUnits(strings.Join(names, " ")), nil
-}
-
-func (h *qemuHost) link(name string) (ipLink, bool) {
-	links, e := h.links("-d", "link", "show", "dev", name)
-	if e != nil || len(links) != 1 || links[0].Name != name {
-		return ipLink{}, false
-	}
-	return links[0], true
-}
-
-// tapOwnedLinux mirrors tapOwned: an owner alias for v, or no alias and
-// membership of the lab bridge.
-func (h *qemuHost) tapOwned(v model.VM, tap ipLink) bool {
-	switch tap.Alias {
-	case tapOwnerPrefix + v.Name, legacyTapOwnerPrefix + v.Name:
-		return true
-	case "":
-		return tap.Master == h.c.Config.Bridge
-	}
-	return false
-}
-
-func (h *qemuHost) destroyTap(tap string) error {
-	_, e := h.c.run(ipProgram, "link", "del", "dev", tap)
-	return e
-}
-
-func (h *qemuHost) network(v model.VM) (createdTap bool, err error) {
-	c := h.c
-	defer func() {
-		if err != nil && createdTap {
-			_ = h.destroyTap(v.Tap)
-			createdTap = false
-		}
-	}()
-	member := false
-	if !c.Config.DryRun {
-		if _, ok := h.link(c.Config.Bridge); !ok {
-			if _, e := c.run(ipProgram, "link", "add", "name", c.Config.Bridge, "type", "bridge"); e != nil {
-				return false, e
-			}
-			gateway, e := addressFor(c.Config.LabCIDR, 1)
-			if e != nil {
-				return false, e
-			}
-			_, prefix, _ := strings.Cut(c.Config.LabCIDR, "/")
-			if _, e = c.run(ipProgram, "addr", "add", gateway+"/"+prefix, "dev", c.Config.Bridge); e != nil {
-				return false, e
-			}
-		}
-		if _, e := c.run(ipProgram, "link", "set", "dev", c.Config.Bridge, "up"); e != nil {
-			return false, e
-		}
-		tap, ok := h.link(v.Tap)
-		if !ok {
-			if _, e := c.run(ipProgram, "tuntap", "add", "dev", v.Tap, "mode", "tap"); e != nil {
-				return false, e
-			}
-			createdTap = true
-		} else if !h.tapOwned(v, tap) {
-			return false, fmt.Errorf("%s exists and is not owned by VM %s", v.Tap, v.Name)
-		}
-		member = tap.Master == c.Config.Bridge
-		if _, e := c.run(ipProgram, "link", "set", "dev", v.Tap, "alias", tapOwnerPrefix+v.Name); e != nil {
-			return createdTap, e
-		}
-	}
-	if !member {
-		if _, e := c.run(ipProgram, "link", "set", "dev", v.Tap, "master", c.Config.Bridge); e != nil {
-			return createdTap, e
-		}
-	}
-	_, e := c.run(ipProgram, "link", "set", "dev", v.Tap, "up")
-	return createdTap, e
-}
-
-func (h *qemuHost) releaseTap(v model.VM) error {
-	if h.c.Config.DryRun {
-		return nil
-	}
-	tap, ok := h.link(v.Tap)
-	if ok && h.tapOwned(v, tap) {
-		return h.destroyTap(v.Tap)
-	}
-	return nil
-}
-
-func (h *qemuHost) attachedImages(path string) ([]string, error) {
-	out, err := h.c.run(losetup, "--list", "--json", "--output", "NAME,BACK-FILE")
-	if err != nil {
-		return nil, err
-	}
-	var list struct {
-		Devices []struct {
-			Name string `json:"name"`
-			Back string `json:"back-file"`
-		} `json:"loopdevices"`
-	}
-	if strings.TrimSpace(out) != "" {
-		if err = json.Unmarshal([]byte(out), &list); err != nil {
-			return nil, err
-		}
-	}
-	devices := []string{}
-	for _, d := range list.Devices {
-		if strings.TrimSuffix(d.Back, " (deleted)") != path {
-			continue
-		}
-		name := strings.TrimPrefix(d.Name, "/dev/")
-		n, e := strconv.ParseUint(strings.TrimPrefix(name, "loop"), 10, 32)
-		if !strings.HasPrefix(name, "loop") || e != nil || name != fmt.Sprintf("loop%d", n) {
-			return nil, fmt.Errorf("unexpected loop device %q", d.Name)
-		}
-		devices = append(devices, name)
-	}
-	return devices, nil
-}
-
-func (h *qemuHost) mounts() ([]mountEntry, error) {
-	out, err := h.c.run(findmnt, "--raw", "--noheadings", "--output", "SOURCE,TARGET")
-	if err != nil {
-		return nil, err
-	}
-	entries := []mountEntry{}
-	for _, line := range strings.Split(out, "\n") {
-		f := strings.Fields(line)
-		if len(f) >= 2 {
-			entries = append(entries, mountEntry{strings.TrimPrefix(f[0], "/dev/"), f[1]})
-		}
-	}
-	return entries, nil
-}
-
-func (h *qemuHost) attachImage(path string, readOnly bool) (string, error) {
-	args := []string{"--find", "--show", "--partscan"}
-	if readOnly {
-		args = append(args, "--read-only")
-	}
-	out, err := h.c.run(losetup, append(args, path)...)
-	if err != nil {
-		return "", err
-	}
-	device := strings.TrimSpace(out)
-	name := strings.TrimPrefix(device, "/dev/")
-	n, e := strconv.ParseUint(strings.TrimPrefix(name, "loop"), 10, 32)
-	if !strings.HasPrefix(device, "/dev/loop") || e != nil || name != fmt.Sprintf("loop%d", n) {
-		return "", fmt.Errorf("unexpected losetup response %q", device)
-	}
-	return device, nil
-}
-
-func (h *qemuHost) detachImage(device string) error {
-	_, e := h.c.run(losetup, "--detach", "/dev/"+strings.TrimPrefix(device, "/dev/"))
-	return e
-}
-
-func (h *qemuHost) mount(fstype, device, mountpoint string, readOnly bool) error {
-	args := []string{"-t", fstype}
-	if readOnly {
-		opts := "ro"
-		if fstype == "ext4" {
-			// Never replay a guest journal from the host.
-			opts += ",noload"
-		}
-		args = append(args, "-o", opts+",nosuid,nodev,noexec")
-	} else {
-		args = append(args, "-o", "nosuid,nodev,noexec")
-	}
-	_, e := h.c.run(linuxMnt, append(args, device, mountpoint)...)
-	return e
-}
-func (h *qemuHost) unmount(mountpoint string) error {
-	_, e := h.c.run(linuxUmnt, mountpoint)
-	return e
-}
-func (h *qemuHost) fsType(name string) string {
-	return map[string]string{"ufs": "ufs", "ext4": "ext4", "msdos": "vfat"}[name]
-}
-
-// procProcesses verifies process identity through /proc. uid is the
-// controller's user, which every helper it starts runs as.
-type procProcesses struct {
-	root string
-	uid  int
-}
-
-func (p procProcesses) Owned(_ context.Context, pid uint32, program, identity string) bool {
-	if !p.Live(pid) {
-		return false
-	}
-	dir := filepath.Join(p.root, strconv.FormatUint(uint64(pid), 10))
-	exe, e := os.Readlink(filepath.Join(dir, "exe"))
-	if e != nil {
-		return false
-	}
-	want, e := filepath.EvalSymlinks(program)
-	if e != nil {
-		want = program
-	}
-	if strings.TrimSuffix(exe, " (deleted)") != want {
-		return false
-	}
-	// Helpers run as the controller's user (root in production).
-	status, e := os.ReadFile(filepath.Join(dir, "status"))
-	if e != nil || !statusUID(string(status), p.uid) {
-		return false
-	}
-	f, e := os.Open(filepath.Join(dir, "cmdline"))
-	if e != nil {
-		return false
-	}
-	defer func() { _ = f.Close() }()
-	b, e := io.ReadAll(io.LimitReader(f, 1<<20))
-	if e != nil {
-		return false
-	}
-	return slices.Contains(strings.Split(string(b), "\x00"), identity)
-}
-
-// statusUID reports /proc/PID/status whose real and effective UIDs are uid.
-func statusUID(text string, uid int) bool {
-	want := strconv.Itoa(uid)
-	for _, line := range strings.Split(text, "\n") {
-		if rest, ok := strings.CutPrefix(line, "Uid:"); ok {
-			f := strings.Fields(rest)
-			return len(f) >= 2 && f[0] == want && f[1] == want
-		}
-	}
-	return false
-}
-
-func (procProcesses) Live(pid uint32) bool    { return processLive(pid) }
-func (procProcesses) Signal(pid uint32) error { return signalProcess(pid) }

@@ -53,7 +53,8 @@ type Controller struct {
 	Clock      Clock
 	// ProxyProbe fetches a URL through guest_proxy for host doctor.
 	ProxyProbe func(ctx context.Context, proxy, target string) (int, error)
-	host       host
+	engine     engine
+	platform   platform
 	mu         sync.Mutex
 	ctx        context.Context
 }
@@ -72,12 +73,8 @@ func New(cfg config.Config, r runner.Runner) (*Controller, error) {
 		}
 	}
 	c := &Controller{Config: cfg, Runner: r, Statistics: nativeStats{}, Clock: realClock{}, ProxyProbe: probeProxy, ctx: context.Background()}
-	c.host = newHost(c)
-	if cfg.Hypervisor == config.QEMU {
-		c.Processes = procProcesses{root: "/proc", uid: os.Geteuid()}
-	} else {
-		c.Processes = procstatProcesses{r: r, uid: os.Geteuid()}
-	}
+	c.engine, c.platform = newEngine(c), newPlatform(c)
+	c.Processes = c.platform.processes(r)
 	return c, nil
 }
 
@@ -121,11 +118,7 @@ func (c *Controller) dispatch(r protocol.Request) (any, string, error) {
 				message = "host has failed checks"
 			}
 		}
-		capabilities := c.host.capabilities()
-		capabilities.TPM = []string{}
-		if regularFile(c.Config.Swtpm) {
-			capabilities.TPM = []string{model.TPMSwtpm}
-		}
+		capabilities := c.capabilities()
 		return protocol.Doctor{Checks: checks, Capabilities: capabilities}, message, nil
 	case "template_import":
 		v, e := c.importTemplate(r)
@@ -162,7 +155,7 @@ func (c *Controller) dispatch(r protocol.Request) (any, string, error) {
 		if v.Phase != model.Running {
 			return nil, "", fmt.Errorf("VM is not running")
 		}
-		s, e := c.host.stats(v)
+		s, e := c.engine.stats(v)
 		return s, "VM stats", e
 	case "vm_stop":
 		v, e := c.stop(r.Name, r.Force)
@@ -173,7 +166,7 @@ func (c *Controller) dispatch(r protocol.Request) (any, string, error) {
 			e = fmt.Errorf("VM is not running")
 		}
 		if e == nil {
-			e = c.host.reset(v)
+			e = c.engine.reset(v)
 		}
 		return v, "VM reset", e
 	case "vm_destroy", "run_clean":
@@ -300,8 +293,28 @@ func (c *Controller) datasetChild(s string) error {
 	}
 	return nil
 }
+
+// capabilities adds what depends on the host and configuration to what the
+// hypervisor offers.
+func (c *Controller) capabilities() protocol.Capabilities {
+	out := c.engine.capabilities()
+	out.HostOS, out.Storage = c.platform.name(), c.Config.StorageBackend
+	out.Analyzers, out.TPM = []string{}, []string{}
+	if regularFile(c.Config.KGDB) {
+		out.Analyzers = append(out.Analyzers, "kgdb")
+	}
+	if regularFile(c.Config.Crash) {
+		out.Analyzers = append(out.Analyzers, "crash")
+	}
+	if regularFile(c.Config.Swtpm) {
+		out.TPM = append(out.TPM, model.TPMSwtpm)
+	}
+	return out
+}
 func (c *Controller) doctor() []protocol.DoctorCheck {
-	checks := c.host.doctor()
+	checks := append(c.platform.doctor(), c.engine.doctor()...)
+	checks = append(checks, binaryChecks(c.helper(supervisorProgram), c.helper(consoleProgram))...)
+	checks = append(checks, optionalBinary("analyzer:kgdb", c.Config.KGDB), optionalBinary("analyzer:crash", c.Config.Crash))
 	for name, p := range map[string]string{"firmware": c.Config.Firmware, "ssh-authorized-key": c.Config.SSHAuthorizedKey} {
 		if p == "" {
 			continue
@@ -397,7 +410,7 @@ func (c *Controller) create(r protocol.Request) (v model.VM, err error) {
 	// Skip taps that exist on the host but are not in lab state, so the lab
 	// never adopts, and later destroys, another tool's interface.
 	if !c.Config.DryRun {
-		host, e := c.host.hostTaps()
+		host, e := c.platform.hostTaps()
 		if e != nil {
 			return v, e
 		}
@@ -430,7 +443,7 @@ func (c *Controller) create(r protocol.Request) (v model.VM, err error) {
 		}
 	}()
 	v = model.VM{Record: model.NewRecord(), Name: r.Name, Template: r.Template, Symbols: r.Symbols, StorageBackend: v.StorageBackend, Dataset: v.Dataset, Disk: v.Disk, DumpDataset: v.DumpDataset, DumpDevice: v.DumpDevice, Memory: mem, CPUs: cpus, ConsoleUnit: unit, Tap: fmt.Sprintf("tap%d", tap), Address: address, Disposable: r.Disposable, Passthrough: append([]string{}, r.Passthrough...), Share9P: r.Share9P, GDBPort: r.GDBPort, Phase: model.Created, CreatedAt: c.now(),
-		GuestOSName: guest.os, HypervisorName: c.host.name(), ProvisionMode: guest.provisioning, MAC: macFor(tap), KernelArgs: r.KernelArgs, DumpMethod: guest.dumpMethod, RootDevice: t.RootDevice, GuestDebug: r.GuestDebug, TPM: tpm}
+		GuestOSName: guest.os, HypervisorName: c.engine.name(), ProvisionMode: guest.provisioning, MAC: macFor(tap), KernelArgs: r.KernelArgs, DumpMethod: guest.dumpMethod, RootDevice: t.RootDevice, GuestDebug: r.GuestDebug, TPM: tpm}
 	if r.Share9P {
 		if e = os.MkdirAll(c.share(r.Name), 0700); e != nil {
 			return v, e

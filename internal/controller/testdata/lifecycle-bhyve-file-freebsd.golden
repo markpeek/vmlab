@@ -1,0 +1,174 @@
+== create
+{
+ "schema_version": 2,
+ "storage_backend": "file",
+ "name": "case",
+ "template": "base",
+ "symbols": "debug",
+ "dataset": "",
+ "disk": "$DIR/state/storage/vms/case/disk.raw",
+ "dump_dataset": "",
+ "dump_device": "$DIR/state/storage/vms/case/dump.raw",
+ "memory": "2G",
+ "cpus": 2,
+ "console_unit": 0,
+ "tap": "tap0",
+ "address": "192.0.2.10",
+ "disposable": true,
+ "passthrough": [],
+ "share_9p": false,
+ "gdb_port": null,
+ "phase": "created",
+ "pid": null,
+ "created_at": 12345,
+ "started_at": null,
+ "stopped_at": null,
+ "exit_status": null,
+ "guest_os": "freebsd",
+ "hypervisor": "bhyve",
+ "provisioning": "mount",
+ "mac": "02:76:6d:00:00:00",
+ "dump_method": "dump-disk"
+}
+== start
+{
+ "schema_version": 2,
+ "storage_backend": "file",
+ "name": "case",
+ "template": "base",
+ "symbols": "debug",
+ "dataset": "",
+ "disk": "$DIR/state/storage/vms/case/disk.raw",
+ "dump_dataset": "",
+ "dump_device": "$DIR/state/storage/vms/case/dump.raw",
+ "memory": "2G",
+ "cpus": 2,
+ "console_unit": 0,
+ "tap": "tap0",
+ "address": "192.0.2.10",
+ "disposable": true,
+ "passthrough": [],
+ "share_9p": false,
+ "gdb_port": null,
+ "phase": "running",
+ "pid": 1,
+ "created_at": 12345,
+ "started_at": 12345,
+ "stopped_at": null,
+ "exit_status": null,
+ "guest_os": "freebsd",
+ "hypervisor": "bhyve",
+ "provisioning": "mount",
+ "mac": "02:76:6d:00:00:00",
+ "dump_method": "dump-disk"
+}
+== argv
+{
+  "schema_version": 2,
+  "program": "/usr/sbin/bhyve",
+  "args": [
+    "-c",
+    "2",
+    "-m",
+    "2G",
+    "-u",
+    "-H",
+    "-P",
+    "-D",
+    "-s",
+    "0,hostbridge",
+    "-s",
+    "2,virtio-blk,$DIR/state/storage/vms/case/disk.raw",
+    "-s",
+    "3,virtio-blk,$DIR/state/storage/vms/case/dump.raw",
+    "-s",
+    "4,virtio-net,tap0,mac=02:76:6d:00:00:00",
+    "-s",
+    "31,lpc",
+    "-l",
+    "com1,/dev/nmdm0A",
+    "-l",
+    "bootrom,$DIR/firmware",
+    "case"
+  ]
+}
+
+== vm_reset true VM reset
+== stop
+{
+ "schema_version": 2,
+ "storage_backend": "file",
+ "name": "case",
+ "template": "base",
+ "symbols": "debug",
+ "dataset": "",
+ "disk": "$DIR/state/storage/vms/case/disk.raw",
+ "dump_dataset": "",
+ "dump_device": "$DIR/state/storage/vms/case/dump.raw",
+ "memory": "2G",
+ "cpus": 2,
+ "console_unit": 0,
+ "tap": "tap0",
+ "address": "192.0.2.10",
+ "disposable": true,
+ "passthrough": [],
+ "share_9p": false,
+ "gdb_port": null,
+ "phase": "stopped",
+ "pid": null,
+ "created_at": 12345,
+ "started_at": 12345,
+ "stopped_at": 12345,
+ "exit_status": null,
+ "guest_os": "freebsd",
+ "hypervisor": "bhyve",
+ "provisioning": "mount",
+ "mac": "02:76:6d:00:00:00",
+ "dump_method": "dump-disk"
+}
+== force stop
+{
+ "schema_version": 2,
+ "storage_backend": "file",
+ "name": "case",
+ "template": "base",
+ "symbols": "debug",
+ "dataset": "",
+ "disk": "$DIR/state/storage/vms/case/disk.raw",
+ "dump_dataset": "",
+ "dump_device": "$DIR/state/storage/vms/case/dump.raw",
+ "memory": "2G",
+ "cpus": 2,
+ "console_unit": 0,
+ "tap": "tap0",
+ "address": "192.0.2.10",
+ "disposable": true,
+ "passthrough": [],
+ "share_9p": false,
+ "gdb_port": null,
+ "phase": "stopped",
+ "pid": null,
+ "created_at": 12345,
+ "started_at": 12345,
+ "stopped_at": 12345,
+ "exit_status": null,
+ "guest_os": "freebsd",
+ "hypervisor": "bhyve",
+ "provisioning": "mount",
+ "mac": "02:76:6d:00:00:00",
+ "dump_method": "dump-disk"
+}
+== destroy
+null
+== commands
+/sbin/ifconfig bridge99 addm tap0 up
+/sbin/ifconfig tap0 up
+/usr/local/libexec/vmlab-console --detach --pidfile $DIR/run/vms/case/console.pid --output $DIR/run/vms/case/console-broker.log --device /dev/nmdm0B --socket $DIR/run/vms/case/console.sock --log $DIR/run/vms/case/serial.log
+/usr/local/libexec/vmlab-supervise --detach --pidfile $DIR/run/vms/case/hypervisor.pid --output $DIR/run/vms/case/hypervisor.log --status $DIR/run/vms/case/exit.json -- /usr/sbin/bhyve -c 2 -m 2G -u -H -P -D -s 0,hostbridge -s 2,virtio-blk,$DIR/state/storage/vms/case/disk.raw -s 3,virtio-blk,$DIR/state/storage/vms/case/dump.raw -s 4,virtio-net,tap0,mac=02:76:6d:00:00:00 -s 31,lpc -l com1,/dev/nmdm0A -l bootrom,$DIR/firmware case
+/usr/sbin/bhyvectl --vm=case --force-reset
+/sbin/ifconfig bridge99 addm tap0 up
+/sbin/ifconfig tap0 up
+/usr/local/libexec/vmlab-console --detach --pidfile $DIR/run/vms/case/console.pid --output $DIR/run/vms/case/console-broker.log --device /dev/nmdm0B --socket $DIR/run/vms/case/console.sock --log $DIR/run/vms/case/serial.log
+/usr/local/libexec/vmlab-supervise --detach --pidfile $DIR/run/vms/case/hypervisor.pid --output $DIR/run/vms/case/hypervisor.log --status $DIR/run/vms/case/exit.json -- /usr/sbin/bhyve -c 2 -m 2G -u -H -P -D -s 0,hostbridge -s 2,virtio-blk,$DIR/state/storage/vms/case/disk.raw -s 3,virtio-blk,$DIR/state/storage/vms/case/dump.raw -s 4,virtio-net,tap0,mac=02:76:6d:00:00:00 -s 31,lpc -l com1,/dev/nmdm0A -l bootrom,$DIR/firmware case
+/usr/sbin/bhyvectl --vm=case --force-poweroff
+/usr/sbin/bhyvectl --vm=case --destroy

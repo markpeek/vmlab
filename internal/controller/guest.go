@@ -44,7 +44,7 @@ type guest struct{ os, provisioning, dumpMethod string }
 var kernelArgsRE = regexp.MustCompile(`^[A-Za-z0-9_.,:=/+@-]+( [A-Za-z0-9_.,:=/+@-]+)*$`)
 
 func (c *Controller) guestSettings(r protocol.Request, t model.Template, s model.SymbolSet) (guest, error) {
-	g := guest{os: t.GuestOS(), provisioning: defaultProvisioning(c.Config.Hypervisor, t.GuestOS())}
+	g := guest{os: t.GuestOS(), provisioning: defaultProvisioning(c.platform.name(), t.GuestOS())}
 	methods := dumpMethods(c.Config.Hypervisor, g.os)
 	g.dumpMethod = methods[0]
 	if r.DumpMethod != "" {
@@ -85,7 +85,7 @@ func validateGuest(v model.VM) error {
 	}
 	switch v.Provisioning() {
 	case model.ProvisionMount:
-		if v.Hypervisor() != config.Bhyve || v.GuestOS() != model.FreeBSD {
+		if defaultProvisioning(hostOS(v.Hypervisor()), v.GuestOS()) != model.ProvisionMount {
 			return fmt.Errorf("mount provisioning needs a FreeBSD guest on a FreeBSD host")
 		}
 	case model.ProvisionSeed:
@@ -162,11 +162,11 @@ func (c *Controller) prepareGuestDevice(v model.VM) error {
 	if info, e := os.Lstat(mountpoint); e != nil || !info.IsDir() {
 		return fmt.Errorf("guest mount point %s is not a directory", mountpoint)
 	}
-	if e = c.host.mount(c.host.fsType("ufs"), "/dev/"+partition, mountpoint, false); e != nil {
+	if e = c.platform.mount(c.platform.fsType("ufs"), "/dev/"+partition, mountpoint, false); e != nil {
 		return e
 	}
 	configErr := c.configureGuest(v, symbols, mountpoint)
-	unmountErr := c.host.unmount(mountpoint)
+	unmountErr := c.platform.unmount(mountpoint)
 	return errors.Join(configErr, unmountErr)
 }
 

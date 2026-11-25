@@ -415,12 +415,12 @@ func (c *Controller) releaseImage(path, mountpoint string) error {
 			return err
 		}
 	}
-	units, err := c.host.attachedImages(path)
+	units, err := c.platform.attachedImages(path)
 	if err != nil {
 		return err
 	}
 	for _, unit := range units {
-		mounts, e := c.host.mounts()
+		mounts, e := c.platform.mounts()
 		if e != nil {
 			return e
 		}
@@ -431,11 +431,11 @@ func (c *Controller) releaseImage(path, mountpoint string) error {
 			if m.mountpoint != mountpoint {
 				return fmt.Errorf("%s mounted outside VM mountpoint; refusing recovery", unit)
 			}
-			if e = c.host.unmount(mountpoint); e != nil {
+			if e = c.platform.unmount(mountpoint); e != nil {
 				return e
 			}
 		}
-		if e = c.host.detachImage(unit); e != nil {
+		if e = c.platform.detachImage(unit); e != nil {
 			return e
 		}
 	}
@@ -453,7 +453,7 @@ func (c *Controller) withImageMode(path, mountpoint string, readOnly bool, fn fu
 	if c.Config.DryRun {
 		return fn(path)
 	}
-	device, err := c.host.attachImage(path, readOnly)
+	device, err := c.platform.attachImage(path, readOnly)
 	if err != nil {
 		return err
 	}
@@ -527,7 +527,7 @@ func (c *Controller) preserveDump(v model.VM, output string) (snapshot, backup s
 // extractDump copies a FreeBSD kernel dump out of the dump disk: with
 // savecore on a FreeBSD host, or with the built-in reader elsewhere.
 func (c *Controller) extractDump(v model.VM, output, backup string) error {
-	if c.host.name() == config.QEMU {
+	if !c.platform.hasSavecore() {
 		if c.Config.DryRun {
 			return nil
 		}
@@ -550,7 +550,7 @@ func (c *Controller) clearDump(v model.VM, method string) error {
 		// Guest memory needs no clearing; kdump collection only accepts
 		// vmcores written after the VM last started.
 		return nil
-	case c.host.name() == config.QEMU:
+	case !c.platform.hasSavecore():
 		if c.Config.DryRun {
 			return nil
 		}
@@ -573,10 +573,10 @@ func (c *Controller) extractKdump(v model.VM, output, backup string) error {
 		return fmt.Errorf("dump mount point %s is not a directory", mountpoint)
 	}
 	copyNewest := func(device string) (err error) {
-		if err = c.host.mount(c.host.fsType("ext4"), device, mountpoint, true); err != nil {
+		if err = c.platform.mount(c.platform.fsType("ext4"), device, mountpoint, true); err != nil {
 			return err
 		}
-		defer func() { err = errors.Join(err, c.host.unmount(mountpoint)) }()
+		defer func() { err = errors.Join(err, c.platform.unmount(mountpoint)) }()
 		var since uint64
 		if v.StartedAt != nil {
 			since = *v.StartedAt

@@ -1,0 +1,58 @@
+== fresh
+/sbin/ifconfig bridge99
+/sbin/ifconfig bridge create name bridge99
+/sbin/ifconfig bridge99 inet 192.0.2.1/24
+/sbin/ifconfig tap0
+/sbin/ifconfig tap create name tap0
+/sbin/ifconfig tap0 description vmlab:case
+/sbin/ifconfig bridge99 addm tap0 up
+/sbin/ifconfig tap0 up
+-> network true <nil>
+/sbin/ifconfig tap0
+-> releaseTap <nil> <nil>
+/sbin/ifconfig -l
+-> hostTaps map[0:true 7:true] <nil>
+/sbin/ifconfig tap0 destroy
+-> destroyTap <nil> <nil>
+/sbin/mdconfig -l -v
+-> attachedImages [md3] <nil>
+/sbin/mount -p
+-> mounts [{md3p2 /mnt/a}] <nil>
+/sbin/mdconfig -a -t vnode -o readonly -f /s/a.raw
+-> attachImage /dev/md5 <nil>
+/sbin/mdconfig -a -t vnode -f /s/a.raw
+-> attachImage rw <nil> unexpected mdconfig response ""
+/sbin/mdconfig -d -u md5
+-> detachImage <nil> <nil>
+/sbin/mount -t ufs -o ro /dev/x /mnt
+-> mount ufs ufs <nil>
+/sbin/mount -t ufs /dev/x /mnt
+-> mount rw ufs <nil> <nil>
+/sbin/mount -t ext2fs -o ro /dev/x /mnt
+-> mount ext4 ext2fs <nil>
+/sbin/mount -t ext2fs /dev/x /mnt
+-> mount rw ext4 <nil> <nil>
+/sbin/mount -t msdosfs -o ro /dev/x /mnt
+-> mount msdos msdosfs <nil>
+/sbin/mount -t msdosfs /dev/x /mnt
+-> mount rw msdos <nil> <nil>
+/sbin/umount /mnt
+-> unmount <nil> <nil>
+== owned
+/sbin/ifconfig bridge99
+/sbin/ifconfig tap0
+/sbin/ifconfig tap0 description vmlab:case
+/sbin/ifconfig tap0 up
+-> network false <nil>
+/sbin/ifconfig tap0
+/sbin/ifconfig bridge99
+/sbin/ifconfig tap0 destroy
+-> releaseTap <nil> <nil>
+== foreign
+/sbin/ifconfig bridge99
+/sbin/ifconfig tap0
+-> network false tap0 exists and is not owned by VM case
+/sbin/ifconfig tap0
+/sbin/ifconfig bridge99
+-> releaseTap <nil> <nil>
+== processes controller.procstatProcesses

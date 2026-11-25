@@ -1,0 +1,59 @@
+== fresh
+/usr/sbin/ip -j -d link show dev bridge99
+/usr/sbin/ip link add name bridge99 type bridge
+/usr/sbin/ip addr add 192.0.2.1/24 dev bridge99
+/usr/sbin/ip link set dev bridge99 up
+/usr/sbin/ip -j -d link show dev tap0
+/usr/sbin/ip tuntap add dev tap0 mode tap
+/usr/sbin/ip link set dev tap0 alias vmlab:case
+/usr/sbin/ip link set dev tap0 master bridge99
+/usr/sbin/ip link set dev tap0 up
+-> network true <nil>
+/usr/sbin/ip -j -d link show dev tap0
+-> releaseTap <nil> <nil>
+/usr/sbin/ip -j link show
+-> hostTaps map[7:true] <nil>
+/usr/sbin/ip link del dev tap0
+-> destroyTap <nil> <nil>
+/usr/sbin/losetup --list --json --output NAME,BACK-FILE
+-> attachedImages [loop3] <nil>
+/usr/bin/findmnt --raw --noheadings --output SOURCE,TARGET
+-> mounts [{loop3p1 /mnt/a}] <nil>
+/usr/sbin/losetup --find --show --partscan --read-only /s/a.raw
+-> attachImage /dev/loop7 <nil>
+/usr/sbin/losetup --find --show --partscan /s/a.raw
+-> attachImage rw <nil> unexpected losetup response ""
+/usr/sbin/losetup --detach /dev/md5
+-> detachImage <nil> <nil>
+/usr/bin/mount -t ufs -o ro,nosuid,nodev,noexec /dev/x /mnt
+-> mount ufs ufs <nil>
+/usr/bin/mount -t ufs -o nosuid,nodev,noexec /dev/x /mnt
+-> mount rw ufs <nil> <nil>
+/usr/bin/mount -t ext4 -o ro,noload,nosuid,nodev,noexec /dev/x /mnt
+-> mount ext4 ext4 <nil>
+/usr/bin/mount -t ext4 -o nosuid,nodev,noexec /dev/x /mnt
+-> mount rw ext4 <nil> <nil>
+/usr/bin/mount -t vfat -o ro,nosuid,nodev,noexec /dev/x /mnt
+-> mount msdos vfat <nil>
+/usr/bin/mount -t vfat -o nosuid,nodev,noexec /dev/x /mnt
+-> mount rw msdos <nil> <nil>
+/usr/bin/umount /mnt
+-> unmount <nil> <nil>
+== owned
+/usr/sbin/ip -j -d link show dev bridge99
+/usr/sbin/ip link set dev bridge99 up
+/usr/sbin/ip -j -d link show dev tap0
+/usr/sbin/ip link set dev tap0 alias vmlab:case
+/usr/sbin/ip link set dev tap0 up
+-> network false <nil>
+/usr/sbin/ip -j -d link show dev tap0
+/usr/sbin/ip link del dev tap0
+-> releaseTap <nil> <nil>
+== foreign
+/usr/sbin/ip -j -d link show dev bridge99
+/usr/sbin/ip link set dev bridge99 up
+/usr/sbin/ip -j -d link show dev tap0
+-> network false tap0 exists and is not owned by VM case
+/usr/sbin/ip -j -d link show dev tap0
+-> releaseTap <nil> <nil>
+== processes controller.procProcesses

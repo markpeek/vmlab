@@ -88,7 +88,7 @@ func seedLinux(t *testing.T, c *Controller, dir string) {
 
 func qemuArgs(t *testing.T, c *Controller, v model.VM) []string {
 	t.Helper()
-	args, e := c.host.args(v)
+	args, e := c.engine.args(v)
 	if e != nil {
 		t.Fatal(e)
 	}
@@ -187,12 +187,12 @@ func TestQEMULinuxGuestArguments(t *testing.T) {
 	if argAfter(args, "-fsdev", "local,id=labshare,path="+c.share(v.Name)) == "" {
 		t.Error("missing 9p share")
 	}
-	flags := c.host.supervisorFlags(v)
+	flags := c.engine.supervisorFlags(v)
 	if !slices.Equal(flags, []string{"--qmp-events", private + "/qmp-events.sock"}) {
 		t.Fatal(flags)
 	}
-	if !slices.Equal(c.host.consoleFlags(v), []string{"--serial-socket", private + "/serial.sock"}) {
-		t.Fatal(c.host.consoleFlags(v))
+	if !slices.Equal(c.engine.consoleFlags(v), []string{"--serial-socket", private + "/serial.sock"}) {
+		t.Fatal(c.engine.consoleFlags(v))
 	}
 	kdump, e := c.create(protocol.Request{Name: "linux-kdump", Template: "debian", Symbols: "linux-debug", DumpMethod: model.DumpKdump})
 	if e != nil {
@@ -320,7 +320,7 @@ func TestFreeBSDGuestOnQEMU(t *testing.T) {
 	if argAfter(args, "-action", "reboot=") != "reboot=shutdown,shutdown=poweroff" || slices.Contains(args, "-kernel") || slices.Contains(args, "pvpanic") {
 		t.Fatal(args)
 	}
-	flags := c.host.supervisorFlags(v)
+	flags := c.engine.supervisorFlags(v)
 	if i := slices.Index(flags, "--reboot-disk"); !slices.Contains(flags, "--reboots") || i < 0 || flags[i+1] != v.DumpDevice {
 		t.Fatal(flags)
 	}
@@ -522,7 +522,7 @@ func TestLinuxNetworkOwnership(t *testing.T) {
 				h.links = append(h.links, *scenario.tap)
 			}
 			c.Runner = h
-			created, e := c.host.network(v)
+			created, e := c.platform.network(v)
 			if (e == nil) != scenario.owned {
 				t.Fatal(e)
 			}
@@ -536,7 +536,7 @@ func TestLinuxNetworkOwnership(t *testing.T) {
 				t.Fatal("bridge not created", h.calls)
 			}
 			h.calls = nil
-			if e = c.host.releaseTap(v); e != nil {
+			if e = c.platform.releaseTap(v); e != nil {
 				t.Fatal(e)
 			}
 			if deleted := slices.Contains(h.calls, "link del dev tap0"); deleted != (scenario.owned && scenario.tap != nil) {
@@ -561,15 +561,15 @@ func TestLinuxImageAttachmentParsing(t *testing.T) {
 		}
 		return runner.Output{}, nil
 	})
-	got, e := c.host.attachedImages("/s/vms/b/disk.raw")
+	got, e := c.platform.attachedImages("/s/vms/b/disk.raw")
 	if e != nil || !slices.Equal(got, []string{"loop4"}) {
 		t.Fatal(got, e)
 	}
-	m, e := c.host.mounts()
+	m, e := c.platform.mounts()
 	if e != nil || m[0] != (mountEntry{"loop3p1", "/run/vmlab/vms/a/mount"}) {
 		t.Fatal(m, e)
 	}
-	if d, e := c.host.attachImage("/s/x.raw", true); e != nil || d != "/dev/loop7" {
+	if d, e := c.platform.attachImage("/s/x.raw", true); e != nil || d != "/dev/loop7" {
 		t.Fatal(d, e)
 	}
 }

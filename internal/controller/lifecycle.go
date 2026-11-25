@@ -103,7 +103,7 @@ func (c *Controller) refresh(name string) (model.VM, error) {
 	if pe == nil && c.owned(&pid, name) {
 		state := ""
 		if !c.Config.DryRun {
-			state = c.host.guestState(v)
+			state = c.engine.guestState(v)
 		}
 		if v.Phase != model.Running || v.PID == nil || *v.PID != pid || v.GuestState != state {
 			v.Phase = model.Running
@@ -149,8 +149,8 @@ func (c *Controller) start(name string) (v model.VM, err error) {
 	if v.Phase == model.Running {
 		return v, fmt.Errorf("VM is running")
 	}
-	if v.Hypervisor() != c.host.name() {
-		return v, fmt.Errorf("VM %s was created for %s; this host runs %s", name, v.Hypervisor(), c.host.name())
+	if v.Hypervisor() != c.engine.name() {
+		return v, fmt.Errorf("VM %s was created for %s; this host runs %s", name, v.Hypervisor(), c.engine.name())
 	}
 	// Establish the group-accessible parent before the private mount directory
 	// is created during guest preparation. MkdirAll does not repair an existing
@@ -172,7 +172,7 @@ func (c *Controller) start(name string) (v model.VM, err error) {
 	if e = os.Chmod(runtime, 0750|(info.Mode()&os.ModeSetgid)); e != nil {
 		return v, e
 	}
-	if e = c.host.beforeStart(v); e != nil {
+	if e = c.engine.beforeStart(v); e != nil {
 		return v, e
 	}
 	if e = c.prepareTPM(v); e != nil {
@@ -188,7 +188,7 @@ func (c *Controller) start(name string) (v model.VM, err error) {
 			}
 		}
 	}
-	createdTap, e := c.host.network(v)
+	createdTap, e := c.platform.network(v)
 	if e != nil {
 		return v, e
 	}
@@ -203,7 +203,7 @@ func (c *Controller) start(name string) (v model.VM, err error) {
 			_ = c.stopConsole(name)
 		}
 		if createdTap {
-			_ = c.host.destroyTap(v.Tap)
+			_ = c.platform.destroyTap(v.Tap)
 		}
 	}()
 	exitPath := filepath.Join(runtime, "exit.json")
@@ -214,7 +214,7 @@ func (c *Controller) start(name string) (v model.VM, err error) {
 	if e = c.stopConsole(name); e != nil {
 		return v, e
 	}
-	consoleArgs := append(c.host.consoleFlags(v), "--socket", filepath.Join(runtime, "console.sock"), "--log", filepath.Join(runtime, "serial.log"))
+	consoleArgs := append(c.engine.consoleFlags(v), "--socket", filepath.Join(runtime, "console.sock"), "--log", filepath.Join(runtime, "serial.log"))
 	if e = c.helperCommand(consoleProgram, filepath.Join(runtime, "console.pid"), filepath.Join(runtime, "console-broker.log"), consoleArgs...); e != nil {
 		return v, e
 	}
@@ -233,7 +233,7 @@ func (c *Controller) start(name string) (v model.VM, err error) {
 			return v, fmt.Errorf("console broker did not become ready")
 		}
 	}
-	args, e := c.host.args(v)
+	args, e := c.engine.args(v)
 	if e != nil {
 		return v, e
 	}
@@ -241,7 +241,7 @@ func (c *Controller) start(name string) (v model.VM, err error) {
 		model.Record
 		Program string   `json:"program"`
 		Args    []string `json:"args"`
-	}{model.NewRecord(), c.host.program(), args}); e != nil {
+	}{model.NewRecord(), c.engine.program(), args}); e != nil {
 		return v, e
 	}
 	pidfile := filepath.Join(runtime, "hypervisor.pid")
@@ -249,8 +249,8 @@ func (c *Controller) start(name string) (v model.VM, err error) {
 	if e = os.Remove(pidfile); e != nil && !os.IsNotExist(e) {
 		return v, e
 	}
-	supervise := append(append([]string{"--status", exitPath}, c.host.supervisorFlags(v)...), c.tpmFlags(v)...)
-	supervise = append(append(supervise, "--", c.host.program()), args...)
+	supervise := append(append([]string{"--status", exitPath}, c.engine.supervisorFlags(v)...), c.tpmFlags(v)...)
+	supervise = append(append(supervise, "--", c.engine.program()), args...)
 	if e = c.helperCommand(supervisorProgram, pidfile, filepath.Join(runtime, "hypervisor.log"), supervise...); e != nil {
 		return v, e
 	}
@@ -303,9 +303,9 @@ func (c *Controller) stop(name string, force bool) (model.VM, error) {
 		return v, e
 	}
 	if force {
-		e = c.host.powerOff(v)
+		e = c.engine.powerOff(v)
 	} else {
-		e = c.host.requestStop(v)
+		e = c.engine.requestStop(v)
 	}
 	if e != nil {
 		return v, e
@@ -350,13 +350,13 @@ func (c *Controller) destroy(name string, confirm bool) error {
 	}
 	// Release hypervisor kernel state before disks/state so ownership is
 	// retained if this step fails.
-	if e = c.host.release(v); e != nil {
+	if e = c.engine.release(v); e != nil {
 		return e
 	}
 	if e = c.removeDisks(v); e != nil {
 		return e
 	}
-	if e = c.host.releaseTap(v); e != nil {
+	if e = c.platform.releaseTap(v); e != nil {
 		return e
 	}
 	if e = c.removeTPM(v); e != nil {

@@ -1,0 +1,121 @@
+package controller
+
+import (
+	"errors"
+	"fmt"
+	"os"
+	"syscall"
+
+	"vmlab/internal/config"
+	"vmlab/internal/model"
+	"vmlab/internal/protocol"
+	"vmlab/internal/runner"
+)
+
+// platform is the host operating system: its networking, storage attachment
+// and process tools. It knows nothing of the hypervisor.
+type platform interface {
+	// name is the operating system, model.FreeBSD or model.Linux.
+	name() string
+	doctor() []protocol.DoctorCheck
+	// processes verifies the identity of helper processes.
+	processes(r runner.Runner) Processes
+	// hasSavecore reports whether FreeBSD's savecore(8) collects and clears
+	// FreeBSD dumps; other hosts use the built-in reader.
+	hasSavecore() bool
+
+	// hostTaps reports tap units that exist on the host.
+	hostTaps() (map[uint16]bool, error)
+	// network ensures the bridge and v's tap; it reports whether it created
+	// the tap.
+	network(v model.VM) (createdTap bool, err error)
+	destroyTap(tap string) error
+	// releaseTap destroys v's tap at VM destruction if v owns it.
+	releaseTap(v model.VM) error
+
+	// Raw image attachment for file storage.
+	attachedImages(path string) ([]string, error)
+	mounts() ([]mountEntry, error)
+	attachImage(path string, readOnly bool) (string, error)
+	detachImage(device string) error
+	mount(fstype, device, mountpoint string, readOnly bool) error
+	unmount(mountpoint string) error
+	// fsType maps a portable file system name ("ufs", "ext4", "msdos") to
+	// this host's mount type.
+	fsType(name string) string
+}
+
+// mountEntry is a mounted device (without /dev/) and its mount point.
+type mountEntry struct{ device, mountpoint string }
+
+// hostOS is the operating system of a host that runs hypervisor. It is the
+// only place in this package that derives one from the other.
+func hostOS(hypervisor string) string {
+	if hypervisor == config.QEMU {
+		return model.Linux
+	}
+	return model.FreeBSD
+}
+
+func newPlatform(c *Controller) platform {
+	if hostOS(c.Config.Hypervisor) == model.Linux {
+		return &linuxPlatform{c: c}
+	}
+	return &freebsdPlatform{c: c}
+}
+
+// defaultProvisioning prepares a FreeBSD guest on a FreeBSD host by mounting
+// its root; every other pairing uses a seed disk.
+func defaultProvisioning(hostOS, guestOS string) string {
+	if hostOS == model.FreeBSD && guestOS == model.FreeBSD {
+		return model.ProvisionMount
+	}
+	return model.ProvisionSeed
+}
+
+func processLive(pid uint32) bool {
+	if pid <= 1 {
+		return false
+	}
+	e := syscall.Kill(int(pid), 0)
+	return e == nil || errors.Is(e, syscall.EPERM)
+}
+func signalProcess(pid uint32) error {
+	if pid <= 1 {
+		return fmt.Errorf("unsafe PID")
+	}
+	return syscall.Kill(int(pid), syscall.SIGTERM)
+}
+
+func regularFile(p string) bool {
+	info, e := os.Stat(p)
+	return e == nil && info.Mode().IsRegular()
+}
+func binaryChecks(paths ...string) []protocol.DoctorCheck {
+	checks := []protocol.DoctorCheck{}
+	for _, p := range paths {
+		ok := regularFile(p)
+		checks = append(checks, protocol.DoctorCheck{Name: "binary:" + p, OK: ok, Detail: map[bool]string{true: "present", false: "missing"}[ok]})
+	}
+	return checks
+}
+
+// optionalBinary reports a tool that only some workflows need; its absence
+// is reported but does not fail the doctor.
+func optionalBinary(name, p string) protocol.DoctorCheck {
+	if regularFile(p) {
+		return protocol.DoctorCheck{Name: name, OK: true, Detail: p}
+	}
+	return protocol.DoctorCheck{Name: name, OK: true, Detail: p + " not installed; analysis on this host is unavailable"}
+}
+
+// deviceChecks reports whether character devices exist.
+func deviceChecks(paths ...string) []protocol.DoctorCheck {
+	checks := []protocol.DoctorCheck{}
+	for _, dev := range paths {
+		info, e := os.Stat(dev)
+		ok := e == nil && info.Mode()&os.ModeCharDevice != 0
+		checks = append(checks, protocol.DoctorCheck{Name: "device:" + dev, OK: ok, Detail: map[bool]string{true: "present", false: "missing"}[ok]})
+	}
+	return checks
+}

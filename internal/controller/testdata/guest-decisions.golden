@@ -1,0 +1,52 @@
+bhyve freebsd provisioning=mount dumps=[dump-disk]
+ mode= dump=: <nil>
+ mode= dump=dump-disk: <nil>
+ mode= dump=guest-memory: invalid dump method "guest-memory"
+ mode= dump=kdump: invalid dump method "kdump"
+ mode=mount dump=: <nil>
+ mode=mount dump=dump-disk: <nil>
+ mode=mount dump=guest-memory: invalid dump method "guest-memory"
+ mode=mount dump=kdump: invalid dump method "kdump"
+ mode=seed dump=: <nil>
+ mode=seed dump=dump-disk: <nil>
+ mode=seed dump=guest-memory: invalid dump method "guest-memory"
+ mode=seed dump=kdump: invalid dump method "kdump"
+bhyve linux provisioning=seed dumps=[kdump]
+ mode= dump=: invalid dump method "dump-disk"
+ mode= dump=dump-disk: invalid dump method "dump-disk"
+ mode= dump=guest-memory: invalid dump method "guest-memory"
+ mode= dump=kdump: mount provisioning needs a FreeBSD guest on a FreeBSD host
+ mode=mount dump=: invalid dump method "dump-disk"
+ mode=mount dump=dump-disk: invalid dump method "dump-disk"
+ mode=mount dump=guest-memory: invalid dump method "guest-memory"
+ mode=mount dump=kdump: mount provisioning needs a FreeBSD guest on a FreeBSD host
+ mode=seed dump=: invalid dump method "dump-disk"
+ mode=seed dump=dump-disk: invalid dump method "dump-disk"
+ mode=seed dump=guest-memory: invalid dump method "guest-memory"
+ mode=seed dump=kdump: <nil>
+qemu freebsd provisioning=seed dumps=[dump-disk]
+ mode= dump=: mount provisioning needs a FreeBSD guest on a FreeBSD host
+ mode= dump=dump-disk: mount provisioning needs a FreeBSD guest on a FreeBSD host
+ mode= dump=guest-memory: invalid dump method "guest-memory"
+ mode= dump=kdump: invalid dump method "kdump"
+ mode=mount dump=: mount provisioning needs a FreeBSD guest on a FreeBSD host
+ mode=mount dump=dump-disk: mount provisioning needs a FreeBSD guest on a FreeBSD host
+ mode=mount dump=guest-memory: invalid dump method "guest-memory"
+ mode=mount dump=kdump: invalid dump method "kdump"
+ mode=seed dump=: <nil>
+ mode=seed dump=dump-disk: <nil>
+ mode=seed dump=guest-memory: invalid dump method "guest-memory"
+ mode=seed dump=kdump: invalid dump method "kdump"
+qemu linux provisioning=seed dumps=[guest-memory kdump]
+ mode= dump=: invalid dump method "dump-disk"
+ mode= dump=dump-disk: invalid dump method "dump-disk"
+ mode= dump=guest-memory: mount provisioning needs a FreeBSD guest on a FreeBSD host
+ mode= dump=kdump: mount provisioning needs a FreeBSD guest on a FreeBSD host
+ mode=mount dump=: invalid dump method "dump-disk"
+ mode=mount dump=dump-disk: invalid dump method "dump-disk"
+ mode=mount dump=guest-memory: mount provisioning needs a FreeBSD guest on a FreeBSD host
+ mode=mount dump=kdump: mount provisioning needs a FreeBSD guest on a FreeBSD host
+ mode=seed dump=: invalid dump method "dump-disk"
+ mode=seed dump=dump-disk: invalid dump method "dump-disk"
+ mode=seed dump=guest-memory: <nil>
+ mode=seed dump=kdump: <nil>

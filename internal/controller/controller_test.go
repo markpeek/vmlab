@@ -19,7 +19,7 @@ import (
 )
 
 func bhyveArgs(c *Controller, v model.VM) []string {
-	args, e := (&bhyveHost{c}).args(v)
+	args, e := (&bhyveEngine{c}).args(v)
 	if e != nil {
 		panic(e)
 	}
@@ -949,7 +949,7 @@ func TestTapOwnershipAtStartAndDestroy(t *testing.T) {
 				h.members = []string{v.Tap}
 			}
 			c.Runner = h
-			_, e := c.host.network(v)
+			_, e := c.platform.network(v)
 			if (e == nil) != scenario.owned {
 				t.Fatal("network:", e)
 			}

@@ -114,7 +114,7 @@ func TestQEMUTPMUsesControlChannel(t *testing.T) {
 	if e != nil {
 		t.Fatal(e)
 	}
-	args, e := (&qemuHost{c}).args(v)
+	args, e := (&qemuEngine{c}).args(v)
 	if e != nil {
 		t.Fatal(e)
 	}

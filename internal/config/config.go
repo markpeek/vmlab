@@ -101,7 +101,12 @@ type Config struct {
 	ARM64QEMUBinary   string `toml:"arm64_qemu_binary,omitempty"`
 	ARM64Firmware     string `toml:"arm64_firmware,omitempty"`
 	ARM64FirmwareVars string `toml:"arm64_firmware_vars,omitempty"`
-	DryRun            bool   `toml:"dry_run"`
+	// GenerationsRetain is how many of a VM's newest generations are kept
+	// besides its current and last-booted ones.
+	GenerationsRetain int `toml:"generations_retain"`
+	// BuildMaxBytes limits the files of one kernel, as a size like "4G".
+	BuildMaxBytes string `toml:"build_max_bytes"`
+	DryRun        bool   `toml:"dry_run"`
 }
 
 // normalizeEmulation fills the emulator settings left unset.
@@ -264,6 +269,12 @@ func (c *Config) Normalize() {
 		}
 	}
 	c.normalizeEmulation()
+	if c.GenerationsRetain == 0 {
+		c.GenerationsRetain = 5
+	}
+	if c.BuildMaxBytes == "" {
+		c.BuildMaxBytes = "4G"
+	}
 	if c.KGDB == "" {
 		c.KGDB = DefaultKGDB
 	}
@@ -296,7 +307,7 @@ var sizeRE = regexp.MustCompile(`^[1-9][0-9]*[kKmMgGtT]?$`)
 
 const maxNameLength = 48
 
-// Name accepts the names of VMs, templates and symbol sets. A VM name is
+// Name accepts the names of VMs, templates and kernels. A VM name is
 // also a guest hostname and a ZFS dataset component.
 func Name(s string) error {
 	if len(s) > maxNameLength || !nameRE.MatchString(s) {
@@ -372,6 +383,23 @@ func Size(s string) error {
 	}
 	return nil
 }
+
+// SizeBytes is the number of bytes in a size such as "4G".
+func SizeBytes(s string) (uint64, error) {
+	if e := Size(s); e != nil {
+		return 0, e
+	}
+	shift := map[byte]uint{'k': 10, 'm': 20, 'g': 30, 't': 40}[s[len(s)-1]|0x20]
+	digits := s
+	if shift > 0 {
+		digits = s[:len(s)-1]
+	}
+	n, e := strconv.ParseUint(digits, 10, 64)
+	if e != nil || n > (1<<63)>>shift {
+		return 0, fmt.Errorf("invalid size %q", s)
+	}
+	return n << shift, nil
+}
 func CIDR(s string) (netip.Prefix, error) {
 	p, e := netip.ParsePrefix(s)
 	if e != nil || !p.Addr().Is4() || p.Bits() > 30 {
@@ -399,6 +427,12 @@ func (c Config) Validate() error {
 		}
 	default:
 		return fmt.Errorf("hypervisor must be bhyve or qemu")
+	}
+	if c.GenerationsRetain < 1 || c.GenerationsRetain > 1000 {
+		return fmt.Errorf("generations_retain must be 1 to 1000")
+	}
+	if _, e := SizeBytes(c.BuildMaxBytes); e != nil {
+		return fmt.Errorf("build_max_bytes: %w", e)
 	}
 	if e := c.validateEmulation(); e != nil {
 		return e

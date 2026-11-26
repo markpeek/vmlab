@@ -1,4 +1,4 @@
-# Build against the kernel tree registered as the VM's symbol set:
+# Build against the kernel tree registered as the VM's kernel:
 #   make KDIR=/path/to/linux BUILD_ID=$(date +%s)
 obj-m := panic_open.o
 BUILD_ID ?= manual

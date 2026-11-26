@@ -49,4 +49,10 @@ allowed_passthrough = []
 # arm64_qemu_binary = "/usr/local/bin/qemu-system-aarch64"
 # arm64_firmware = "/usr/local/share/qemu/edk2-aarch64-code.fd"
 # arm64_firmware_vars = "/usr/local/share/qemu/edk2-arm-vars.fd"
+# Generations of a VM's build kept besides its current and last-booted ones.
+# A FreeBSD GENERIC generation is about 100 MiB; a Linux one can be several
+# hundred, because vmlinux changes with every build.
+generations_retain = 5
+# Largest kernel, with its modules and debug files, that vmlab stores.
+build_max_bytes = "4G"
 dry_run = false

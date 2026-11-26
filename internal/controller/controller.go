@@ -69,7 +69,7 @@ func New(cfg config.Config, r runner.Runner) (*Controller, error) {
 	if e := cfg.ResolveStorageRoots(); e != nil {
 		return nil, e
 	}
-	for _, dir := range []string{cfg.ArtifactRoot, filepath.Join(cfg.RuntimeRoot(), "vms"), filepath.Join(cfg.StateRoot, "templates"), filepath.Join(cfg.StateRoot, "symbols"), filepath.Join(cfg.StateRoot, "vms")} {
+	for _, dir := range []string{cfg.ArtifactRoot, filepath.Join(cfg.RuntimeRoot(), "vms"), filepath.Join(cfg.StateRoot, "templates"), filepath.Join(cfg.StateRoot, "kernels"), filepath.Join(cfg.StateRoot, "vms")} {
 		if e := os.MkdirAll(dir, 0750); e != nil {
 			return nil, e
 		}
@@ -78,11 +78,14 @@ func New(cfg config.Config, r runner.Runner) (*Controller, error) {
 	hostOS, hostArch := hostSystem(cfg)
 	c.hostArch, c.platform = hostArch, newPlatform(c, hostOS)
 	c.Processes = c.platform.processes(r)
+	if e := c.migrateSymbolSets(); e != nil {
+		return nil, fmt.Errorf("moving symbol sets into the kernel store: %w", e)
+	}
 	return c, nil
 }
 
 // unnamedOperations act on the whole lab rather than one named resource.
-var unnamedOperations = []string{"host_init", "host_doctor", "template_list", "symbols_list", "vm_list"}
+var unnamedOperations = []string{"host_init", "host_doctor", "template_list", "kernel_list", "vm_list"}
 
 func (c *Controller) Handle(ctx context.Context, r protocol.Request) protocol.Response {
 	c.mu.Lock()
@@ -132,12 +135,33 @@ func (c *Controller) dispatch(r protocol.Request) (any, string, error) {
 	case "template_remove":
 		e := c.removeTemplate(r)
 		return nil, "template removed", e
-	case "symbols_register":
-		v, e := c.registerSymbols(r)
-		return v, "symbols registered", e
-	case "symbols_list":
-		v, e := store.List[model.SymbolSet](c.stateDir("symbols"))
-		return v, "symbol sets", e
+	case "kernel_register":
+		v, e := c.registerKernel(r)
+		return v, "kernel registered", e
+	case "kernel_list":
+		v, e := c.listKernels()
+		return v, "kernels", e
+	case "kernel_remove":
+		return nil, "kernel removed", c.removeKernel(r.Name)
+	case "vm_set_kernel":
+		v, e := c.setKernel(r)
+		return v, "VM kernel changed", e
+	case "vm_build":
+		v, e := c.buildVM(r.Name)
+		message := "new generation " + v.Name
+		if e == nil && len(v.Changed) == 0 {
+			message = "build unchanged; VM boots " + v.Name
+		}
+		return v, message, e
+	case "vm_generations":
+		v, e := c.listGenerations(r.Name)
+		return v, "generations", e
+	case "vm_generation_pin":
+		v, e := c.pinGeneration(r)
+		return v, "generation pinned as " + r.Kernel, e
+	case "run_export":
+		v, e := c.exportRun(r.Name)
+		return v, "run exported", e
 	case "vm_create":
 		v, e := c.create(r)
 		return v, "VM created", e
@@ -145,7 +169,7 @@ func (c *Controller) dispatch(r protocol.Request) (any, string, error) {
 		v, e := c.list()
 		return v, "VMs", e
 	case "vm_start":
-		v, e := c.startRepair(r.Name, r.Repair)
+		v, e := c.startWith(r.Name, r.Repair, r.Generation)
 		return v, "VM started", e
 	case "vm_status", "run_status":
 		v, e := c.status(r.Name)
@@ -191,7 +215,7 @@ func (c *Controller) dispatch(r protocol.Request) (any, string, error) {
 		v, e := c.resetTPM(r.Name, r.Confirm)
 		return v, "TPM reset to its manufactured state", e
 	case "run_start":
-		r = protocol.Request{Name: r.Name, Template: r.Template, Symbols: r.Symbols, KernelArgs: r.KernelArgs, DumpMethod: r.DumpMethod, GuestDebug: r.GuestDebug, TPM: r.TPM, Disposable: true}
+		r = protocol.Request{Name: r.Name, Template: r.Template, Kernel: r.Kernel, Build: r.Build, ModuleDirs: r.ModuleDirs, Kind: r.Kind, KernelArgs: r.KernelArgs, DumpMethod: r.DumpMethod, GuestDebug: r.GuestDebug, TPM: r.TPM, Disposable: true}
 		if _, e := c.create(r); e != nil {
 			return nil, "", e
 		}
@@ -257,8 +281,17 @@ func (c *Controller) load(name string) (model.VM, error) {
 	if e := c.validateVMStorage(v); e != nil {
 		return v, e
 	}
-	if e := config.Name(v.Symbols); e != nil {
-		return v, e
+	switch {
+	case v.Build == nil && v.Generation != 0, v.Build != nil && (v.Kernel != "" || v.Generation == 0):
+		return v, fmt.Errorf("VM %s has an inconsistent kernel record", name)
+	case v.Build == nil:
+		if e := config.Name(v.Kernel); e != nil {
+			return v, fmt.Errorf("VM %s: kernel: %w", name, e)
+		}
+	default:
+		if _, e := kernelKind(v.Build.Kind); e != nil {
+			return v, e
+		}
 	}
 	if e := config.Size(v.Memory); e != nil {
 		return v, e
@@ -356,7 +389,7 @@ func (c *Controller) doctor() []protocol.DoctorCheck {
 		s, e := os.Stat(p)
 		checks = append(checks, protocol.DoctorCheck{Name: name, OK: e == nil && s.Mode().IsRegular(), Detail: p})
 	}
-	checks = append(checks, c.tpmCheck())
+	checks = append(checks, c.tpmCheck(), c.kernelStoreCheck())
 	if c.Config.GuestProxy != "" {
 		checks = append(checks, c.proxyCheck())
 	}
@@ -372,10 +405,14 @@ func (c *Controller) doctor() []protocol.DoctorCheck {
 	return append(checks, protocol.DoctorCheck{Name: "zfs-root", OK: e == nil, Detail: c.Config.ZFSRoot})
 }
 func (c *Controller) create(r protocol.Request) (v model.VM, err error) {
-	for _, s := range []string{r.Name, r.Template, r.Symbols} {
+	for _, s := range []string{r.Name, r.Template} {
 		if e := config.Name(s); e != nil {
 			return v, e
 		}
+	}
+	named, build, e := kernelChoice(r)
+	if e != nil {
+		return v, e
 	}
 	if exists(c.path("vms", r.Name)) {
 		return v, fmt.Errorf("VM already exists")
@@ -390,17 +427,33 @@ func (c *Controller) create(r protocol.Request) (v model.VM, err error) {
 	if e := c.validateTemplate(t, r.Template); e != nil {
 		return v, e
 	}
-	var symbols model.SymbolSet
-	if e := store.Read(c.path("symbols", r.Symbols), &symbols); e != nil {
+	// A build's first generation is taken now, so a problem with the tree
+	// shows at creation.
+	pending := model.VM{Name: r.Name, Kernel: named, Build: build}
+	var kern model.Kernel
+	if build != nil {
+		if exists(c.generationDir(r.Name)) {
+			return v, fmt.Errorf("generations of an earlier VM %s remain in %s", r.Name, c.generationDir(r.Name))
+		}
+		defer func() {
+			if err != nil {
+				_ = os.RemoveAll(c.generationDir(r.Name))
+				_ = c.collectGarbage()
+			}
+		}()
+		if kern, _, e = c.takeGeneration(&pending, t.GuestOS()); e != nil {
+			return v, e
+		}
+	} else if kern, e = c.namedKernel(named); e != nil {
 		return v, e
 	}
-	if t.GuestOS() != symbols.GuestOS() {
-		return v, fmt.Errorf("template %s is a %s guest but symbol set %s is for %s", t.Name, t.GuestOS(), symbols.Name, symbols.GuestOS())
+	if t.GuestOS() != kern.GuestOS() {
+		return v, fmt.Errorf("template %s is a %s guest but kernel %s is for %s", t.Name, t.GuestOS(), kern.Name, kern.GuestOS())
 	}
-	if t.Arch() != symbols.Arch() {
-		return v, fmt.Errorf("template %s is for %s but symbol set %s is for %s", t.Name, t.Arch(), symbols.Name, symbols.Arch())
+	if t.Arch() != kern.Arch() {
+		return v, fmt.Errorf("template %s is for %s but kernel %s is for %s", t.Name, t.Arch(), kern.Name, kern.Arch())
 	}
-	guest, e := c.guestSettings(r, t, symbols)
+	guest, e := c.guestSettings(r, t, kern)
 	if e != nil {
 		return v, e
 	}
@@ -485,7 +538,7 @@ func (c *Controller) create(r protocol.Request) (v model.VM, err error) {
 			}
 		}
 	}()
-	v = model.VM{Record: model.NewRecord(), Name: r.Name, Template: r.Template, Symbols: r.Symbols, StorageBackend: v.StorageBackend, Dataset: v.Dataset, Disk: v.Disk, DumpDataset: v.DumpDataset, DumpDevice: v.DumpDevice, Memory: mem, CPUs: cpus, ConsoleUnit: unit, Tap: fmt.Sprintf("tap%d", tap), Address: address, Disposable: r.Disposable, Passthrough: append([]string{}, r.Passthrough...), Share9P: r.Share9P, GDBPort: r.GDBPort, Phase: model.Created, CreatedAt: c.now(),
+	v = model.VM{Record: model.NewRecord(), Name: r.Name, Template: r.Template, Kernel: pending.Kernel, Build: pending.Build, Generation: pending.Generation, StorageBackend: v.StorageBackend, Dataset: v.Dataset, Disk: v.Disk, DumpDataset: v.DumpDataset, DumpDevice: v.DumpDevice, Memory: mem, CPUs: cpus, ConsoleUnit: unit, Tap: fmt.Sprintf("tap%d", tap), Address: address, Disposable: r.Disposable, Passthrough: append([]string{}, r.Passthrough...), Share9P: r.Share9P, GDBPort: r.GDBPort, Phase: model.Created, CreatedAt: c.now(),
 		GuestOSName: guest.os, HypervisorName: guest.hypervisor, ProvisionMode: guest.provisioning, MAC: macFor(tap), KernelArgs: r.KernelArgs, DumpMethod: guest.dumpMethod, RootDevice: t.RootDevice, GuestDebug: r.GuestDebug, TPM: tpm, Emulated: guest.emulated}
 	if guest.arch != model.AMD64 {
 		v.ArchName = guest.arch

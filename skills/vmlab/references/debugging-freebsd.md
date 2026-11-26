@@ -41,7 +41,7 @@ bhyve's `-G` server is not a complete FreeBSD kernel debugger transport:
    the VM is stopped.
 5. Verify `collection.json` reports successful extraction, verification, and
    clearing, and retain the dump snapshot name or raw-copy path.
-6. Verify the symbol manifest hash identifies the kernel installed into the
+6. Verify the kernel manifest hash identifies the kernel installed into the
    clone.
 7. Read `kgdb.txt`: panic string, selected/current thread, all threads, then
    full backtraces.

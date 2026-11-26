@@ -1,10 +1,10 @@
 == create
 {
- "schema_version": 2,
+ "schema_version": 3,
  "storage_backend": "zfs",
  "name": "case",
  "template": "arm",
- "symbols": "arm-debug",
+ "kernel": "arm-debug",
  "dataset": "tank/vmlab/vms/case",
  "disk": "/dev/zvol/tank/vmlab/vms/case/disk",
  "dump_dataset": "tank/vmlab/vms/case/dump",
@@ -34,11 +34,15 @@
 }
 == start
 {
- "schema_version": 2,
+ "schema_version": 3,
  "storage_backend": "zfs",
  "name": "case",
  "template": "arm",
- "symbols": "arm-debug",
+ "kernel": "arm-debug",
+ "booted": {
+  "kernel": "arm-debug",
+  "manifest": "5f6f21f0b6e01162ed8b61074bfc936ba6d17a9082b0306e47507e0439c81055"
+ },
  "dataset": "tank/vmlab/vms/case",
  "disk": "/dev/zvol/tank/vmlab/vms/case/disk",
  "dump_dataset": "tank/vmlab/vms/case/dump",
@@ -68,7 +72,7 @@
 }
 == argv
 {
-  "schema_version": 2,
+  "schema_version": 3,
   "program": "/usr/local/bin/qemu-system-aarch64",
   "args": [
     "-name",
@@ -121,11 +125,15 @@
 == vm_reset true VM reset
 == stop
 {
- "schema_version": 2,
+ "schema_version": 3,
  "storage_backend": "zfs",
  "name": "case",
  "template": "arm",
- "symbols": "arm-debug",
+ "kernel": "arm-debug",
+ "booted": {
+  "kernel": "arm-debug",
+  "manifest": "5f6f21f0b6e01162ed8b61074bfc936ba6d17a9082b0306e47507e0439c81055"
+ },
  "dataset": "tank/vmlab/vms/case",
  "disk": "/dev/zvol/tank/vmlab/vms/case/disk",
  "dump_dataset": "tank/vmlab/vms/case/dump",
@@ -155,11 +163,15 @@
 }
 == force stop
 {
- "schema_version": 2,
+ "schema_version": 3,
  "storage_backend": "zfs",
  "name": "case",
  "template": "arm",
- "symbols": "arm-debug",
+ "kernel": "arm-debug",
+ "booted": {
+  "kernel": "arm-debug",
+  "manifest": "5f6f21f0b6e01162ed8b61074bfc936ba6d17a9082b0306e47507e0439c81055"
+ },
  "dataset": "tank/vmlab/vms/case",
  "disk": "/dev/zvol/tank/vmlab/vms/case/disk",
  "dump_dataset": "tank/vmlab/vms/case/dump",

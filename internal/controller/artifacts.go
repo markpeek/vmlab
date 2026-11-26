@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"path"
 	"path/filepath"
 	"regexp"
 	"strconv"
@@ -118,14 +119,14 @@ func (c *Controller) collect(name string) (string, error) {
 			return "", e
 		}
 	}
-	var symbols model.SymbolSet
-	if e = store.Read(c.path("symbols", v.Symbols), &symbols); e != nil {
+	kern, e := c.bootedKernel(v)
+	if e != nil {
 		return "", e
 	}
 	if e = store.Write(filepath.Join(output, "vm.json"), v); e != nil {
 		return "", e
 	}
-	if e = store.Write(filepath.Join(output, "symbols.json"), symbols); e != nil {
+	if e = store.Write(filepath.Join(output, "kernel.json"), kern); e != nil {
 		return "", e
 	}
 	clearErr = fmt.Errorf("dump header retained because collection was not verified")
@@ -380,6 +381,103 @@ func (c *Controller) snapshotModule(dir, path string, requireDebug bool) (model.
 	return m, nil
 }
 
+// extraModules copies the run kernel's out-of-tree modules into the run, for
+// the analyzer to load. FreeBSD modules need their debug file; a Linux module
+// carries its own. A module given with --module is loaded from there instead.
+func (c *Controller) extraModules(dir string, files []kernelFile, explicit map[string]bool, linux bool) ([]model.AnalysisModule, error) {
+	debug := map[string]kernelFile{}
+	for _, f := range files {
+		if f.role == model.RoleExtraDebug {
+			debug[strings.TrimSuffix(path.Base(f.rel), ".debug")] = f
+		}
+	}
+	out := []model.AnalysisModule{}
+	for _, f := range files {
+		name := path.Base(f.rel)
+		if f.role != model.RoleExtra || explicit[name] || !artifactName.MatchString(name) {
+			continue
+		}
+		d, hasDebug := debug[name]
+		if !linux && !hasDebug {
+			continue
+		}
+		dest := filepath.Join(dir, "modules", "extra")
+		if e := os.MkdirAll(dest, 0750); e != nil {
+			return nil, e
+		}
+		m := model.AnalysisModule{Source: f.rel, Module: filepath.Join(dest, name), ModuleSHA256: path.Base(f.abs)}
+		if e := copyFile(f.abs, m.Module); e != nil && !os.IsExist(e) {
+			return nil, e
+		}
+		if hasDebug {
+			m.DebugSource, m.Debug, m.DebugSHA256 = d.rel, m.Module+".debug", path.Base(d.abs)
+			if e := copyFile(d.abs, m.Debug); e != nil && !os.IsExist(e) {
+				return nil, e
+			}
+		}
+		out = append(out, m)
+	}
+	return out, nil
+}
+
+// moduleTree links a Linux kernel's module tree, which the store keeps by
+// hash, under its real names for crash.
+func (c *Controller) moduleTree(vm, release string, files []kernelFile) (string, error) {
+	base := filepath.Join(c.runtime(vm), "analysis")
+	if e := os.RemoveAll(base); e != nil {
+		return "", e
+	}
+	prefix := "lib/modules/" + release + "/"
+	tree := filepath.Join(base, "lib", "modules", release)
+	found := false
+	for _, f := range files {
+		rel, ok := strings.CutPrefix(f.rel, prefix)
+		if !ok {
+			continue
+		}
+		dest := filepath.Join(tree, filepath.FromSlash(rel))
+		if !withinPath(tree, dest) {
+			return "", fmt.Errorf("unsafe module path %s", f.rel)
+		}
+		if e := os.MkdirAll(filepath.Dir(dest), 0700); e != nil {
+			return "", e
+		}
+		if e := os.Symlink(f.abs, dest); e != nil {
+			return "", e
+		}
+		found = true
+	}
+	if !found {
+		return "", nil
+	}
+	return tree, nil
+}
+
+// bootedKernel is the kernel v last started with, which a dump came from.
+func (c *Controller) bootedKernel(v model.VM) (model.Kernel, error) {
+	if v.Booted == nil {
+		return c.kernelFor(v)
+	}
+	var k model.Kernel
+	var e error
+	if vm, n, ok := strings.Cut(v.Booted.Kernel, "#"); ok {
+		g, err := strconv.ParseUint(n, 10, 32)
+		if err != nil || vm != v.Name {
+			return k, fmt.Errorf("invalid boot record %q", v.Booted.Kernel)
+		}
+		k, e = c.generation(v.Name, uint32(g))
+	} else {
+		k, e = c.namedKernel(v.Booted.Kernel)
+	}
+	if e != nil {
+		return k, fmt.Errorf("the kernel VM %s booted, %s: %w", v.Name, v.Booted.Kernel, e)
+	}
+	if k.ManifestSHA256 != v.Booted.Manifest {
+		return k, fmt.Errorf("kernel %s has changed since VM %s booted it", k.Name, v.Name)
+	}
+	return k, nil
+}
+
 func unsafeScriptPath(p string) bool {
 	return strings.ContainsAny(p, "\"'\\;|<>$`") || strings.IndexFunc(p, func(r rune) bool { return unicode.IsSpace(r) || unicode.IsControl(r) }) >= 0
 }
@@ -395,8 +493,8 @@ func kgdbCommands(modules []model.AnalysisModule) (string, error) {
 	return s + "printf \"\\n=== panic ===\\n\"\np panicstr\ninfo threads\nthread apply all bt full\nquit\n", nil
 }
 
-// crashCommands is the batch script for crash(8). Modules from the symbol
-// set are loaded with mod -S; explicit analysis modules replace them.
+// crashCommands is the batch script for crash(8). Modules from the kernel
+// are loaded with mod -S; explicit analysis modules replace them.
 func crashCommands(modules []model.AnalysisModule, moduleTree string) (string, error) {
 	s := "set scroll off\nsys\nbt\n"
 	if moduleTree != "" {
@@ -435,28 +533,28 @@ func (c *Controller) analyze(name string, paths []string) (string, error) {
 	if !collection.Verified || !collection.ClearOK || !collection.SavecoreOK {
 		return "", fmt.Errorf("collection was not completed")
 	}
-	var symbols model.SymbolSet
-	if e = store.Read(filepath.Join(dir, "symbols.json"), &symbols); e != nil {
-		return "", e
-	}
-	files, e := c.verifiedSymbols(symbols)
+	kern, e := runKernel(dir)
 	if e != nil {
 		return "", e
 	}
-	linux := symbols.GuestOS() == model.Linux
+	files, e := c.verifiedKernel(kern)
+	if e != nil {
+		return "", e
+	}
+	linux := kern.GuestOS() == model.Linux
 	debugName, analyzer, report := "kernel.debug", c.Config.KGDB, "kgdb.txt"
 	if linux {
 		debugName, analyzer, report = linuxDebug, c.Config.Crash, "crash.txt"
 	}
 	kernel := ""
 	for _, f := range files {
-		if filepath.Base(f.rel) == debugName {
+		if filepath.Base(f.rel) == debugName && f.role == "" {
 			kernel = f.abs
 			break
 		}
 	}
 	if kernel == "" {
-		return "", fmt.Errorf("symbol manifest has no %s", debugName)
+		return "", fmt.Errorf("kernel %s has no %s", kern.Name, debugName)
 	}
 	if !c.Config.DryRun && !regularFile(analyzer) {
 		return "", fmt.Errorf("%s is not installed on this host; the collected run in %s is ready for offline analysis with %s", analyzer, dir, debugName)
@@ -471,21 +569,29 @@ func (c *Controller) analyze(name string, paths []string) (string, error) {
 		return "", e
 	}
 	modules := []model.AnalysisModule{}
+	explicit := map[string]bool{}
 	for _, p := range paths {
 		m, e := c.snapshotModule(dir, p, !linux)
 		if e != nil {
 			return "", e
 		}
 		modules = append(modules, m)
+		explicit[filepath.Base(p)] = true
 	}
+	extras, e := c.extraModules(dir, files, explicit, linux)
+	if e != nil {
+		return "", e
+	}
+	modules = append(modules, extras...)
 	var commands string
 	var args []string
 	if linux {
 		tree := ""
-		if symbols.Release != "" && len(paths) == 0 {
-			if t := filepath.Join(symbols.StoredAt, "lib", "modules", symbols.Release); exists(t) {
-				tree = t
+		if kern.Release != "" && len(paths) == 0 {
+			if tree, e = c.moduleTree(name, kern.Release, files); e != nil {
+				return "", e
 			}
+			defer func() { _ = os.RemoveAll(filepath.Join(c.runtime(name), "analysis")) }()
 		}
 		commands, e = crashCommands(modules, tree)
 		args = []string{"-s", kernel, core}
@@ -517,7 +623,7 @@ func (c *Controller) analyze(name string, paths []string) (string, error) {
 		Conclusive bool                   `json:"conclusive"`
 		Modules    []model.AnalysisModule `json:"modules"`
 		AnalyzedAt uint64                 `json:"analyzed_at"`
-	}{model.NewRecord(), v.Name, symbols.GuestOS(), filepath.Base(analyzer), kernel, core, reportPath, conclusive, modules, c.now()}
+	}{model.NewRecord(), v.Name, kern.GuestOS(), filepath.Base(analyzer), kernel, core, reportPath, conclusive, modules, c.now()}
 	if e = store.Write(filepath.Join(dir, "analysis.json"), record); e != nil {
 		return "", e
 	}

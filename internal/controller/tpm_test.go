@@ -44,12 +44,12 @@ func TestTPMIsChosenAtCreateWithTemplateDefault(t *testing.T) {
 		{"inherited", "tpm-base", "", "swtpm"},
 		{"declined", "tpm-base", "none", ""},
 	} {
-		v, e := c.create(protocol.Request{Name: tc.name, Template: tc.template, Symbols: "debug", TPM: tc.tpm, Disposable: true})
+		v, e := c.create(protocol.Request{Name: tc.name, Template: tc.template, Kernel: "debug", TPM: tc.tpm, Disposable: true})
 		if e != nil || v.TPM != tc.want {
 			t.Fatal(tc, v.TPM, e)
 		}
 	}
-	if _, e := c.create(protocol.Request{Name: "bad", Template: "base", Symbols: "debug", TPM: "passthru"}); e == nil || !strings.Contains(e.Error(), "swtpm or none") {
+	if _, e := c.create(protocol.Request{Name: "bad", Template: "base", Kernel: "debug", TPM: "passthru"}); e == nil || !strings.Contains(e.Error(), "swtpm or none") {
 		t.Fatal(e)
 	}
 	// A stored record can't name another TPM type.
@@ -74,7 +74,7 @@ func TestBhyveTPMStartsSwtpmThroughSupervisor(t *testing.T) {
 	if args := bhyveArgs(c, plain); slices.ContainsFunc(args, func(a string) bool { return strings.HasPrefix(a, "tpm,") }) {
 		t.Fatal(args)
 	}
-	v, e := c.create(protocol.Request{Name: "tpm", Template: "base", Symbols: "debug", TPM: "swtpm", Disposable: true})
+	v, e := c.create(protocol.Request{Name: "tpm", Template: "base", Kernel: "debug", TPM: "swtpm", Disposable: true})
 	if e != nil {
 		t.Fatal(e)
 	}
@@ -110,7 +110,7 @@ func TestBhyveTPMStartsSwtpmThroughSupervisor(t *testing.T) {
 func TestQEMUTPMUsesControlChannel(t *testing.T) {
 	dir, _, c := qemuController(t, "zfs")
 	seedLinux(t, c, dir)
-	v, e := c.create(protocol.Request{Name: "tpm", Template: "debian", Symbols: "linux-debug", TPM: "swtpm", Disposable: true})
+	v, e := c.create(protocol.Request{Name: "tpm", Template: "debian", Kernel: "linux-debug", TPM: "swtpm", Disposable: true})
 	if e != nil {
 		t.Fatal(e)
 	}
@@ -133,7 +133,7 @@ func TestQEMUTPMUsesControlChannel(t *testing.T) {
 func TestTPMResetDestroyAndLogs(t *testing.T) {
 	dir, _, c := testController(t)
 	seed(t, c, dir)
-	if _, e := c.create(protocol.Request{Name: "kept", Template: "base", Symbols: "debug", TPM: "swtpm"}); e != nil {
+	if _, e := c.create(protocol.Request{Name: "kept", Template: "base", Kernel: "debug", TPM: "swtpm"}); e != nil {
 		t.Fatal(e)
 	}
 	createTest(t, c, "plain", false, true)
@@ -182,7 +182,7 @@ func TestHostDoctorRequiresSwtpmOnlyWhenUsed(t *testing.T) {
 	if check := find(); !check.OK || !strings.Contains(check.Detail, "unavailable") {
 		t.Fatal(check)
 	}
-	if _, e := c.create(protocol.Request{Name: "tpm", Template: "base", Symbols: "debug", TPM: "swtpm", Disposable: true}); e != nil {
+	if _, e := c.create(protocol.Request{Name: "tpm", Template: "base", Kernel: "debug", TPM: "swtpm", Disposable: true}); e != nil {
 		t.Fatal(e)
 	}
 	if check := find(); check.OK || !strings.Contains(check.Detail, "needed by VM tpm") {
@@ -209,7 +209,7 @@ func (p *tpmProcesses) Signal(pid uint32) error {
 func TestStartWaitsForTPM(t *testing.T) {
 	dir, _, c := testController(t)
 	seed(t, c, dir)
-	v, e := c.create(protocol.Request{Name: "tpm", Template: "base", Symbols: "debug", TPM: "swtpm", Disposable: true})
+	v, e := c.create(protocol.Request{Name: "tpm", Template: "base", Kernel: "debug", TPM: "swtpm", Disposable: true})
 	if e != nil {
 		t.Fatal(e)
 	}

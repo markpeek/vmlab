@@ -26,7 +26,7 @@ The product must:
 - Use SSH for routine guest commands and file transfer while the guest is
   healthy.
 - Store crash dumps separately from the guest system disk.
-- Bind every analysis to the exact registered kernel symbol manifest.
+- Bind every analysis to the exact registered kernel kernel manifest.
 - Keep normal driver deployment and test execution independent from crash
   recovery, while making controlled panic demonstrations reproducible.
 - Notify the operator when serial capture detects a panic and present the
@@ -105,7 +105,7 @@ bootable `kernel`, matching `kernel.debug`, and any required module and
 module-debug files. A Linux registration must contain a `bzImage` and a
 matching `vmlinux`, and may contain `System.map`, the kernel configuration, an
 initrd and an installed module tree; the kernel release is recorded.
-A VM's template and symbol set must have the same guest OS.
+A VM's template and kernel must have the same guest OS.
 
 Files must be copied into controller-owned storage and hashed. Directory
 compatibility symlinks may be ignored, but kernel and module artifact symlinks
@@ -124,7 +124,7 @@ Each VM must receive:
 - A deterministic host-only IPv4 address and a deterministic MAC address.
 - A unique tap interface and nmdm console unit (bhyve) or private serial
   socket (QEMU).
-- A selected kernel and symbol set, guest OS, hypervisor, provisioning mode
+- A selected kernel and kernel, guest OS, hypervisor, provisioning mode
   and dump method.
 - On QEMU, a persistent UEFI variable store.
 - Durable controller state and runtime logs.
@@ -252,7 +252,7 @@ all of the following on that pairing:
 1. `host doctor` reports a ready host with built-in or modular facilities and
    accurate capabilities.
 2. A verified raw guest image imports as a reusable file or ZFS template.
-3. A matching kernel build registers with a stable symbol manifest.
+3. A matching kernel build registers with a stable kernel manifest.
 4. A disposable VM boots with an independent disk and separate dump device.
 5. SSH command execution and SCP push/pull succeed with a dedicated key.
 6. Serial output remains complete while an interactive console is attached.

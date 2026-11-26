@@ -1,10 +1,10 @@
 == create
 {
- "schema_version": 2,
+ "schema_version": 3,
  "storage_backend": "zfs",
  "name": "case",
  "template": "debian",
- "symbols": "linux-debug",
+ "kernel": "linux-debug",
  "dataset": "tank/vmlab/vms/case",
  "disk": "/dev/zvol/tank/vmlab/vms/case/disk",
  "dump_dataset": "tank/vmlab/vms/case/dump",
@@ -33,11 +33,16 @@
 }
 == start
 {
- "schema_version": 2,
+ "schema_version": 3,
  "storage_backend": "zfs",
  "name": "case",
  "template": "debian",
- "symbols": "linux-debug",
+ "kernel": "linux-debug",
+ "booted": {
+  "kernel": "linux-debug",
+  "manifest": "c484e0c392ffea3cc85cd592db55fa2703c9c3e511d796f4fdf9b8a109c1e80b",
+  "release": "6.12.0-vmlab"
+ },
  "dataset": "tank/vmlab/vms/case",
  "disk": "/dev/zvol/tank/vmlab/vms/case/disk",
  "dump_dataset": "tank/vmlab/vms/case/dump",
@@ -69,7 +74,7 @@
 }
 == argv
 {
-  "schema_version": 2,
+  "schema_version": 3,
   "program": "/usr/sbin/bhyve",
   "args": [
     "-c",
@@ -107,11 +112,16 @@
 == vm_reset true VM reset
 == stop
 {
- "schema_version": 2,
+ "schema_version": 3,
  "storage_backend": "zfs",
  "name": "case",
  "template": "debian",
- "symbols": "linux-debug",
+ "kernel": "linux-debug",
+ "booted": {
+  "kernel": "linux-debug",
+  "manifest": "c484e0c392ffea3cc85cd592db55fa2703c9c3e511d796f4fdf9b8a109c1e80b",
+  "release": "6.12.0-vmlab"
+ },
  "dataset": "tank/vmlab/vms/case",
  "disk": "/dev/zvol/tank/vmlab/vms/case/disk",
  "dump_dataset": "tank/vmlab/vms/case/dump",
@@ -143,11 +153,16 @@
 }
 == force stop
 {
- "schema_version": 2,
+ "schema_version": 3,
  "storage_backend": "zfs",
  "name": "case",
  "template": "debian",
- "symbols": "linux-debug",
+ "kernel": "linux-debug",
+ "booted": {
+  "kernel": "linux-debug",
+  "manifest": "c484e0c392ffea3cc85cd592db55fa2703c9c3e511d796f4fdf9b8a109c1e80b",
+  "release": "6.12.0-vmlab"
+ },
  "dataset": "tank/vmlab/vms/case",
  "disk": "/dev/zvol/tank/vmlab/vms/case/disk",
  "dump_dataset": "tank/vmlab/vms/case/dump",

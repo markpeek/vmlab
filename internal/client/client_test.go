@@ -59,19 +59,25 @@ func TestCLIMapsEveryOperation(t *testing.T) {
 				seen <- r
 				_ = json.NewEncoder(conn).Encode(protocol.Success("ok", []string{}))
 			}()
-			parts := bytes.SplitN([]byte(op), []byte("_"), 2)
-			args := []string{"--socket", socket, "--json", string(parts[0])}
-			args = append(args, strings.Split(string(parts[1]), "_")...)
+			words := map[string][]string{"vm_set_kernel": {"vm", "set-kernel"}}[op]
+			if words == nil {
+				words = strings.Split(op, "_")
+			}
+			args := append([]string{"--socket", socket, "--json"}, words...)
 			switch op {
-			case "host_init", "host_doctor", "template_list", "symbols_list", "vm_list":
+			case "host_init", "host_doctor", "template_list", "kernel_list", "vm_list":
 			default:
 				args = append(args, "case")
 			}
 			switch op {
-			case "template_import", "symbols_register":
+			case "template_import", "kernel_register":
 				args = append(args, "/input")
 			case "vm_create", "run_start":
-				args = append(args, "--template", "base", "--symbols", "debug")
+				args = append(args, "--template", "base", "--kernel", "debug")
+			case "vm_set_kernel":
+				args = append(args, "--build", "/obj")
+			case "vm_generation_pin":
+				args = append(args, "3", "keep")
 			}
 			cmd := Command()
 			cmd.SetArgs(args)
@@ -91,9 +97,9 @@ func TestCLIMapsEveryOperation(t *testing.T) {
 func TestVMListTable(t *testing.T) {
 	pid, exit := uint32(42), int32(1)
 	data, e := json.Marshal([]model.VM{
-		{Name: "alpha", Phase: model.Running, PID: &pid, Address: "192.0.2.10", Template: "base", Symbols: "debug"},
-		{Name: "beta", Phase: model.Stopped, ExitStatus: &exit, Address: "192.0.2.11", Template: "base", Symbols: "debug", GuestOSName: model.Linux, HypervisorName: "qemu"},
-		{Name: "gamma", Phase: model.Created, Address: "192.0.2.12", Template: "arm", Symbols: "arm-debug", HypervisorName: "qemu", ArchName: model.ARM64, Emulated: true},
+		{Name: "alpha", Phase: model.Running, PID: &pid, Address: "192.0.2.10", Template: "base", Kernel: "debug"},
+		{Name: "beta", Phase: model.Stopped, ExitStatus: &exit, Address: "192.0.2.11", Template: "base", Kernel: "debug", GuestOSName: model.Linux, HypervisorName: "qemu"},
+		{Name: "gamma", Phase: model.Created, Address: "192.0.2.12", Template: "arm", Kernel: "arm-debug", HypervisorName: "qemu", ArchName: model.ARM64, Emulated: true},
 	})
 	if e != nil {
 		t.Fatal(e)
@@ -102,7 +108,7 @@ func TestVMListTable(t *testing.T) {
 	if e = render(&out, false, "vm_list", protocol.Success("VMs", json.RawMessage(data))); e != nil {
 		t.Fatal(e)
 	}
-	want := "NAME   PHASE             PID  ADDRESS     GUEST    ARCH   HYPERVISOR       TEMPLATE  SYMBOLS\n" +
+	want := "NAME   PHASE             PID  ADDRESS     GUEST    ARCH   HYPERVISOR       TEMPLATE  KERNEL\n" +
 		"alpha  running           42   192.0.2.10  freebsd  amd64  bhyve            base      debug\n" +
 		"beta   stopped (exit 1)  -    192.0.2.11  linux    amd64  qemu             base      debug\n" +
 		"gamma  created           -    192.0.2.12  freebsd  arm64  qemu (emulated)  arm       arm-debug\n"
@@ -118,5 +124,34 @@ func TestVMListTable(t *testing.T) {
 func TestArchitecturesLine(t *testing.T) {
 	if got := architectures(map[string]string{"arm64": "emulated", "amd64": "hardware"}); got != "amd64 (hardware), arm64 (emulated)" {
 		t.Fatal(got)
+	}
+}
+
+func TestKernelTables(t *testing.T) {
+	list := []kernelUse{{Kernel: model.Kernel{Name: "generic-15", Files: make([]model.KernelFile, 3)}, Bytes: 3 << 20, UniqueBytes: 1 << 20, VMs: []string{"a", "b"}, Runs: 2}}
+	var out bytes.Buffer
+	if e := render(&out, false, "kernel_list", protocol.Success("kernels", list)); e != nil {
+		t.Fatal(e)
+	}
+	want := "NAME        GUEST    ARCH   RELEASE  FILES  SIZE  ONLY HERE  VMS  RUNS\ngeneric-15  freebsd  amd64  -        3      3M    1M         a,b  2\n"
+	if out.String() != want {
+		t.Fatalf("got\n%s", out.String())
+	}
+	gens := []kernelUse{{Kernel: model.Kernel{Name: "dev#2", Generation: 2, CreatedAt: 0, Files: make([]model.KernelFile, 4), Changed: []string{"kernel", "kernel.debug"}, NewBytes: 100 << 20}, Current: true, Booted: true, PinnedAs: []string{"good"}}}
+	out.Reset()
+	if e := render(&out, false, "vm_generations", protocol.Success("generations", gens)); e != nil {
+		t.Fatal(e)
+	}
+	if !strings.Contains(out.String(), "GENERATION") || !strings.Contains(out.String(), "current,booted") || !strings.Contains(out.String(), "100M") || !strings.Contains(out.String(), "good") {
+		t.Fatal(out.String())
+	}
+	out.Reset()
+	built := model.Kernel{Name: "dev#2", Files: []model.KernelFile{{Bytes: 3 << 20}, {Bytes: 1 << 20}}, Changed: []string{"a", "b", "c", "d", "e", "f", "g", "h", "i"}, NewBytes: 1 << 20}
+	if e := render(&out, false, "vm_build", protocol.Success("new generation dev#2", built)); e != nil || out.String() != "new generation dev#2\ndev#2: 2 files, 4M, 1M new; changed: a, b, c, d, e, f, g, h and 1 more\n" {
+		t.Fatal(out.String(), e)
+	}
+	out.Reset()
+	if e := render(&out, false, "kernel_list", protocol.Success("kernels", []kernelUse{})); e != nil || out.String() != "no kernels\n" {
+		t.Fatal(out.String(), e)
 	}
 }

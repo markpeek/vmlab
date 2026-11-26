@@ -25,7 +25,7 @@ edits a Linux root file system.
 
 ### Image flavours
 
-A VM boots its symbol set's kernel rather than the template's own (on bhyve,
+A VM boots its kernel's kernel rather than the template's own (on bhyve,
 once the bundle names its release through `lib/modules/RELEASE` or a
 `release` file). What `--share-9p` needs is therefore a delivered kernel built with
 `CONFIG_9P_FS` and `CONFIG_NET_9P_VIRTIO`. The image flavour matters because
@@ -46,17 +46,17 @@ vmlab template import debian /var/tmp/vmlab-imports/debian-13-generic-amd64.raw 
     --guest-os linux --root-device /dev/vda1
 ```
 
-## Kernels and symbols
+## Kernels
 
 Register a kernel build tree after installing modules into it:
 
 ```sh
 make -j"$(nproc)" bzImage modules
 make modules_install INSTALL_MOD_PATH="$PWD"
-vmlab symbols register mykernel "$PWD" --guest-os linux --kind host-build
+vmlab kernel register mykernel "$PWD" --guest-os linux --kind build
 ```
 
-The symbol set keeps `bzImage`, `vmlinux` (with debug info), `System.map`,
+The kernel keeps `bzImage`, `vmlinux` (with debug info), `System.map`,
 `.config` and `lib/modules/RELEASE`. Modules are taken from the bundle: at
 every boot the guest installs `lib/modules/RELEASE` from the payload disk and
 runs `depmod -a RELEASE`, so a module tree without `modules.dep` (as unpacked
@@ -109,4 +109,4 @@ reassembled `dump.STAMP.kdump` that crash reads.
 | QEMU | `guest-memory`: pvpanic pauses the panicked guest. `run collect` saves its memory as a kdump file with QMP and then stops it | `kdump` |
 | bhyve | `kdump`: the capture kernel writes `/var/crash/STAMP/dump.STAMP` to the dump disk. `run collect` copies it after the VM stops | — |
 
-`run analyze` runs `crash` with the symbol set's `vmlinux` and modules.
+`run analyze` runs `crash` with the kernel's `vmlinux` and modules.

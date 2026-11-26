@@ -12,7 +12,6 @@ import (
 	"vmlab/internal/config"
 	"vmlab/internal/fat"
 	"vmlab/internal/model"
-	"vmlab/internal/store"
 	"vmlab/internal/supervisor"
 )
 
@@ -31,41 +30,6 @@ func (c *Controller) removeSeeds(v model.VM) error {
 	return os.RemoveAll(c.seedDir(v.Name))
 }
 
-// symbolFile is a verified file of a registered symbol set.
-type symbolFile struct{ rel, abs string }
-
-// verifiedSymbols returns a symbol set's files after checking each against
-// its recorded hash, so a tampered store cannot reach a guest or analyzer.
-func (c *Controller) verifiedSymbols(s model.SymbolSet) ([]symbolFile, error) {
-	if e := config.Name(s.Name); e != nil {
-		return nil, e
-	}
-	if s.StoredAt != filepath.Join(c.Config.StateRoot, "symbol-files", s.Name) {
-		return nil, fmt.Errorf("invalid symbol storage")
-	}
-	out := []symbolFile{}
-	for _, f := range s.Files {
-		if !filepath.IsLocal(f.Path) {
-			return nil, fmt.Errorf("unsafe symbol path")
-		}
-		abs := filepath.Join(s.StoredAt, f.Path)
-		hash, e := hashFile(abs)
-		if e != nil {
-			return nil, e
-		}
-		if hash != f.SHA256 {
-			return nil, fmt.Errorf("symbol checksum mismatch: %s", abs)
-		}
-		out = append(out, symbolFile{filepath.ToSlash(f.Path), abs})
-	}
-	return out, nil
-}
-
-func (c *Controller) symbolsFor(v model.VM) (model.SymbolSet, error) {
-	var s model.SymbolSet
-	return s, store.Read(c.path("symbols", v.Symbols), &s)
-}
-
 // writeImage builds a FAT image beside dest and renames it into place.
 func writeImage(dest, label string, files []fat.File) error {
 	tmp := dest + ".new"
@@ -81,11 +45,11 @@ func writeImage(dest, label string, files []fat.File) error {
 // writeSeeds regenerates the VM's seed disk and, when the guest needs one,
 // its payload disk of kernel files.
 func (c *Controller) writeSeeds(v model.VM) (model.VM, error) {
-	symbols, e := c.symbolsFor(v)
+	kern, e := c.kernelFor(v)
 	if e != nil {
 		return v, e
 	}
-	files, e := c.verifiedSymbols(symbols)
+	files, e := c.verifiedKernel(kern)
 	if e != nil {
 		return v, e
 	}
@@ -102,22 +66,22 @@ func (c *Controller) writeSeeds(v model.VM) (model.VM, error) {
 			return v, e
 		}
 	}
-	payload, e := c.payloadFiles(v, symbols, files)
+	payload, e := c.payloadFiles(v, kern, files)
 	if e != nil {
 		return v, e
 	}
 	v.Payload, v.PayloadManifest = "", ""
 	if len(payload) > 0 {
 		v.Payload = filepath.Join(dir, "payload.img")
-		v.PayloadManifest = symbols.ManifestSHA256
-		payload = append(payload, fat.File{Path: "MANIFEST", Data: []byte(symbols.ManifestSHA256 + "\n")})
+		v.PayloadManifest = kern.ManifestSHA256
+		payload = append(payload, fat.File{Path: "MANIFEST", Data: []byte(kern.ManifestSHA256 + "\n")})
 		if e = writeImage(v.Payload, payloadLabel, payload); e != nil {
 			return v, e
 		}
 	} else if e = os.Remove(filepath.Join(dir, "payload.img")); e != nil && !os.IsNotExist(e) {
 		return v, e
 	}
-	seed, e := c.seedFiles(v, symbols, key)
+	seed, e := c.seedFiles(v, kern, key)
 	if e != nil {
 		return v, e
 	}
@@ -127,20 +91,25 @@ func (c *Controller) writeSeeds(v model.VM) (model.VM, error) {
 
 // payloadFiles selects what the guest installs. FreeBSD guests receive the
 // kernel and modules for /boot/kernel, and their .debug files only with
-// GuestDebug; Linux guests receive their modules,
+// GuestDebug, with out-of-tree modules for /boot/modules; Linux guests
+// receive their modules, out-of-tree ones under extra/,
 // and on bhyve, which cannot boot a kernel directly, the kernel to install.
 // Linux module trees contain names that differ only in case, such as
 // xt_dscp.ko and xt_DSCP.ko, which FAT cannot hold, so they travel as one
 // tar archive, modules/RELEASE.tar.
-func (c *Controller) payloadFiles(v model.VM, s model.SymbolSet, files []symbolFile) ([]fat.File, error) {
+func (c *Controller) payloadFiles(v model.VM, s model.Kernel, files []kernelFile) ([]fat.File, error) {
 	out := []fat.File{}
-	modules := []symbolFile{}
+	modules := []kernelFile{}
 	for _, f := range files {
 		base := path.Base(f.rel)
 		switch v.GuestOS() {
 		case model.FreeBSD:
+			dir := "boot/kernel/"
+			if f.role != "" {
+				dir = "boot/modules/"
+			}
 			if base == "kernel" || strings.HasSuffix(base, ".ko") || (v.GuestDebug && strings.HasSuffix(base, ".debug")) {
-				out = append(out, fat.File{Path: "boot/kernel/" + base, Source: f.abs})
+				out = append(out, fat.File{Path: dir + base, Source: f.abs})
 			}
 		case model.Linux:
 			switch {
@@ -163,7 +132,7 @@ func (c *Controller) payloadFiles(v model.VM, s model.SymbolSet, files []symbolF
 
 // writeModuleArchive writes a module tree as a tar archive with paths
 // relative to the release directory.
-func writeModuleArchive(dest, prefix string, files []symbolFile) (err error) {
+func writeModuleArchive(dest, prefix string, files []kernelFile) (err error) {
 	f, err := os.OpenFile(dest+".new", os.O_CREATE|os.O_TRUNC|os.O_WRONLY, 0600)
 	if err != nil {
 		return err
@@ -203,7 +172,7 @@ func writeModuleArchive(dest, prefix string, files []symbolFile) (err error) {
 	return os.Rename(dest+".new", dest)
 }
 
-func (c *Controller) seedFiles(v model.VM, s model.SymbolSet, key string) ([]fat.File, error) {
+func (c *Controller) seedFiles(v model.VM, s model.Kernel, key string) ([]fat.File, error) {
 	_, prefix, _ := strings.Cut(c.Config.LabCIDR, "/")
 	instance := v.Name + "-" + fmt.Sprint(v.CreatedAt)
 	if s.ManifestSHA256 != "" {
@@ -257,7 +226,7 @@ func linuxUserData(v model.VM, aptHTTP bool) string {
 // linuxGuestScript prepares the dump disk, installs payload modules and, on
 // bhyve, installs the delivered kernel and reboots into it once. Every value
 // is validated at VM creation, so it can be embedded in the script.
-func linuxGuestScript(v model.VM, s model.SymbolSet, proxy string) string {
+func linuxGuestScript(v model.VM, s model.Kernel, proxy string) string {
 	kdump := v.DumpMethodName() == model.DumpKdump
 	install := v.Hypervisor() == config.Bhyve && v.Payload != ""
 	return fmt.Sprintf(`#!/bin/sh
@@ -390,7 +359,7 @@ exit 0
 `, v.Name, s.Release, kdump, install, payloadLabel, dumpSerial, v.KernelArgs, supervisor.RebootMarker, proxy)
 }
 
-// Linux symbol set layout.
+// Linux kernel layout.
 const (
 	linuxKernel = "bzImage"
 	linuxDebug  = "vmlinux"
@@ -406,20 +375,20 @@ func (c *Controller) linuxBoot(v model.VM) (linuxBootPlan, error) {
 	if v.GuestOS() != model.Linux || v.Hypervisor() != config.QEMU {
 		return b, nil
 	}
-	s, e := c.symbolsFor(v)
+	s, e := c.kernelFor(v)
 	if e != nil {
 		return b, e
 	}
 	for _, f := range s.Files {
 		switch f.Path {
 		case linuxKernel:
-			b.kernel = filepath.Join(s.StoredAt, f.Path)
+			b.kernel = c.blob(f.SHA256)
 		case linuxInitrd:
-			b.initrd = filepath.Join(s.StoredAt, f.Path)
+			b.initrd = c.blob(f.SHA256)
 		}
 	}
 	if b.kernel == "" {
-		return b, fmt.Errorf("symbol set %s has no %s", s.Name, linuxKernel)
+		return b, fmt.Errorf("kernel %s has no %s", s.Name, linuxKernel)
 	}
 	// panic=10 reboots, and so stops the VM, when no pvpanic driver pauses
 	// the guest first.

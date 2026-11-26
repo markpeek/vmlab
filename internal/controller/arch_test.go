@@ -38,14 +38,14 @@ func emulatedController(t *testing.T) (string, *runner.Real, *Controller) {
 	return dir, r, c
 }
 
-func registerKernel(c *Controller, t *testing.T, dir, name string, machines ...byte) (model.SymbolSet, error) {
+func registerKernel(c *Controller, t *testing.T, dir, name string, machines ...byte) (model.Kernel, error) {
 	t.Helper()
 	for i, file := range []string{"kernel", "kernel.debug", "if_test.ko"} {
 		if i < len(machines) {
 			writeTest(t, filepath.Join(dir, name, file), elfHeader(machines[i]))
 		}
 	}
-	return c.registerSymbols(protocol.Request{Name: name, Source: filepath.Join(dir, name), Kind: "bundle"})
+	return c.registerKernel(protocol.Request{Name: name, Source: filepath.Join(dir, name), Kind: "bundle"})
 }
 
 func seedARM64(t *testing.T, c *Controller, dir string) {
@@ -74,8 +74,8 @@ func TestSymbolArchitectureComesFromKernel(t *testing.T) {
 		t.Fatal(e)
 	}
 	for _, name := range []string{"i386", "mixed"} {
-		if exists(filepath.Join(c.Config.StateRoot, "symbol-files", name)) || exists(c.path("symbols", name)) {
-			t.Fatal("left files of a refused symbol set", name)
+		if exists(c.kernelPath(name)) {
+			t.Fatal("kept a refused kernel", name)
 		}
 	}
 }
@@ -99,7 +99,7 @@ func TestTemplateArchitecture(t *testing.T) {
 func TestEmulationNeedsAdministrator(t *testing.T) {
 	dir, _, c := testController(t)
 	seedARM64(t, c, dir)
-	_, e := c.create(protocol.Request{Name: "arm", Template: "arm", Symbols: "arm-debug"})
+	_, e := c.create(protocol.Request{Name: "arm", Template: "arm", Kernel: "arm-debug"})
 	if e == nil || !strings.Contains(e.Error(), "allow_emulation") {
 		t.Fatal(e)
 	}
@@ -116,7 +116,7 @@ func TestBhyveAndEmulatedVMsShareAHost(t *testing.T) {
 	dir, r, c := emulatedController(t)
 	seedARM64(t, c, dir)
 	native := createTest(t, c, "native", false, true)
-	arm, e := c.create(protocol.Request{Name: "arm", Template: "arm", Symbols: "arm-debug", Disposable: true})
+	arm, e := c.create(protocol.Request{Name: "arm", Template: "arm", Kernel: "arm-debug", Disposable: true})
 	if e != nil {
 		t.Fatal(e)
 	}
@@ -170,18 +170,18 @@ func TestEmulatedVMsRefuseFeatures(t *testing.T) {
 		"TPM":           {TPM: "swtpm"},
 		"dump method":   {DumpMethod: model.DumpGuestMemory},
 	} {
-		r.Name, r.Template, r.Symbols = "arm", "arm", "arm-debug"
+		r.Name, r.Template, r.Kernel = "arm", "arm", "arm-debug"
 		if _, e := c.create(r); e == nil || !strings.Contains(e.Error(), want) {
 			t.Fatal(want, e)
 		}
 	}
-	for _, r := range []protocol.Request{{Template: "arm", Symbols: "debug"}, {Template: "base", Symbols: "arm-debug"}} {
+	for _, r := range []protocol.Request{{Template: "arm", Kernel: "debug"}, {Template: "base", Kernel: "arm-debug"}} {
 		r.Name = "mixed"
-		if _, e := c.create(r); e == nil || !strings.Contains(e.Error(), "but symbol set") {
+		if _, e := c.create(r); e == nil || !strings.Contains(e.Error(), "but kernel") {
 			t.Fatal(e)
 		}
 	}
-	v, e := c.create(protocol.Request{Name: "arm", Template: "arm", Symbols: "arm-debug", Disposable: true})
+	v, e := c.create(protocol.Request{Name: "arm", Template: "arm", Kernel: "arm-debug", Disposable: true})
 	if e != nil {
 		t.Fatal(e)
 	}

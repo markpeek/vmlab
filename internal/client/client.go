@@ -66,23 +66,26 @@ func Command() *cobra.Command {
 	root.PersistentFlags().StringVar(&socket, "socket", config.DefaultSocket, "Controller socket")
 	root.PersistentFlags().BoolVar(&jsonOutput, "json", false, "Print complete JSON response")
 	groups := map[string]*cobra.Command{}
-	for _, g := range []string{"host", "template", "symbols", "vm", "run"} {
+	for _, g := range []string{"host", "template", "kernel", "vm", "run"} {
 		cmd := &cobra.Command{Use: g}
 		root.AddCommand(cmd)
 		groups[g] = cmd
 	}
 	groups["vm tpm"] = &cobra.Command{Use: "tpm", Short: "Manage a VM's TPM"}
 	groups["vm"].AddCommand(groups["vm tpm"])
+	groups["vm generation"] = &cobra.Command{Use: "generation", Short: "Manage generations of a VM's build"}
+	groups["vm"].AddCommand(groups["vm generation"])
 	add := func(group, use, operation string, n int) *cobra.Command {
 		r := protocol.Request{Version: protocol.Version, Operation: operation}
 		var size, memory string
 		var cpus, gdb uint16
+		var generation uint32
 		cmd := &cobra.Command{Use: use, Args: cobra.ExactArgs(n)}
 		cmd.RunE = func(cmd *cobra.Command, args []string) error {
 			if n > 0 {
 				r.Name = args[0]
 			}
-			if n > 1 {
+			if n == 2 {
 				r.Source = args[1]
 			}
 			if cmd.Flags().Changed("size") {
@@ -96,6 +99,17 @@ func Command() *cobra.Command {
 			}
 			if cmd.Flags().Changed("gdb-port") {
 				r.GDBPort = &gdb
+			}
+			if cmd.Flags().Changed("generation") {
+				r.Generation = &generation
+			}
+			if operation == "vm_generation_pin" {
+				n, e := strconv.ParseUint(args[1], 10, 32)
+				if e != nil {
+					return fmt.Errorf("invalid generation %q", args[1])
+				}
+				g := uint32(n)
+				r.Source, r.Generation, r.Kernel = "", &g, args[2]
 			}
 			response, e := RPC(cmd.Context(), socket, r)
 			if e != nil {
@@ -121,18 +135,28 @@ func Command() *cobra.Command {
 			f.BoolVar(&r.Confirm, "confirm", false, "Confirm destruction")
 		case "vm_tpm_reset":
 			f.BoolVar(&r.Confirm, "confirm", false, "Confirm discarding a non-disposable VM's TPM identity")
-		case "symbols_register":
-			f.StringVar(&r.Kind, "kind", "host-build", "host-build or bundle")
+		case "kernel_register":
+			f.StringVar(&r.Kind, "kind", "build", "build (a kernel build tree) or bundle")
 			f.StringVar(&r.GuestOS, "guest-os", "freebsd", "Guest operating system: freebsd or linux")
-		case "vm_create", "run_start":
-			f.StringVar(&r.Template, "template", "", "Template name")
-			f.StringVar(&r.Symbols, "symbols", "", "Symbol set")
-			_ = cmd.MarkFlagRequired("template")
-			_ = cmd.MarkFlagRequired("symbols")
+			f.StringArrayVar(&r.ModuleDirs, "modules", nil, "Directory of out-of-tree modules to include")
+		case "vm_create", "run_start", "vm_set_kernel":
+			if operation != "vm_set_kernel" {
+				f.StringVar(&r.Template, "template", "", "Template name")
+				_ = cmd.MarkFlagRequired("template")
+			}
+			f.StringVar(&r.Kernel, "kernel", "", "Named kernel to boot")
+			f.StringVar(&r.Build, "build", "", "Kernel build tree to follow; vm build takes new generations from it")
+			f.StringArrayVar(&r.ModuleDirs, "modules", nil, "With --build: directory of out-of-tree modules to include")
+			f.StringVar(&r.Kind, "kind", "", "With --build: build (default) or bundle")
+			cmd.MarkFlagsOneRequired("kernel", "build")
+			cmd.MarkFlagsMutuallyExclusive("kernel", "build")
+			if operation == "vm_set_kernel" {
+				break
+			}
 			f.StringVar(&r.KernelArgs, "kernel-args", "", "Extra Linux kernel arguments for direct kernel boot")
 			f.StringVar(&r.DumpMethod, "dump-method", "", "Crash capture: dump-disk, guest-memory or kdump (default for the guest and host)")
 			f.StringVar(&r.TPM, "tpm", "", "TPM 2.0 device: swtpm (a software TPM per VM) or none (default: the template's)")
-			f.BoolVar(&r.GuestDebug, "guest-debug", false, "Also install the symbol set's .debug files in the guest's /boot/kernel (FreeBSD), for debugging inside the guest")
+			f.BoolVar(&r.GuestDebug, "guest-debug", false, "Also install the kernel's .debug files in the guest's /boot/kernel (FreeBSD), for debugging inside the guest")
 			if operation == "vm_create" {
 				f.StringVar(&memory, "memory", "", "Guest memory")
 				f.Uint16Var(&cpus, "cpus", 0, "vCPU count")
@@ -142,13 +166,14 @@ func Command() *cobra.Command {
 				f.BoolVar(&r.Disposable, "disposable", false, "Allow cleanup without confirmation")
 			}
 		case "vm_start":
+			f.Uint32Var(&generation, "generation", 0, "Boot this generation of the VM's build, which becomes current")
 			f.BoolVar(&r.Repair, "repair", false, "If the guest's root file system is damaged, repair it with fsck_ffs -y, which can remove damaged files")
 		case "vm_stop":
 			f.BoolVar(&r.Force, "force", false, "Force poweroff")
 		case "vm_logs":
 			f.Uint64Var(&r.Lines, "lines", 200, "Number of lines")
 		case "run_analyze":
-			f.StringArrayVar(&r.Modules, "module", nil, "Kernel module to load symbols for (FreeBSD: with sibling .ko.debug)")
+			f.StringArrayVar(&r.Modules, "module", nil, "Kernel module to load debug information for (FreeBSD: with sibling .ko.debug); the run kernel's out-of-tree modules load without it")
 		}
 		groups[group].AddCommand(cmd)
 		return cmd
@@ -158,9 +183,15 @@ func Command() *cobra.Command {
 	add("template", "import NAME SOURCE", "template_import", 2)
 	add("template", "list", "template_list", 0)
 	add("template", "remove NAME", "template_remove", 1)
-	add("symbols", "register NAME SOURCE", "symbols_register", 2)
-	add("symbols", "list", "symbols_list", 0)
+	add("kernel", "register NAME SOURCE", "kernel_register", 2).Short = "Store a named kernel from a build tree or bundle"
+	add("kernel", "list", "kernel_list", 0).Short = "List named kernels, their size and users"
+	add("kernel", "remove NAME", "kernel_remove", 1).Short = "Remove a named kernel no VM uses"
 	add("vm", "list", "vm_list", 0)
+	add("vm", "build NAME", "vm_build", 1).Short = "Take a generation of the VM's build if it changed; the next start boots it"
+	add("vm", "generations NAME", "vm_generations", 1).Short = "List the generations of a VM's build"
+	add("vm", "set-kernel NAME", "vm_set_kernel", 1).Short = "Switch a stopped VM to another named kernel or build"
+	add("vm generation", "pin NAME GENERATION KERNEL", "vm_generation_pin", 3).Short = "Keep a generation as a named kernel"
+	add("run", "export NAME", "run_export", 1).Short = "Copy the latest run's kernel files into it, for analysis elsewhere"
 	add("vm tpm", "reset NAME", "vm_tpm_reset", 1).Short = "Return a stopped VM's TPM to its manufactured state"
 	for _, verb := range []string{"create", "start", "status", "stats", "stop", "reset", "destroy", "logs"} {
 		add("vm", verb+" NAME", "vm_"+verb, 1)
@@ -284,7 +315,7 @@ func waitCommand(socket *string, jsonOutput *bool) *cobra.Command {
 	var timeout uint32
 	cmd := &cobra.Command{Use: "wait NAME", Short: "Wait until a VM runs and, with --ssh, its guest accepts commands", Args: cobra.ExactArgs(1)}
 	remoteFlags(cmd, &remote, &connectTimeout)
-	cmd.Flags().BoolVar(&ssh, "ssh", false, "Also wait until the guest runs a command over SSH, on the symbol set's kernel release if it has one")
+	cmd.Flags().BoolVar(&ssh, "ssh", false, "Also wait until the guest runs a command over SSH, on the booted kernel's release if it records one")
 	cmd.Flags().Uint32Var(&timeout, "timeout", 300, "Seconds to wait")
 	cmd.RunE = func(cmd *cobra.Command, args []string) error {
 		if ssh {
@@ -304,6 +335,12 @@ func render(w io.Writer, jsonOutput bool, operation string, r protocol.Response)
 	}
 	if operation == "vm_list" && r.OK {
 		return renderVMs(w, r.Data)
+	}
+	if (operation == "kernel_list" || operation == "vm_generations") && r.OK {
+		return renderKernels(w, r.Data, operation == "vm_generations")
+	}
+	if (operation == "kernel_register" || operation == "vm_build" || operation == "vm_generation_pin") && r.OK {
+		return renderKernel(w, r.Message, r.Data)
 	}
 	if operation == "host_doctor" {
 		var d protocol.Doctor
@@ -354,6 +391,93 @@ func architectures(m map[string]string) string {
 	return strings.Join(out, ", ")
 }
 
+// kernelLabel is what a VM boots: a named kernel, or a build's generation.
+func kernelLabel(v model.VM) string {
+	if v.Build != nil {
+		return fmt.Sprintf("%s#%d (build)", v.Name, v.Generation)
+	}
+	return v.Kernel
+}
+
+// kernelUse mirrors the controller's report of a kernel and its users.
+type kernelUse struct {
+	model.Kernel
+	Bytes       uint64   `json:"bytes"`
+	UniqueBytes uint64   `json:"unique_bytes"`
+	VMs         []string `json:"vms"`
+	Runs        int      `json:"runs"`
+	Current     bool     `json:"current"`
+	Booted      bool     `json:"booted"`
+	PinnedAs    []string `json:"pinned_as"`
+}
+
+// renderKernel summarizes one kernel; its file list is for --json.
+func renderKernel(w io.Writer, message string, data json.RawMessage) error {
+	var k model.Kernel
+	if e := json.Unmarshal(data, &k); e != nil {
+		return e
+	}
+	var total uint64
+	for _, f := range k.Files {
+		total += f.Bytes
+	}
+	line := fmt.Sprintf("%s\n%s: %d files, %s, %s new", message, k.Name, len(k.Files), mib(total), mib(k.NewBytes))
+	if n := len(k.Changed); n > 0 {
+		shown := k.Changed[:min(n, 8)]
+		line += "; changed: " + strings.Join(shown, ", ")
+		if n > len(shown) {
+			line += fmt.Sprintf(" and %d more", n-len(shown))
+		}
+	}
+	_, e := fmt.Fprintln(w, line)
+	return e
+}
+
+func mib(n uint64) string { return fmt.Sprintf("%.0fM", float64(n)/(1<<20)) }
+
+// renderKernels prints named kernels, or a VM's generations.
+func renderKernels(w io.Writer, data json.RawMessage, generations bool) error {
+	var list []kernelUse
+	if e := json.Unmarshal(data, &list); e != nil {
+		return e
+	}
+	if len(list) == 0 {
+		_, e := fmt.Fprintln(w, "no kernels")
+		return e
+	}
+	tw := tabwriter.NewWriter(w, 0, 0, 2, ' ', 0)
+	header := "NAME\tGUEST\tARCH\tRELEASE\tFILES\tSIZE\tONLY HERE\tVMS\tRUNS"
+	if generations {
+		header = "GENERATION\tCREATED\tFILES\tCHANGED\tNEW\tSTATE\tRUNS\tPINNED AS"
+	}
+	if _, e := fmt.Fprintln(tw, header); e != nil {
+		return e
+	}
+	for _, k := range list {
+		var e error
+		if generations {
+			state := []string{}
+			if k.Current {
+				state = append(state, "current")
+			}
+			if k.Booted {
+				state = append(state, "booted")
+			}
+			_, e = fmt.Fprintf(tw, "%d\t%s\t%d\t%d\t%s\t%s\t%d\t%s\n", k.Generation, time.Unix(int64(k.CreatedAt), 0).Format(time.DateTime), len(k.Files), len(k.Changed), mib(k.NewBytes), strings.Join(state, ","), k.Runs, strings.Join(k.PinnedAs, ","))
+		} else {
+			release := k.Release
+			if release == "" {
+				release = "-"
+			}
+			_, e = fmt.Fprintf(tw, "%s\t%s\t%s\t%s\t%d\t%s\t%s\t%s\t%d\n", k.Name, k.GuestOS(), k.Arch(), release, len(k.Files), mib(k.Bytes), mib(k.UniqueBytes), strings.Join(k.VMs, ","), k.Runs)
+		}
+		if e != nil {
+			return e
+		}
+	}
+	return tw.Flush()
+}
+
 // renderVMs prints one line per VM; --json gives the complete records.
 func renderVMs(w io.Writer, data json.RawMessage) error {
 	var vms []model.VM
@@ -365,7 +489,7 @@ func renderVMs(w io.Writer, data json.RawMessage) error {
 		return e
 	}
 	tw := tabwriter.NewWriter(w, 0, 0, 2, ' ', 0)
-	if _, e := fmt.Fprintln(tw, "NAME\tPHASE\tPID\tADDRESS\tGUEST\tARCH\tHYPERVISOR\tTEMPLATE\tSYMBOLS"); e != nil {
+	if _, e := fmt.Fprintln(tw, "NAME\tPHASE\tPID\tADDRESS\tGUEST\tARCH\tHYPERVISOR\tTEMPLATE\tKERNEL"); e != nil {
 		return e
 	}
 	for _, v := range vms {
@@ -383,7 +507,7 @@ func renderVMs(w io.Writer, data json.RawMessage) error {
 		if v.PID != nil {
 			pid = strconv.FormatUint(uint64(*v.PID), 10)
 		}
-		if _, e := fmt.Fprintf(tw, "%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\n", v.Name, phase, pid, v.Address, v.GuestOS(), v.Arch(), hypervisor, v.Template, v.Symbols); e != nil {
+		if _, e := fmt.Fprintf(tw, "%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\n", v.Name, phase, pid, v.Address, v.GuestOS(), v.Arch(), hypervisor, v.Template, kernelLabel(v)); e != nil {
 			return e
 		}
 	}

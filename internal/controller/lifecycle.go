@@ -141,10 +141,11 @@ func (c *Controller) helperCommand(program, pidfile, output string, args ...stri
 	return e
 }
 
-func (c *Controller) start(name string) (model.VM, error) { return c.startRepair(name, false) }
+func (c *Controller) start(name string) (model.VM, error) { return c.startWith(name, false, nil) }
 
-// startRepair starts a VM, repairing a damaged root file system if asked.
-func (c *Controller) startRepair(name string, repair bool) (v model.VM, err error) {
+// startWith starts a VM, booting an earlier generation of its build if asked,
+// and repairing a damaged root file system if asked.
+func (c *Controller) startWith(name string, repair bool, generation *uint32) (v model.VM, err error) {
 	v, e := c.status(name)
 	if e != nil {
 		return v, e
@@ -160,6 +161,21 @@ func (c *Controller) startRepair(name string, repair bool) (v model.VM, err erro
 	}
 	if repair && v.Provisioning() != model.ProvisionMount {
 		return v, fmt.Errorf("--repair applies only to VMs prepared by mounting their disk")
+	}
+	if generation != nil {
+		if e = c.selectGeneration(&v, *generation); e != nil {
+			return v, e
+		}
+		if e = c.save(v); e != nil {
+			return v, e
+		}
+	}
+	kernel, e := c.kernelFor(v)
+	if e != nil {
+		return v, e
+	}
+	if e = c.checkKernelFits(v, kernel); e != nil {
+		return v, e
 	}
 	engine := c.engineFor(v)
 	// Establish the group-accessible parent before the private mount directory
@@ -301,6 +317,7 @@ func (c *Controller) startRepair(name string, repair bool) (v model.VM, err erro
 	v.ExitStatus = nil
 	v.ExitReason = ""
 	v.GuestState = ""
+	v.Booted = &model.Boot{Kernel: kernel.Name, Manifest: kernel.ManifestSHA256, Release: kernel.Release}
 	if e = c.save(v); e != nil {
 		return v, e
 	}
@@ -383,6 +400,9 @@ func (c *Controller) destroy(name string, confirm bool) error {
 	if e = c.removeTPM(v); e != nil {
 		return e
 	}
+	if e = os.RemoveAll(c.generationDir(name)); e != nil {
+		return e
+	}
 	if e = os.RemoveAll(c.runtime(name)); e != nil {
 		return e
 	}
@@ -397,7 +417,10 @@ func (c *Controller) destroy(name string, confirm bool) error {
 			return e
 		}
 	}
-	return os.Remove(c.path("vms", name))
+	if e = os.Remove(c.path("vms", name)); e != nil {
+		return e
+	}
+	return c.collectGarbage()
 }
 func (c *Controller) logs(name string, n uint64) (map[string][]string, error) {
 	v, e := c.load(name)

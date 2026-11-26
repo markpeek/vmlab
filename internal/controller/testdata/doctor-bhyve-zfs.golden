@@ -12,6 +12,7 @@ binary:/usr/local/libexec/vmlab-supervise
 binary:/usr/sbin/bhyve
 binary:/usr/sbin/bhyvectl
 firmware
+kernel-store
 kernel:bridge
 kernel:nmdm
 kernel:tuntap

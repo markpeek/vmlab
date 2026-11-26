@@ -34,7 +34,7 @@ func TestSocketPathLimit(t *testing.T) {
 	if e := c.checkSocketPaths(short + "b"); e == nil || !strings.Contains(e.Error(), "shorter VM name or socket_path") {
 		t.Fatal(e)
 	}
-	if _, e := c.create(protocol.Request{Name: short + "b", Template: "base", Symbols: "debug"}); e == nil || !strings.Contains(e.Error(), "bytes long") {
+	if _, e := c.create(protocol.Request{Name: short + "b", Template: "base", Kernel: "debug"}); e == nil || !strings.Contains(e.Error(), "bytes long") {
 		t.Fatal("create accepted a VM whose sockets are too long:", e)
 	}
 }

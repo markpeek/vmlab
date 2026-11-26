@@ -16,8 +16,8 @@ acceptance has passed.
 |---|---|
 | Host doctor, capabilities and default/config validation | configuration, controller and CLI/daemon tests for both hypervisors |
 | Template import/list/removal and confirmations | controller resource and subprocess tests |
-| Symbol registration/listing, hashing and symlink handling | controller and subprocess tests; Linux build trees and bundles |
-| Template/symbol guest OS matching, dump-method and kernel-argument validation | controller tests |
+| Kernel registration, builds and generations, the content store, retention and migration from symbol sets | controller and subprocess tests; Linux build trees and bundles |
+| Template/kernel guest OS and architecture matching, dump-method and kernel-argument validation | controller tests |
 | VM creation, allocation and rollback | controller exact-resource and injected-failure tests |
 | Start/status/stop/reset/destroy and run lifecycle | controller dry-run, restart/PID and subprocess tests |
 | bhyve and QEMU argument arrays | exact-argv tests, including QEMU option escaping |
@@ -108,13 +108,13 @@ local port to the guest's SSH. It verifies:
 - collection of `vmcore.N` and `info.N` with the built-in reader.
 
 The template must contain the vmlab rc.d hook (`guest/freebsd/README.md`).
-The symbols are a directory with `kernel` and `kernel.debug`.
+The kernel is a directory with `kernel` and `kernel.debug`.
 `VMLAB_QEMU_KEEP_CORE=PATH` keeps the core, for example to check it with
 `kgdb` on a FreeBSD host.
 
 ```sh
 VMLAB_QEMU_FREEBSD_IMAGE=/path/freebsd-seed.raw \
-VMLAB_QEMU_FREEBSD_SYMBOLS=/path/generic make test-qemu-freebsd
+VMLAB_QEMU_FREEBSD_KERNEL=/path/generic make test-qemu-freebsd
 ```
 
 ## Native acceptance
@@ -144,7 +144,7 @@ following variables explicitly:
 sudo env VMLAB_ENABLE=1 \
   VMLAB_TEST_ZFS_ROOT=tank/vmlab-test \
   VMLAB_TEST_IMAGE=/approved/base.raw \
-  VMLAB_TEST_SYMBOLS=/approved/matching-kernel \
+  VMLAB_TEST_KERNEL=/approved/matching-kernel \
   VMLAB_TEST_IDENTITY=/path/to/private-key \
   VMLAB_TEST_PUBLIC_KEY=/path/to/private-key.pub \
   make test-lab
@@ -160,7 +160,7 @@ sudo env VMLAB_ENABLE=1 \
   VMLAB_TEST_STORAGE_BACKEND=file \
   VMLAB_TEST_STORAGE_ROOT=/var/tmp/vmlab-test \
   VMLAB_TEST_IMAGE=/approved/cloud.raw \
-  VMLAB_TEST_SYMBOLS=/approved/linux-build \
+  VMLAB_TEST_KERNEL=/approved/linux-build \
   VMLAB_TEST_IDENTITY=/path/to/private-key \
   VMLAB_TEST_PUBLIC_KEY=/path/to/private-key.pub \
   make test-lab
@@ -177,7 +177,7 @@ doctor to pass, and verifies boot, live counters, SSH/SCP, 9P, serial forwarding
 reset, stop/start and cleanup.
 Failures retain the VM and all evidence for inspection; do not automatically
 rerun or delete evidence. Logs and artifacts remain in the printed `/tmp/vmlab-native-*`
-directory. The fixture symbol registration remains there for inspection.
+directory. The fixture kernel registration remains there for inspection.
 
 Add `VMLAB_PANIC=1` only to explicitly select an intentional guest panic,
 completed dump, collection and analysis. Ordinary acceptance never panics a

@@ -95,11 +95,11 @@ func TestNativeQEMULinuxPanic(t *testing.T) {
 	}
 	writeTest(t, filepath.Join(dir, "k/bzImage"), string(kernel))
 	writeTest(t, filepath.Join(dir, "k/vmlinux"), "not a real vmlinux")
-	if _, e = c.registerSymbols(protocol.Request{Name: "deb", Source: filepath.Join(dir, "k"), Kind: "bundle", GuestOS: model.Linux}); e != nil {
+	if _, e = c.registerKernel(protocol.Request{Name: "deb", Source: filepath.Join(dir, "k"), Kind: "bundle", GuestOS: model.Linux}); e != nil {
 		t.Fatal(e)
 	}
 	// panic=0 keeps the panicked kernel running so its memory can be dumped.
-	r := c.Handle(context.Background(), protocol.Request{Version: protocol.Version, Operation: "run_start", Name: "smoke", Template: "debian", Symbols: "deb", KernelArgs: "panic=0"})
+	r := c.Handle(context.Background(), protocol.Request{Version: protocol.Version, Operation: "run_start", Name: "smoke", Template: "debian", Kernel: "deb", KernelArgs: "panic=0"})
 	if !r.OK {
 		b, _ := os.ReadFile(filepath.Join(c.runtime("smoke"), "hypervisor.log"))
 		t.Fatal(r.Message, string(b))
@@ -172,12 +172,12 @@ func tailText(s string) string {
 //     collected without savecore.
 //
 //     VMLAB_QEMU_FREEBSD_IMAGE=/path/freebsd-seed.raw \
-//     VMLAB_QEMU_FREEBSD_SYMBOLS=/path/dir-with-kernel-and-kernel.debug \
+//     VMLAB_QEMU_FREEBSD_KERNEL=/path/dir-with-kernel-and-kernel.debug \
 //     make test-qemu-freebsd
 func TestNativeQEMUFreeBSDGuest(t *testing.T) {
-	image, symbols := os.Getenv("VMLAB_QEMU_FREEBSD_IMAGE"), os.Getenv("VMLAB_QEMU_FREEBSD_SYMBOLS")
+	image, symbols := os.Getenv("VMLAB_QEMU_FREEBSD_IMAGE"), os.Getenv("VMLAB_QEMU_FREEBSD_KERNEL")
 	if image == "" || symbols == "" {
-		t.Skip("set VMLAB_QEMU_FREEBSD_IMAGE and VMLAB_QEMU_FREEBSD_SYMBOLS")
+		t.Skip("set VMLAB_QEMU_FREEBSD_IMAGE and VMLAB_QEMU_FREEBSD_KERNEL")
 	}
 	if f, e := os.OpenFile("/dev/kvm", os.O_RDWR, 0); e != nil {
 		t.Skip("/dev/kvm is not accessible:", e)
@@ -220,7 +220,7 @@ func TestNativeQEMUFreeBSDGuest(t *testing.T) {
 	if _, e = c.importTemplate(protocol.Request{Name: "bsd", Source: image}); e != nil {
 		t.Fatal(e)
 	}
-	if _, e = c.registerSymbols(protocol.Request{Name: "generic", Source: symbols, Kind: "bundle"}); e != nil {
+	if _, e = c.registerKernel(protocol.Request{Name: "generic", Source: symbols, Kind: "bundle"}); e != nil {
 		t.Fatal(e)
 	}
 	ssh := func(args ...string) ([]byte, error) {
@@ -241,7 +241,7 @@ func TestNativeQEMUFreeBSDGuest(t *testing.T) {
 		b, _ := os.ReadFile(filepath.Join(c.runtime("bsd"), "serial.log"))
 		return string(b)
 	}
-	if r := c.Handle(context.Background(), protocol.Request{Version: protocol.Version, Operation: "run_start", Name: "bsd", Template: "bsd", Symbols: "generic"}); !r.OK {
+	if r := c.Handle(context.Background(), protocol.Request{Version: protocol.Version, Operation: "run_start", Name: "bsd", Template: "bsd", Kernel: "generic"}); !r.OK {
 		t.Fatal(r.Message)
 	}
 	waitSSH()

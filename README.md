@@ -147,8 +147,8 @@ client; configure only its matching public-key path in `ssh_authorized_key`.
 
 ```sh
 vmlab template import freebsd-base /approved/base.raw
-vmlab symbols register driver-debug /approved/kernel-build --kind host-build
-vmlab run start repro-1 --template freebsd-base --symbols driver-debug
+vmlab kernel register driver-debug /approved/kernel-build --kind build
+vmlab run start repro-1 --template freebsd-base --kernel driver-debug
 export VMLAB_IDENTITY=/path/to/private-key
 vmlab vm wait repro-1 --ssh
 vmlab vm ssh repro-1 -- uname -a
@@ -162,8 +162,8 @@ Linux guests use a cloud-init image and a kernel build tree:
 ```sh
 vmlab template import debian /approved/debian-generic.raw \
   --guest-os linux --root-device /dev/vda1
-vmlab symbols register linux-debug /approved/linux --guest-os linux --kind host-build
-vmlab run start repro-2 --template debian --symbols linux-debug
+vmlab kernel register linux-debug /approved/linux --guest-os linux --kind build
+vmlab run start repro-2 --template debian --kernel linux-debug
 ```
 
 Ctrl-] detaches from the console; logging continues. SSH/SCP helpers disable
@@ -175,7 +175,7 @@ After a crash, use `run collect`, then `run analyze` with optional
 `--module /approved/driver.ko`. Collection follows the VM's dump method: a
 FreeBSD dump disk (snapshot or raw copy, extract, verify, then clear the dump
 header), a QEMU guest-memory dump of a panicked Linux guest, or a Linux kdump
-vmcore copied from the dump disk. Analysis uses the recorded symbol manifest,
+vmcore copied from the dump disk. Analysis uses the recorded kernel manifest,
 runs kgdb (FreeBSD guests) or crash (Linux guests), and snapshots modules into
 its artifacts. If the analyzer is not installed, the collected run is left
 ready for offline analysis.

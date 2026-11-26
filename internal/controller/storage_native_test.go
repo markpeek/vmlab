@@ -82,10 +82,10 @@ func TestNativeFileStorage(t *testing.T) {
 	symbols := filepath.Join(dir, "native-symbols")
 	writeTest(t, filepath.Join(symbols, "kernel"), "native test kernel")
 	writeTest(t, filepath.Join(symbols, "kernel.debug"), "native test symbols")
-	if _, err = c.registerSymbols(protocol.Request{Name: "native-symbols", Source: symbols, Kind: "bundle"}); err != nil {
+	if _, err = c.registerKernel(protocol.Request{Name: "native-symbols", Source: symbols, Kind: "bundle"}); err != nil {
 		t.Fatal(err)
 	}
-	v, err := c.create(protocol.Request{Name: "native-file", Template: "native-base", Symbols: "native-symbols", Disposable: true})
+	v, err := c.create(protocol.Request{Name: "native-file", Template: "native-base", Kernel: "native-symbols", Disposable: true})
 	if err != nil {
 		t.Fatal(err)
 	}

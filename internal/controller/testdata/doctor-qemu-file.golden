@@ -13,6 +13,7 @@ device:/dev/net/tun
 file-storage
 firmware
 firmware-vars
+kernel-store
 kernel:bridge
 passthrough:0000:03:00.0
 qemu-version

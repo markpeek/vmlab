@@ -5,7 +5,7 @@ set -eu
 COMMAND=deploy
 VM=panic-open-lab
 TEMPLATE=freebsd-15-ufs
-SYMBOLS=generic-15
+KERNEL=generic-15
 KERNBUILDDIR=/usr/obj/usr/src/amd64.amd64/sys/GENERIC
 IDENTITY=${HOME}/.ssh/vmlab
 STAGE_ROOT=/var/tmp/vmlab-imports/device-driver
@@ -32,7 +32,7 @@ Options:
   --yes                Skip the destructive confirmation for demo.
   --name NAME          VM name (default: panic-open-lab).
   --template NAME      Template name (default: freebsd-15-ufs).
-  --symbols NAME       Symbol-set name (default: generic-15).
+  --kernel NAME       Kernel name (default: generic-15).
   --kernel-build DIR   Matching kernel build directory.
   --identity FILE      SSH private key.
   --stage-root DIR     Allowed import directory for module/debug pairs.
@@ -103,7 +103,7 @@ write_receipt()
 		printf '%s\n' "${BUILD_ID}"
 		printf '%s\n' "${STAGED_MODULE}"
 		printf '%s\n' "${TEMPLATE}"
-		printf '%s\n' "${SYMBOLS}"
+		printf '%s\n' "${KERNEL}"
 		printf '%s\n' "${DEBUGGER_ON_PANIC}"
 		printf '%s\n' "${ACTIVE_GDB_PORT}"
 	} > "${RECEIPT}"
@@ -117,15 +117,15 @@ load_receipt()
 	BUILD_ID=$(sed -n '1p' "${RECEIPT}")
 	STAGED_MODULE=$(sed -n '2p' "${RECEIPT}")
 	DEPLOYED_TEMPLATE=$(sed -n '3p' "${RECEIPT}")
-	DEPLOYED_SYMBOLS=$(sed -n '4p' "${RECEIPT}")
+	DEPLOYED_KERNEL=$(sed -n '4p' "${RECEIPT}")
 	DEBUGGER_ON_PANIC=$(sed -n '5p' "${RECEIPT}")
 	ACTIVE_GDB_PORT=$(sed -n '6p' "${RECEIPT}")
 	[ -n "${BUILD_ID}" ] && [ -s "${STAGED_MODULE}" ] || \
 	    fail "deployment receipt is incomplete or its module is missing"
 	[ "${DEPLOYED_TEMPLATE}" = "${TEMPLATE}" ] || \
 	    fail "receipt uses template ${DEPLOYED_TEMPLATE}, not ${TEMPLATE}"
-	[ "${DEPLOYED_SYMBOLS}" = "${SYMBOLS}" ] || \
-	    fail "receipt uses symbols ${DEPLOYED_SYMBOLS}, not ${SYMBOLS}"
+	[ "${DEPLOYED_KERNEL}" = "${KERNEL}" ] || \
+	    fail "receipt uses kernel ${DEPLOYED_KERNEL}, not ${KERNEL}"
 }
 
 ensure_vm()
@@ -133,12 +133,12 @@ ensure_vm()
 	if status=$(vmlab --json run status "${VM}" 2>/dev/null); then
 		phase=$(printf '%s\n' "${status}" | json_string phase)
 		actual_template=$(printf '%s\n' "${status}" | json_string template)
-		actual_symbols=$(printf '%s\n' "${status}" | json_string symbols)
+		actual_kernel=$(printf '%s\n' "${status}" | json_string kernel)
 		actual_gdb_port=$(printf '%s\n' "${status}" | json_number gdb_port)
 		[ "${actual_template}" = "${TEMPLATE}" ] || \
 		    fail "existing VM uses template ${actual_template}, not ${TEMPLATE}"
-		[ "${actual_symbols}" = "${SYMBOLS}" ] || \
-		    fail "existing VM uses symbols ${actual_symbols}, not ${SYMBOLS}"
+		[ "${actual_kernel}" = "${KERNEL}" ] || \
+		    fail "existing VM uses kernel ${actual_kernel}, not ${KERNEL}"
 		if [ -n "${GDB_PORT}" ] && [ "${actual_gdb_port}" != "${GDB_PORT}" ]; then
 			fail "existing VM does not use requested GDB port ${GDB_PORT}"
 		fi
@@ -152,14 +152,14 @@ ensure_vm()
 	else
 		if [ -n "${GDB_PORT}" ]; then
 			vmlab vm create "${VM}" --template "${TEMPLATE}" \
-			    --symbols "${SYMBOLS}" --disposable \
+			    --kernel "${KERNEL}" --disposable \
 			    --gdb-port "${GDB_PORT}" >/dev/null || \
 			    fail "could not create VM"
 			vmlab vm start "${VM}" >/dev/null || fail "could not start VM"
 			ACTIVE_GDB_PORT=${GDB_PORT}
 		else
 			vmlab run start "${VM}" --template "${TEMPLATE}" \
-			    --symbols "${SYMBOLS}" >/dev/null || fail "could not create VM"
+			    --kernel "${KERNEL}" >/dev/null || fail "could not create VM"
 			ACTIVE_GDB_PORT=
 		fi
 	fi
@@ -303,7 +303,7 @@ recover_driver()
 	vmlab vm start "${VM}" >/dev/null || fail "VM restart failed"
 	wait_for_ssh || fail "rebooted guest did not become reachable"
 
-	echo "Analyzing with the matching module symbols..."
+	echo "Analyzing with the the module's debug information..."
 	analysis=$(vmlab --json run analyze "${VM}" \
 	    --module "${STAGED_MODULE}") || fail "kgdb analysis failed"
 	REPORT=$(printf '%s\n' "${analysis}" | json_string data)
@@ -353,7 +353,7 @@ while [ "$#" -gt 0 ]; do
 	--yes) ASSUME_YES=true ;;
 	--name) shift; [ "$#" -gt 0 ] || fail "--name needs a value"; VM=$1 ;;
 	--template) shift; [ "$#" -gt 0 ] || fail "--template needs a value"; TEMPLATE=$1 ;;
-	--symbols) shift; [ "$#" -gt 0 ] || fail "--symbols needs a value"; SYMBOLS=$1 ;;
+	--kernel) shift; [ "$#" -gt 0 ] || fail "--kernel needs a value"; KERNEL=$1 ;;
 	--kernel-build) shift; [ "$#" -gt 0 ] || fail "--kernel-build needs a value"; KERNBUILDDIR=$1 ;;
 	--identity) shift; [ "$#" -gt 0 ] || fail "--identity needs a value"; IDENTITY=$1 ;;
 	--stage-root) shift; [ "$#" -gt 0 ] || fail "--stage-root needs a value"; STAGE_ROOT=$1 ;;

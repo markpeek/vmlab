@@ -10,7 +10,7 @@ vmlab prepares FreeBSD guests in one of two ways.
 - **Seed** (Linux host with QEMU). The controller cannot write UFS from
   Linux, so it attaches two FAT disks. The seed disk (label `CIDATA`) holds
   the rc.conf block, sshd settings and public key. The payload disk (label
-  `VMLABPAYLD`) holds `boot/kernel/kernel`, the symbol set's `.ko` files and a
+  `VMLABPAYLD`) holds `boot/kernel/kernel`, the kernel's `.ko` files and a
   `MANIFEST`. The template must contain the `vmlab` rc.d hook from this
   directory.
 
@@ -47,4 +47,4 @@ The dump disk is always the second virtio disk (`vtbd1`). On a Linux host,
 vmlab reads FreeBSD kernel dumps from it with a built-in savecore-compatible
 reader. kgdb analysis needs a FreeBSD `kgdb` binary configured as `kgdb` in
 `vmlab.toml`. Without one, `run analyze` leaves the collected `vmcore.N`,
-`info.N` and symbol manifest in place for offline analysis.
+`info.N` and kernel manifest in place for offline analysis.

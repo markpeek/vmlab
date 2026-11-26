@@ -68,13 +68,13 @@ func TestGoldenLifecycles(t *testing.T) {
 		seed  func(*testing.T, *Controller, string)
 		vm    protocol.Request
 	}{
-		{"bhyve-zfs-freebsd", testController, seed, protocol.Request{Template: "base", Symbols: "debug", GDBPort: &port, TPM: "swtpm"}},
-		{"bhyve-file-freebsd", goldenFileController, seed, protocol.Request{Template: "base", Symbols: "debug"}},
-		{"bhyve-zfs-linux", testController, seedLinux, protocol.Request{Template: "debian", Symbols: "linux-debug", Share9P: true}},
-		{"qemu-zfs-linux", qemuZFS, seedLinux, protocol.Request{Template: "debian", Symbols: "linux-debug", Share9P: true, GDBPort: &port, TPM: "swtpm"}},
-		{"qemu-file-linux-kdump", qemuFile, seedLinux, protocol.Request{Template: "debian", Symbols: "linux-debug", DumpMethod: model.DumpKdump, KernelArgs: "nokaslr"}},
-		{"emulated-zfs-arm64", emulatedController, seedARM64, protocol.Request{Template: "arm", Symbols: "arm-debug", GDBPort: &port}},
-		{"qemu-zfs-freebsd", qemuZFS, seed, protocol.Request{Template: "base", Symbols: "debug"}},
+		{"bhyve-zfs-freebsd", testController, seed, protocol.Request{Template: "base", Kernel: "debug", GDBPort: &port, TPM: "swtpm"}},
+		{"bhyve-file-freebsd", goldenFileController, seed, protocol.Request{Template: "base", Kernel: "debug"}},
+		{"bhyve-zfs-linux", testController, seedLinux, protocol.Request{Template: "debian", Kernel: "linux-debug", Share9P: true}},
+		{"qemu-zfs-linux", qemuZFS, seedLinux, protocol.Request{Template: "debian", Kernel: "linux-debug", Share9P: true, GDBPort: &port, TPM: "swtpm"}},
+		{"qemu-file-linux-kdump", qemuFile, seedLinux, protocol.Request{Template: "debian", Kernel: "linux-debug", DumpMethod: model.DumpKdump, KernelArgs: "nokaslr"}},
+		{"emulated-zfs-arm64", emulatedController, seedARM64, protocol.Request{Template: "arm", Kernel: "arm-debug", GDBPort: &port}},
+		{"qemu-zfs-freebsd", qemuZFS, seed, protocol.Request{Template: "base", Kernel: "debug"}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			dir, r, c := tc.setup(t)

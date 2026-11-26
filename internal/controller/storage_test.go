@@ -99,7 +99,7 @@ func TestFileStorageRollbackAndConfinement(t *testing.T) {
 		if err := os.Mkdir(c.path("vms", "broken"), 0700); err != nil {
 			t.Fatal(err)
 		}
-		if _, err := c.create(protocol.Request{Name: "broken", Template: "base", Symbols: "debug", Share9P: true}); err == nil {
+		if _, err := c.create(protocol.Request{Name: "broken", Template: "base", Kernel: "debug", Share9P: true}); err == nil {
 			t.Fatal("expected state publication failure")
 		}
 		if exists(c.filePath("vms", "broken")) || exists(c.share("broken")) {
@@ -595,7 +595,7 @@ func TestFileStorageKeepsUnregisteredImages(t *testing.T) {
 			writeTest(t, path, "preexisting data")
 			var err error
 			if kind == "vm" {
-				_, err = c.create(protocol.Request{Name: "orphan", Template: "base", Symbols: "debug"})
+				_, err = c.create(protocol.Request{Name: "orphan", Template: "base", Kernel: "debug"})
 			} else {
 				_, err = c.importTemplate(protocol.Request{Name: "orphan", Source: filepath.Join(dir, "base.raw")})
 			}

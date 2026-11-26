@@ -63,13 +63,13 @@ func seed(t *testing.T, c *Controller, dir string) {
 	}
 	writeTest(t, filepath.Join(dir, "symbols/kernel"), "kernel")
 	writeTest(t, filepath.Join(dir, "symbols/kernel.debug"), "debug")
-	if _, e := c.registerSymbols(protocol.Request{Name: "debug", Source: filepath.Join(dir, "symbols"), Kind: "bundle"}); e != nil {
+	if _, e := c.registerKernel(protocol.Request{Name: "debug", Source: filepath.Join(dir, "symbols"), Kind: "bundle"}); e != nil {
 		t.Fatal(e)
 	}
 }
 func createTest(t *testing.T, c *Controller, name string, share, disposable bool) model.VM {
 	t.Helper()
-	v, e := c.create(protocol.Request{Name: name, Template: "base", Symbols: "debug", Share9P: share, Disposable: disposable})
+	v, e := c.create(protocol.Request{Name: name, Template: "base", Kernel: "debug", Share9P: share, Disposable: disposable})
 	if e != nil {
 		t.Fatal(e)
 	}
@@ -119,7 +119,7 @@ func TestNinePShareIsConfinedToVMState(t *testing.T) {
 func TestRejectsPassthroughOutsideAllowlist(t *testing.T) {
 	dir, _, c := testController(t)
 	seed(t, c, dir)
-	if _, e := c.create(protocol.Request{Name: "case", Template: "base", Symbols: "debug", Passthrough: []string{"0/1/0"}}); e == nil {
+	if _, e := c.create(protocol.Request{Name: "case", Template: "base", Kernel: "debug", Passthrough: []string{"0/1/0"}}); e == nil {
 		t.Fatal("accepted passthrough")
 	}
 }
@@ -149,7 +149,7 @@ func TestBhyveDebugServerIsLoopbackOnly(t *testing.T) {
 	dir, _, c := testController(t)
 	seed(t, c, dir)
 	port := uint16(2345)
-	v, e := c.create(protocol.Request{Name: "debugger", Template: "base", Symbols: "debug", GDBPort: &port})
+	v, e := c.create(protocol.Request{Name: "debugger", Template: "base", Kernel: "debug", GDBPort: &port})
 	if e != nil {
 		t.Fatal(e)
 	}
@@ -158,7 +158,7 @@ func TestBhyveDebugServerIsLoopbackOnly(t *testing.T) {
 		t.Fatal(args)
 	}
 	port = 22
-	if _, e = c.create(protocol.Request{Name: "bad", Template: "base", Symbols: "debug", GDBPort: &port}); e == nil {
+	if _, e = c.create(protocol.Request{Name: "bad", Template: "base", Kernel: "debug", GDBPort: &port}); e == nil {
 		t.Fatal("accepted privileged GDB port")
 	}
 }
@@ -166,8 +166,8 @@ func TestMountedGuestGetsKernelNetworkAndDumpSettings(t *testing.T) {
 	dir, _, c := testController(t)
 	seed(t, c, dir)
 	v := createTest(t, c, "prepared", false, true)
-	var symbols model.SymbolSet
-	if e := store.Read(c.path("symbols", "debug"), &symbols); e != nil {
+	symbols, e := c.namedKernel("debug")
+	if e != nil {
 		t.Fatal(e)
 	}
 	root := filepath.Join(dir, "guest")
@@ -217,7 +217,7 @@ func TestSymbolImportSymlinks(t *testing.T) {
 	if e := os.Symlink("kernel", filepath.Join(source, "alias.ko")); e != nil {
 		t.Fatal(e)
 	}
-	if _, e := c.registerSymbols(protocol.Request{Name: "unsafe", Source: source, Kind: "bundle"}); e == nil {
+	if _, e := c.registerKernel(protocol.Request{Name: "unsafe", Source: source, Kind: "bundle"}); e == nil {
 		t.Fatal("accepted symbol symlink")
 	}
 	if e := os.Remove(filepath.Join(source, "alias.ko")); e != nil {
@@ -226,7 +226,7 @@ func TestSymbolImportSymlinks(t *testing.T) {
 	if e := os.Symlink(source, filepath.Join(source, "machine")); e != nil {
 		t.Fatal(e)
 	}
-	s, e := c.registerSymbols(protocol.Request{Name: "compat", Source: source, Kind: "host-build"})
+	s, e := c.registerKernel(protocol.Request{Name: "compat", Source: source, Kind: "build"})
 	if e != nil || len(s.Files) != 2 {
 		t.Fatal(s, e)
 	}
@@ -341,7 +341,7 @@ func TestImportConfinement(t *testing.T) {
 func TestDryRunLifecycle(t *testing.T) {
 	dir, r, c := testController(t)
 	seed(t, c, dir)
-	response := c.Handle(context.Background(), protocol.Request{Version: protocol.Version, Operation: "run_start", Name: "case", Template: "base", Symbols: "debug"})
+	response := c.Handle(context.Background(), protocol.Request{Version: protocol.Version, Operation: "run_start", Name: "case", Template: "base", Kernel: "debug"})
 	if !response.OK {
 		t.Fatal(response.Message)
 	}
@@ -484,7 +484,7 @@ func TestCreateRollback(t *testing.T) {
 	seed(t, c, dir)
 	r := &failingRunner{fail: "clone"}
 	c.Runner = r
-	if _, e := c.create(protocol.Request{Name: "failed", Template: "base", Symbols: "debug"}); e == nil {
+	if _, e := c.create(protocol.Request{Name: "failed", Template: "base", Kernel: "debug"}); e == nil {
 		t.Fatal("failure ignored")
 	}
 	if exists(c.path("vms", "failed")) {
@@ -663,11 +663,12 @@ func TestAnalyzeRejectsEscapingSymbolName(t *testing.T) {
 	if e := store.Write(filepath.Join(run, "collection.json"), collectionRecord{Record: model.NewRecord(), SavecoreOK: true, Verified: true, ClearOK: true}); e != nil {
 		t.Fatal(e)
 	}
-	if e := store.Write(filepath.Join(run, "symbols.json"), model.SymbolSet{Record: model.NewRecord(), Name: "../../../elsewhere", StoredAt: filepath.Join(c.Config.StateRoot, "symbol-files", "../../../elsewhere")}); e != nil {
+	forged := model.Kernel{Record: model.NewRecord(), Name: "forged", Files: []model.KernelFile{{Path: "../../../elsewhere/kernel.debug", SHA256: strings.Repeat("a", 64)}}}
+	if e := store.Write(filepath.Join(run, "kernel.json"), forged); e != nil {
 		t.Fatal(e)
 	}
-	if _, e := c.analyze(v.Name, nil); e == nil || !strings.Contains(e.Error(), "invalid name") {
-		t.Fatal("accepted escaping symbol name", e)
+	if _, e := c.analyze(v.Name, nil); e == nil || !strings.Contains(e.Error(), "unsafe kernel file") {
+		t.Fatal("accepted an escaping kernel path", e)
 	}
 }
 func TestLatestRunIgnoresOtherVMsAndOrdersNumerically(t *testing.T) {
@@ -803,7 +804,7 @@ func TestCreateRejectsDeviceAndPortClashes(t *testing.T) {
 	c.Config.AllowedPassthrough = []string{"0/1/0", "0/2/0"}
 	port := uint16(2345)
 	request := func(name string, pci []string, gdb *uint16) protocol.Request {
-		return protocol.Request{Name: name, Template: "base", Symbols: "debug", Passthrough: pci, GDBPort: gdb}
+		return protocol.Request{Name: name, Template: "base", Kernel: "debug", Passthrough: pci, GDBPort: gdb}
 	}
 	if _, e := c.create(request("first", []string{"0/1/0"}, &port)); e != nil {
 		t.Fatal(e)
@@ -843,7 +844,7 @@ func TestCreateKeepsLeftoverDataset(t *testing.T) {
 			c.Runner = r
 			var e error
 			if operation == "vm" {
-				_, e = c.create(protocol.Request{Name: "orphan", Template: "base", Symbols: "debug"})
+				_, e = c.create(protocol.Request{Name: "orphan", Template: "base", Kernel: "debug"})
 			} else {
 				_, e = c.importTemplate(protocol.Request{Name: "orphan", Source: filepath.Join(dir, "base.raw")})
 			}
@@ -912,11 +913,11 @@ func TestCreateSkipsHostTaps(t *testing.T) {
 	seed(t, c, dir)
 	c.Config.DryRun = false
 	c.Runner = &hostNetwork{interfaces: []string{"igc0", "bridge99", "tap0", "tap2"}}
-	first, e := c.create(protocol.Request{Name: "first", Template: "base", Symbols: "debug"})
+	first, e := c.create(protocol.Request{Name: "first", Template: "base", Kernel: "debug"})
 	if e != nil || first.Tap != "tap1" || first.Address != "192.0.2.11" {
 		t.Fatal(first.Tap, first.Address, e)
 	}
-	second, e := c.create(protocol.Request{Name: "second", Template: "base", Symbols: "debug"})
+	second, e := c.create(protocol.Request{Name: "second", Template: "base", Kernel: "debug"})
 	if e != nil || second.Tap != "tap3" {
 		t.Fatal(second.Tap, e)
 	}
@@ -1033,4 +1034,20 @@ func TestListReportsLivePhaseOfEveryVM(t *testing.T) {
 	if vms[1].Name != "case-two" || vms[1].Phase != model.Running || vms[1].PID == nil || *vms[1].PID != 42 {
 		t.Fatalf("%+v", vms[1])
 	}
+}
+
+// kernelBlob is where the store keeps a file of a named kernel.
+func kernelBlob(t *testing.T, c *Controller, kernel, path string) string {
+	t.Helper()
+	k, e := c.namedKernel(kernel)
+	if e != nil {
+		t.Fatal(e)
+	}
+	for _, f := range k.Files {
+		if f.Path == path {
+			return c.blob(f.SHA256)
+		}
+	}
+	t.Fatal("no", path, "in", kernel)
+	return ""
 }

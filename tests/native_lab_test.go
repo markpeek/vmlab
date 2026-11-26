@@ -74,7 +74,7 @@ func TestNativeLab(t *testing.T) {
 		t.Fatal("native acceptance requires a host without existing VMs")
 	}
 	image := os.Getenv("VMLAB_TEST_IMAGE")
-	symbols := os.Getenv("VMLAB_TEST_SYMBOLS")
+	symbols := os.Getenv("VMLAB_TEST_KERNEL")
 	identity := os.Getenv("VMLAB_TEST_IDENTITY")
 	pub := os.Getenv("VMLAB_TEST_PUBLIC_KEY")
 	for _, p := range []string{image, symbols, identity, pub} {
@@ -194,19 +194,19 @@ func TestNativeLab(t *testing.T) {
 	}
 	analyzer := map[string]string{model.FreeBSD: "kgdb", model.Linux: "crash"}[guestOS]
 	canAnalyze := slices.Contains(health.Capabilities.Analyzers, analyzer)
-	t.Log("host doctor passed; importing template and symbols")
+	t.Log("host doctor passed; importing template and kernel")
 	importArgs := []string{"template", "import", "acceptance-base", image, "--guest-os", guestOS}
 	if rootDevice != "" {
 		importArgs = append(importArgs, "--root-device", rootDevice)
 	}
 	must(importArgs...)
-	kind := os.Getenv("VMLAB_TEST_SYMBOLS_KIND")
+	kind := os.Getenv("VMLAB_TEST_KERNEL_KIND")
 	if kind == "" {
-		kind = "host-build"
+		kind = "build"
 	}
-	must("symbols", "register", "acceptance-debug", symbols, "--kind", kind, "--guest-os", guestOS)
+	must("kernel", "register", "acceptance-debug", symbols, "--kind", kind, "--guest-os", guestOS)
 	name := "go-acceptance"
-	must("vm", "create", name, "--template", "acceptance-base", "--symbols", "acceptance-debug", "--disposable", "--share-9p")
+	must("vm", "create", name, "--template", "acceptance-base", "--kernel", "acceptance-debug", "--disposable", "--share-9p")
 	must("vm", "start", name)
 	t.Log("guest started; waiting for SSH")
 	remote := func(args ...string) ([]byte, error) {

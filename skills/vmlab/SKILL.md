@@ -24,17 +24,17 @@ the same on every host and guest.
    - `gdb_stub`: whether `--gdb-port` can expose a loopback GDB stub;
    - `tpm`: the TPM types VMs can have (`["swtpm"]`, or empty);
    - `architectures`: guest architectures and how they run, such as
-     `{"amd64": "hardware", "arm64": "emulated"}`. A template and symbol set
+     `{"amd64": "hardware", "arm64": "emulated"}`. A template and kernel
      must share one (`arch`, absent means `amd64`).
 
    Plan with them; do not discover limits by trial.
-2. Inspect `template list`, `symbols list` and `vm list` (existing VMs and
+2. Inspect `template list`, `kernel list` and `vm list` (existing VMs and
    their phases). Each record has a `guest_os`
-   (absent means `freebsd`). A template and symbol set must have the same
+   (absent means `freebsd`). A template and kernel must have the same
    guest OS. Register missing inputs only from an administrator-approved
    import root.
-3. Start a disposable run with `run start NAME --template TEMPLATE --symbols
-   SYMBOLS`. Add `--dump-method` only to override the default listed in
+3. Start a disposable run with `run start NAME --template TEMPLATE --kernel
+   KERNEL`, or `--build DIR` to follow a kernel build tree. Add `--dump-method` only to override the default listed in
    [hosts.md](references/hosts.md). Add `--kernel-args` only for Linux guests.
 4. Poll `run status NAME`. Use `vm logs NAME` for bounded serial, hypervisor
    and broker output; do not attach an interactive console merely to poll
@@ -68,7 +68,7 @@ the same on every host and guest.
    - the faulting thread;
    - the first useful stack frames;
    - the driver or module involved;
-   - the symbol-manifest hash;
+   - the kernel manifest hash and `booted` kernel;
    - `conclusive` from `analysis.json`.
 10. Use `run clean NAME` only after the artifacts are verified or the user says
     they are no longer needed.
@@ -105,6 +105,9 @@ reasons. When diagnosing a panic, read
   reason to improvise a privileged repair.
 - Never destroy a non-disposable VM, or `vm tpm reset` it, without explicit
   user approval.
+- To test a kernel change, run `vm build` on the user's VM and restart it. Don't
+  register a kernel or create a VM per build, and don't `kernel remove` or
+  `vm set-kernel` without the user's approval.
 - Guests can install packages only when `host doctor` reports a passing
   `guest-proxy` check; their SSH sessions then have the proxy variables, and
   apt, dnf and pkg are already configured. Without it, tell the user packages
@@ -126,7 +129,7 @@ reasons. When diagnosing a panic, read
   experiment requires it or the guest cannot respond. On QEMU, `vm stop
   --force` of a panicked `guest-memory` VM discards its memory; collect first.
 - Do not clear or reuse a dump device until collection has succeeded.
-- Do not claim a dump matches a kernel unless its recorded symbol manifest was
+- Do not claim a dump matches a kernel unless its recorded kernel manifest was
   used by analysis.
 
 ## Interpret failures

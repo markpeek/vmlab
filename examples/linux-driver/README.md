@@ -11,11 +11,11 @@ open with a unique build ID.
 
 - A Linux template imported with `--guest-os linux --root-device ...`. See
   [guest/linux](../../guest/linux/README.md).
-- A kernel build tree registered as a symbol set:
+- A kernel build tree registered as a kernel:
 
   ```sh
   make modules_install INSTALL_MOD_PATH="$PWD"
-  vmlab symbols register linux-debug "$PWD" --guest-os linux --kind host-build
+  vmlab kernel register linux-debug "$PWD" --guest-os linux --kind build
   ```
 
 - `ssh_authorized_key` configured in `vmlab.toml`, and the matching private

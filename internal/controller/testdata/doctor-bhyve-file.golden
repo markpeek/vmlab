@@ -13,6 +13,7 @@ binary:/usr/sbin/bhyve
 binary:/usr/sbin/bhyvectl
 file-storage
 firmware
+kernel-store
 kernel:bridge
 kernel:nmdm
 kernel:tuntap

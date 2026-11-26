@@ -7,7 +7,7 @@ COMMAND=${1:-deploy}
 [ $# -gt 0 ] && shift
 VM=${VM:-panic-open-linux}
 TEMPLATE=${TEMPLATE:-debian-13}
-SYMBOLS=${SYMBOLS:-linux-debug}
+KERNEL=${KERNEL:-linux-debug}
 KDIR=${KDIR:-}
 IDENTITY=${IDENTITY:-$HOME/.ssh/vmlab}
 STAGE_ROOT=${STAGE_ROOT:-/var/tmp/vmlab-imports/linux-driver}
@@ -23,8 +23,8 @@ usage: $0 [deploy|watch|recover|trigger]
   trigger  Open /dev/panic_open in the guest (intentionally panics it).
   recover  Collect the crash and analyze it with the staged module.
 
-Environment: VM, TEMPLATE, SYMBOLS, KDIR (kernel build tree registered as
-SYMBOLS), IDENTITY, STAGE_ROOT (inside allowed_import_roots).
+Environment: VM, TEMPLATE, KERNEL, KDIR (kernel build tree registered as
+KERNEL), IDENTITY, STAGE_ROOT (inside allowed_import_roots).
 USAGE
 }
 
@@ -55,7 +55,7 @@ deploy()
 	install -m 0640 "$SCRIPT_DIR/panic_open.ko" "$STAGE_ROOT/$sum/panic_open.ko"
 	echo "$STAGE_ROOT/$sum/panic_open.ko" > "$SCRIPT_DIR/.deployed"
 	if ! status >/dev/null; then
-		vmlab --json run start "$VM" --template "$TEMPLATE" --symbols "$SYMBOLS" \
+		vmlab --json run start "$VM" --template "$TEMPLATE" --kernel "$KERNEL" \
 		    --kernel-args "nokaslr" >/dev/null
 	fi
 	wait_for_ssh

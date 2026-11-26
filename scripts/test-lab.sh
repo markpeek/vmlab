@@ -14,7 +14,7 @@ case "${VMLAB_TEST_GUEST_OS:-freebsd}" in
  *) echo 'Guest OS must be freebsd or linux' >&2; exit 1 ;;
 esac
 : "${VMLAB_TEST_IMAGE:?Set the approved raw image (GPT/UFS FreeBSD or cloud-init Linux)}"
-: "${VMLAB_TEST_SYMBOLS:?Set the matching kernel and symbol directory (VMLAB_TEST_SYMBOLS_KIND=bundle for a bundle)}"
+: "${VMLAB_TEST_KERNEL:?Set the matching kernel directory (VMLAB_TEST_KERNEL_KIND=bundle for a bundle)}"
 : "${VMLAB_TEST_IDENTITY:?Set the client SSH private-key path}"
 : "${VMLAB_TEST_PUBLIC_KEY:?Set its public-key path}"
 exec go test -tags=lab ./tests -run '^TestNativeLab$' -count=1 -v -timeout 20m

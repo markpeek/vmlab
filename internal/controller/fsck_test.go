@@ -85,10 +85,10 @@ func TestGuestRootIsCheckedBeforeMount(t *testing.T) {
 func TestRepairNeedsMountedGuest(t *testing.T) {
 	dir, _, c := qemuController(t, "zfs")
 	seedLinux(t, c, dir)
-	if _, e := c.create(protocol.Request{Name: "case", Template: "debian", Symbols: "linux-debug", Disposable: true}); e != nil {
+	if _, e := c.create(protocol.Request{Name: "case", Template: "debian", Kernel: "linux-debug", Disposable: true}); e != nil {
 		t.Fatal(e)
 	}
-	if _, e := c.startRepair("case", true); e == nil || !strings.Contains(e.Error(), "--repair applies only") {
+	if _, e := c.startWith("case", true, nil); e == nil || !strings.Contains(e.Error(), "--repair applies only") {
 		t.Fatal(e)
 	}
 	if logs, e := c.logs("case", 10); e != nil || logs["fsck"] != nil {

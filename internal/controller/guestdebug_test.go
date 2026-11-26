@@ -8,14 +8,13 @@ import (
 
 	"vmlab/internal/model"
 	"vmlab/internal/protocol"
-	"vmlab/internal/store"
 )
 
 func TestMountedGuestGetsDebugFilesOnlyOnRequest(t *testing.T) {
 	dir, _, c := testController(t)
 	seed(t, c, dir)
-	var symbols model.SymbolSet
-	if e := store.Read(c.path("symbols", "debug"), &symbols); e != nil {
+	symbols, e := c.namedKernel("debug")
+	if e != nil {
 		t.Fatal(e)
 	}
 	root := filepath.Join(dir, "guest")
@@ -39,7 +38,7 @@ func TestMountedGuestGetsDebugFilesOnlyOnRequest(t *testing.T) {
 		t.Fatal("default start must install kernel, remove the delivered debug file, and keep others")
 	}
 
-	v, e := c.create(protocol.Request{Name: "debugging", Template: "base", Symbols: "debug", Disposable: true, GuestDebug: true})
+	v, e = c.create(protocol.Request{Name: "debugging", Template: "base", Kernel: "debug", Disposable: true, GuestDebug: true})
 	if e != nil || !v.GuestDebug {
 		t.Fatal(v, e)
 	}
@@ -53,9 +52,9 @@ func TestMountedGuestGetsDebugFilesOnlyOnRequest(t *testing.T) {
 
 func TestSeedPayloadCarriesDebugFilesOnlyOnRequest(t *testing.T) {
 	_, _, c := testController(t)
-	files := []symbolFile{{"kernel", "/s/kernel"}, {"kernel.debug", "/s/kernel.debug"}, {"modules/foo.ko", "/s/foo.ko"}, {"modules/foo.ko.debug", "/s/foo.ko.debug"}}
+	files := []kernelFile{{rel: "kernel", abs: "/s/kernel"}, {rel: "kernel.debug", abs: "/s/kernel.debug"}, {rel: "modules/foo.ko", abs: "/s/foo.ko"}, {rel: "modules/foo.ko.debug", abs: "/s/foo.ko.debug"}}
 	paths := func(v model.VM) string {
-		out, e := c.payloadFiles(v, model.SymbolSet{}, files)
+		out, e := c.payloadFiles(v, model.Kernel{}, files)
 		if e != nil {
 			t.Fatal(e)
 		}
@@ -76,7 +75,7 @@ func TestSeedPayloadCarriesDebugFilesOnlyOnRequest(t *testing.T) {
 func TestGuestDebugIsRefusedForLinuxGuests(t *testing.T) {
 	dir, _, c := qemuController(t, "zfs")
 	seedLinux(t, c, dir)
-	_, e := c.create(protocol.Request{Name: "linux", Template: "debian", Symbols: "linux-debug", Disposable: true, GuestDebug: true})
+	_, e := c.create(protocol.Request{Name: "linux", Template: "debian", Kernel: "linux-debug", Disposable: true, GuestDebug: true})
 	if e == nil || !strings.Contains(e.Error(), "only to FreeBSD guests") {
 		t.Fatal(e)
 	}

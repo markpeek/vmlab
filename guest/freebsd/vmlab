@@ -121,6 +121,27 @@ pkg_proxy_override()
 	}
 }
 
+# install_modules PAYLOAD: install the kernel's out-of-tree modules in
+# /boot/modules and remove those an earlier kernel installed but this one
+# doesn't have. .vmlab-modules lists what vmlab installed there.
+install_modules()
+{
+	local list m
+	list=/boot/modules/.vmlab-modules
+	mkdir -p /boot/modules || return 1
+	for m in $(cat "$list" 2>/dev/null); do
+		case "$m" in */*|.|..) continue ;; esac
+		[ -e "$1/boot/modules/$m" ] || rm -f "/boot/modules/$m" "/boot/modules/$m.debug"
+	done
+	rm -f "$list"
+	[ -d "$1/boot/modules" ] || return 0
+	for m in "$1"/boot/modules/*; do
+		[ -f "$m" ] || continue
+		cp "$m" /boot/modules/ || return 1
+		case "$m" in *.ko) basename "$m" >> "$list" ;; esac
+	done
+}
+
 vmlab_start()
 {
 	local seed payload mnt pmnt manifest override
@@ -173,6 +194,7 @@ vmlab_start()
 		# Mark the reboot on the dump disk (vtbd1, sector 0, unused by
 		# dumps) so the host continues the VM; unmarked reboots end it.
 		cp "$pmnt"/boot/kernel/* /boot/kernel/ &&
+		    install_modules "$pmnt" &&
 		    echo "$manifest" > /boot/kernel/.vmlab-manifest &&
 		    printf 'VMLAB-REBOOT %s\n' "$manifest" |
 		    dd of=/dev/vtbd1 bs=512 count=1 conv=sync 2>/dev/null &&

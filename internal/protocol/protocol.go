@@ -20,7 +20,10 @@ type Request struct {
 	Size        *string  `json:"size,omitempty"`
 	Kind        string   `json:"kind,omitempty"`
 	Template    string   `json:"template,omitempty"`
-	Symbols     string   `json:"symbols,omitempty"`
+	Kernel      string   `json:"kernel,omitempty"`
+	Build       string   `json:"build,omitempty"`
+	ModuleDirs  []string `json:"module_dirs,omitempty"`
+	Generation  *uint32  `json:"generation,omitempty"`
 	Memory      *string  `json:"memory,omitempty"`
 	CPUs        *uint16  `json:"cpus,omitempty"`
 	Passthrough []string `json:"passthrough,omitempty"`
@@ -31,7 +34,7 @@ type Request struct {
 	Force       bool     `json:"force,omitempty"`
 	Lines       uint64   `json:"lines,omitempty"`
 	Modules     []string `json:"modules,omitempty"`
-	// GuestOS selects the guest operating system of a template or symbol set.
+	// GuestOS selects the guest operating system of a template or kernel.
 	GuestOS string `json:"guest_os,omitempty"`
 	// RootDevice is the Linux root= argument recorded with a template.
 	RootDevice string `json:"root_device,omitempty"`
@@ -39,7 +42,7 @@ type Request struct {
 	KernelArgs string `json:"kernel_args,omitempty"`
 	// DumpMethod selects how a guest crash is captured.
 	DumpMethod string `json:"dump_method,omitempty"`
-	// GuestDebug also installs the symbol set's .debug files in a FreeBSD
+	// GuestDebug also installs the kernel's .debug files in a FreeBSD
 	// guest's /boot/kernel, for debugging inside the guest.
 	GuestDebug bool `json:"guest_debug,omitempty"`
 	// TPM selects a VM's TPM at creation ("swtpm" or "none"; empty takes
@@ -52,7 +55,7 @@ type Request struct {
 	Arch string `json:"arch,omitempty"`
 }
 
-var Operations = []string{"host_init", "host_doctor", "template_import", "template_list", "template_remove", "symbols_register", "symbols_list", "vm_create", "vm_list", "vm_start", "vm_status", "vm_stats", "vm_stop", "vm_reset", "vm_destroy", "vm_console", "vm_logs", "vm_tpm_reset", "run_start", "run_status", "run_collect", "run_analyze", "run_clean"}
+var Operations = []string{"host_init", "host_doctor", "template_import", "template_list", "template_remove", "kernel_register", "kernel_list", "kernel_remove", "vm_create", "vm_list", "vm_set_kernel", "vm_build", "vm_generations", "vm_generation_pin", "vm_start", "vm_status", "vm_stats", "vm_stop", "vm_reset", "vm_destroy", "vm_console", "vm_logs", "vm_tpm_reset", "run_start", "run_status", "run_collect", "run_analyze", "run_export", "run_clean"}
 
 func (r Request) Validate() error {
 	if r.Version != Version {

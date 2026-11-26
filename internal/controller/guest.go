@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"io/fs"
 	"os"
+	"path"
 	"path/filepath"
 	"regexp"
 	"slices"
@@ -13,7 +14,6 @@ import (
 	"vmlab/internal/config"
 	"vmlab/internal/model"
 	"vmlab/internal/protocol"
-	"vmlab/internal/store"
 )
 
 const sshdSettings = "PermitRootLogin prohibit-password\nPubkeyAuthentication yes"
@@ -46,7 +46,7 @@ type guest struct {
 
 var kernelArgsRE = regexp.MustCompile(`^[A-Za-z0-9_.,:=/+@-]+( [A-Za-z0-9_.,:=/+@-]+)*$`)
 
-func (c *Controller) guestSettings(r protocol.Request, t model.Template, s model.SymbolSet) (guest, error) {
+func (c *Controller) guestSettings(r protocol.Request, t model.Template, s model.Kernel) (guest, error) {
 	g := guest{os: t.GuestOS(), arch: t.Arch(), provisioning: defaultProvisioning(c.platform.name(), t.GuestOS())}
 	var e error
 	if g.hypervisor, g.emulated, e = c.selectEngine(g.arch); e != nil {
@@ -172,8 +172,8 @@ func (c *Controller) checkGuestRoot(v model.VM, device string, repair bool) erro
 }
 
 func (c *Controller) prepareGuestDevice(v model.VM, repair bool) error {
-	var symbols model.SymbolSet
-	if e := store.Read(c.path("symbols", v.Symbols), &symbols); e != nil {
+	kern, e := c.kernelFor(v)
+	if e != nil {
 		return e
 	}
 	partitions, e := c.run(gpart, "show", "-p", v.Disk)
@@ -202,13 +202,13 @@ func (c *Controller) prepareGuestDevice(v model.VM, repair bool) error {
 	if e = c.platform.mount(c.platform.fsType("ufs"), "/dev/"+partition, mountpoint, false); e != nil {
 		return e
 	}
-	configErr := c.configureGuest(v, symbols, mountpoint)
+	configErr := c.configureGuest(v, kern, mountpoint)
 	unmountErr := c.platform.unmount(mountpoint)
 	return errors.Join(configErr, unmountErr)
 }
 
 // Use os.Root to prevent symlinks in an untrusted image escaping its mount.
-func (c *Controller) configureGuest(v model.VM, symbols model.SymbolSet, path string) error {
+func (c *Controller) configureGuest(v model.VM, kern model.Kernel, path string) error {
 	root, e := os.OpenRoot(path)
 	if e != nil {
 		return e
@@ -235,42 +235,8 @@ func (c *Controller) configureGuest(v model.VM, symbols model.SymbolSet, path st
 	if e = root.WriteFile("etc/rc.conf", []byte(managedBlock(existing, body, false)), 0644); e != nil {
 		return e
 	}
-	if e = root.MkdirAll("boot/kernel", 0755); e != nil {
+	if e = c.installKernel(v, kern, root); e != nil {
 		return e
-	}
-	if e = config.Name(symbols.Name); e != nil {
-		return e
-	}
-	if symbols.StoredAt != filepath.Join(c.Config.StateRoot, "symbol-files", symbols.Name) {
-		return fmt.Errorf("invalid symbol storage")
-	}
-	for _, file := range symbols.Files {
-		if !filepath.IsLocal(file.Path) {
-			return fmt.Errorf("unsafe symbol path")
-		}
-		// Debug files stay on the host, where kgdb reads them, unless the VM
-		// asked for them. Copies from earlier starts are removed.
-		if strings.HasSuffix(file.Path, ".debug") && !v.GuestDebug {
-			if e := root.Remove("boot/kernel/" + filepath.Base(file.Path)); e != nil && !os.IsNotExist(e) {
-				return e
-			}
-			continue
-		}
-		source := filepath.Join(symbols.StoredAt, file.Path)
-		hash, e := hashFile(source)
-		if e != nil {
-			return e
-		}
-		if hash != file.SHA256 {
-			return fmt.Errorf("symbol checksum mismatch: %s", source)
-		}
-		b, e := os.ReadFile(source)
-		if e != nil {
-			return e
-		}
-		if e = root.WriteFile("boot/kernel/"+filepath.Base(file.Path), b, 0644); e != nil {
-			return e
-		}
 	}
 	if e = c.configurePkgProxy(root); e != nil {
 		return e
@@ -349,4 +315,68 @@ func (c *Controller) configurePkgProxy(root *os.Root) error {
 		return e
 	}
 	return root.WriteFile(pkgProxyFile, []byte(override), 0644)
+}
+
+// extrasList names the out-of-tree modules vmlab installed in /boot/modules,
+// so a later start removes those its kernel no longer has.
+const extrasList = "boot/modules/.vmlab-modules"
+
+// installKernel writes the kernel and its modules into a mounted FreeBSD
+// guest: the kernel's own in /boot/kernel, out-of-tree ones in /boot/modules.
+// Debug files stay on the host, where kgdb reads them, unless the VM asked
+// for them; copies from earlier starts are removed.
+func (c *Controller) installKernel(v model.VM, k model.Kernel, root *os.Root) error {
+	files, e := c.verifiedKernel(k)
+	if e != nil {
+		return e
+	}
+	for _, dir := range []string{"boot/kernel", "boot/modules"} {
+		if e = root.MkdirAll(dir, 0755); e != nil {
+			return e
+		}
+	}
+	installed := []string{}
+	for _, f := range files {
+		dir := "boot/kernel/"
+		if f.role != "" {
+			dir = "boot/modules/"
+		}
+		target := dir + path.Base(f.rel)
+		if strings.HasSuffix(f.rel, ".debug") && !v.GuestDebug {
+			if e := root.Remove(target); e != nil && !os.IsNotExist(e) {
+				return e
+			}
+			continue
+		}
+		b, e := os.ReadFile(f.abs)
+		if e != nil {
+			return e
+		}
+		if e = root.WriteFile(target, b, 0644); e != nil {
+			return e
+		}
+		if f.role != "" {
+			installed = append(installed, path.Base(f.rel))
+		}
+	}
+	previous, e := root.ReadFile(extrasList)
+	if e != nil && !os.IsNotExist(e) {
+		return e
+	}
+	for _, name := range strings.Fields(string(previous)) {
+		if !slices.Contains(installed, name) && path.Base(name) == name && name != "." && name != ".." {
+			for _, p := range []string{name, name + ".debug"} {
+				if e := root.Remove("boot/modules/" + p); e != nil && !os.IsNotExist(e) {
+					return e
+				}
+			}
+		}
+	}
+	if len(installed) == 0 {
+		if e = root.Remove(extrasList); e != nil && !os.IsNotExist(e) {
+			return e
+		}
+		return nil
+	}
+	return root.WriteFile(extrasList, []byte(strings.Join(installed, "\n")+"\n"), 0644)
 }

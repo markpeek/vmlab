@@ -82,7 +82,7 @@ func seedLinux(t *testing.T, c *Controller, dir string) {
 	if e := os.Symlink(tree, filepath.Join(tree, "lib/modules/6.12.0-vmlab/build")); e != nil {
 		t.Fatal(e)
 	}
-	if _, e := c.registerSymbols(protocol.Request{Name: "linux-debug", Source: tree, Kind: "host-build", GuestOS: model.Linux}); e != nil {
+	if _, e := c.registerKernel(protocol.Request{Name: "linux-debug", Source: tree, Kind: "build", GuestOS: model.Linux}); e != nil {
 		t.Fatal(e)
 	}
 }
@@ -108,8 +108,8 @@ func argAfter(args []string, flag, prefix string) string {
 func TestLinuxSymbolsFromBuildTree(t *testing.T) {
 	dir, _, c := qemuController(t, "zfs")
 	seedLinux(t, c, dir)
-	var s model.SymbolSet
-	if e := store.Read(c.path("symbols", "linux-debug"), &s); e != nil {
+	s, e := c.namedKernel("linux-debug")
+	if e != nil {
 		t.Fatal(e)
 	}
 	paths := []string{}
@@ -121,7 +121,7 @@ func TestLinuxSymbolsFromBuildTree(t *testing.T) {
 		t.Fatal(paths, s.Release, s.GuestOS())
 	}
 	writeTest(t, filepath.Join(dir, "partial/vmlinux"), "x")
-	if _, e := c.registerSymbols(protocol.Request{Name: "partial", Source: filepath.Join(dir, "partial"), Kind: "bundle", GuestOS: model.Linux}); e == nil {
+	if _, e := c.registerKernel(protocol.Request{Name: "partial", Source: filepath.Join(dir, "partial"), Kind: "bundle", GuestOS: model.Linux}); e == nil {
 		t.Fatal("accepted Linux symbols without a kernel image")
 	}
 }
@@ -131,21 +131,21 @@ func TestTemplateAndSymbolGuestsMustMatch(t *testing.T) {
 	seedLinux(t, c, dir)
 	writeTest(t, filepath.Join(dir, "symbols/kernel"), "kernel")
 	writeTest(t, filepath.Join(dir, "symbols/kernel.debug"), "debug")
-	if _, e := c.registerSymbols(protocol.Request{Name: "freebsd-debug", Source: filepath.Join(dir, "symbols"), Kind: "bundle"}); e != nil {
+	if _, e := c.registerKernel(protocol.Request{Name: "freebsd-debug", Source: filepath.Join(dir, "symbols"), Kind: "bundle"}); e != nil {
 		t.Fatal(e)
 	}
-	if _, e := c.create(protocol.Request{Name: "mixed", Template: "debian", Symbols: "freebsd-debug"}); e == nil || !strings.Contains(e.Error(), "symbol set") {
+	if _, e := c.create(protocol.Request{Name: "mixed", Template: "debian", Kernel: "freebsd-debug"}); e == nil || !strings.Contains(e.Error(), "but kernel") {
 		t.Fatal("accepted mismatched guest OS", e)
 	}
 	if _, e := c.importTemplate(protocol.Request{Name: "noroot", Source: filepath.Join(dir, "linux.raw"), GuestOS: model.Linux}); e == nil {
 		t.Fatal("accepted Linux template without root device")
 	}
 	for _, args := range []string{"quiet; reboot", "a\"b", "$(id)"} {
-		if _, e := c.create(protocol.Request{Name: "bad-args", Template: "debian", Symbols: "linux-debug", KernelArgs: args}); e == nil {
+		if _, e := c.create(protocol.Request{Name: "bad-args", Template: "debian", Kernel: "linux-debug", KernelArgs: args}); e == nil {
 			t.Fatal("accepted kernel arguments", args)
 		}
 	}
-	if _, e := c.create(protocol.Request{Name: "bad-dump", Template: "debian", Symbols: "linux-debug", DumpMethod: model.DumpDisk}); e == nil {
+	if _, e := c.create(protocol.Request{Name: "bad-dump", Template: "debian", Kernel: "linux-debug", DumpMethod: model.DumpDisk}); e == nil {
 		t.Fatal("accepted a FreeBSD dump method for Linux")
 	}
 }
@@ -154,7 +154,7 @@ func TestQEMULinuxGuestArguments(t *testing.T) {
 	dir, _, c := qemuController(t, "zfs")
 	seedLinux(t, c, dir)
 	port := uint16(2345)
-	v, e := c.create(protocol.Request{Name: "linux-one", Template: "debian", Symbols: "linux-debug", KernelArgs: "oops=panic nokaslr", GDBPort: &port, Share9P: true})
+	v, e := c.create(protocol.Request{Name: "linux-one", Template: "debian", Kernel: "linux-debug", KernelArgs: "oops=panic nokaslr", GDBPort: &port, Share9P: true})
 	if e != nil {
 		t.Fatal(e)
 	}
@@ -175,7 +175,7 @@ func TestQEMULinuxGuestArguments(t *testing.T) {
 		{"-device", "virtio-blk-pci,drive=dump0,bus=pcie.0,addr=0x4,serial=vmlab-dump"},
 		{"-device", "virtio-net-pci,netdev=net0,bus=pcie.0,addr=0x7,mac=02:76:6d:00:00:00"},
 		{"-netdev", "tap,id=net0,ifname=tap0,script=no,downscript=no"},
-		{"-kernel", filepath.Join(c.Config.StateRoot, "symbol-files/linux-debug/bzImage")},
+		{"-kernel", kernelBlob(t, c, "linux-debug", "bzImage")},
 		{"-append", "root=/dev/vda1 ro console=ttyS0,115200 panic=10 oops=panic nokaslr"},
 		{"-gdb", "tcp:127.0.0.1:2345"},
 		{"-drive", "if=none,id=seed0,format=raw,readonly=on,file=" + v.Seed},
@@ -195,7 +195,7 @@ func TestQEMULinuxGuestArguments(t *testing.T) {
 	if !slices.Equal(c.engineFor(v).consoleFlags(v), []string{"--serial-socket", private + "/serial.sock"}) {
 		t.Fatal(c.engineFor(v).consoleFlags(v))
 	}
-	kdump, e := c.create(protocol.Request{Name: "linux-kdump", Template: "debian", Symbols: "linux-debug", DumpMethod: model.DumpKdump})
+	kdump, e := c.create(protocol.Request{Name: "linux-kdump", Template: "debian", Kernel: "linux-debug", DumpMethod: model.DumpKdump})
 	if e != nil {
 		t.Fatal(e)
 	}
@@ -229,7 +229,7 @@ func readFAT(t *testing.T, image, path string) string {
 func TestLinuxSeedAndPayload(t *testing.T) {
 	dir, _, c := qemuController(t, "zfs")
 	seedLinux(t, c, dir)
-	v, e := c.create(protocol.Request{Name: "seeded", Template: "debian", Symbols: "linux-debug", DumpMethod: model.DumpKdump})
+	v, e := c.create(protocol.Request{Name: "seeded", Template: "debian", Kernel: "linux-debug", DumpMethod: model.DumpKdump})
 	if e != nil {
 		t.Fatal(e)
 	}
@@ -326,7 +326,7 @@ func seedFreeBSD(t *testing.T, c *Controller, dir string) {
 	writeTest(t, filepath.Join(dir, "symbols/kernel"), "kernel")
 	writeTest(t, filepath.Join(dir, "symbols/kernel.debug"), "debug")
 	writeTest(t, filepath.Join(dir, "symbols/panic_open.ko"), "module")
-	if _, e := c.registerSymbols(protocol.Request{Name: "debug", Source: filepath.Join(dir, "symbols"), Kind: "bundle"}); e != nil {
+	if _, e := c.registerKernel(protocol.Request{Name: "debug", Source: filepath.Join(dir, "symbols"), Kind: "bundle"}); e != nil {
 		t.Fatal(e)
 	}
 }
@@ -334,7 +334,7 @@ func seedFreeBSD(t *testing.T, c *Controller, dir string) {
 func TestFreeBSDGuestOnQEMU(t *testing.T) {
 	dir, _, c := qemuController(t, "zfs")
 	seedFreeBSD(t, c, dir)
-	v, e := c.create(protocol.Request{Name: "bsd", Template: "base", Symbols: "debug"})
+	v, e := c.create(protocol.Request{Name: "bsd", Template: "base", Kernel: "debug"})
 	if e != nil {
 		t.Fatal(e)
 	}
@@ -396,7 +396,7 @@ func TestFreeBSDDumpCollectedWithoutSavecore(t *testing.T) {
 	dir, _, c := qemuController(t, "file")
 	c.Config.DumpSize = "1M"
 	seedFreeBSD(t, c, dir)
-	v, e := c.create(protocol.Request{Name: "bsd", Template: "base", Symbols: "debug", Disposable: true})
+	v, e := c.create(protocol.Request{Name: "bsd", Template: "base", Kernel: "debug", Disposable: true})
 	if e != nil {
 		t.Fatal(e)
 	}
@@ -441,7 +441,7 @@ func TestGuestMemoryCollectionAndCrashAnalysis(t *testing.T) {
 	dir, _, c := qemuController(t, "zfs")
 	seedLinux(t, c, dir)
 	c.Clock = fakeClock{}
-	response := c.Handle(context.Background(), protocol.Request{Version: protocol.Version, Operation: "run_start", Name: "panicky", Template: "debian", Symbols: "linux-debug"})
+	response := c.Handle(context.Background(), protocol.Request{Version: protocol.Version, Operation: "run_start", Name: "panicky", Template: "debian", Kernel: "linux-debug"})
 	if !response.OK {
 		t.Fatal(response.Message)
 	}
@@ -470,7 +470,7 @@ func TestGuestMemoryCollectionAndCrashAnalysis(t *testing.T) {
 	for _, cmd := range r.records {
 		if cmd.Program == crash {
 			found = true
-			if !slices.Equal(cmd.Args, []string{"-s", filepath.Join(c.Config.StateRoot, "symbol-files/linux-debug/vmlinux"), filepath.Join(out, guestMemoryCore)}) {
+			if !slices.Equal(cmd.Args, []string{"-s", kernelBlob(t, c, "linux-debug", "vmlinux"), filepath.Join(out, guestMemoryCore)}) {
 				t.Fatal(cmd.Args)
 			}
 		}
@@ -548,7 +548,7 @@ func TestLinuxNetworkOwnership(t *testing.T) {
 		t.Run(scenario.name, func(t *testing.T) {
 			dir, _, c := qemuController(t, "zfs")
 			seedLinux(t, c, dir)
-			v, e := c.create(protocol.Request{Name: "case", Template: "debian", Symbols: "linux-debug", Disposable: true})
+			v, e := c.create(protocol.Request{Name: "case", Template: "debian", Kernel: "linux-debug", Disposable: true})
 			if e != nil {
 				t.Fatal(e)
 			}
@@ -721,7 +721,7 @@ func TestKdumpCollectionReassemblesFlattenedCores(t *testing.T) {
 
 func TestLinuxGuestScriptOnBhyve(t *testing.T) {
 	v := model.VM{Name: "case", GuestOSName: model.Linux, HypervisorName: config.Bhyve, Payload: "/p", DumpMethod: model.DumpKdump, KernelArgs: "oops=panic", DumpDevice: "/dev/zvol/tank/vmlab/vms/case/dump"}
-	script := linuxGuestScript(v, model.SymbolSet{Release: "6.12.117+deb13-amd64"}, "")
+	script := linuxGuestScript(v, model.Kernel{Release: "6.12.117+deb13-amd64"}, "")
 	for _, want := range []string{"install=true", `extra="oops=panic"`, "grub-set-default", "grubby --set-default", `printf 'VMLAB-REBOOT %s\n' "$release" | dd of="$dump"`, `echo "GRUB_CMDLINE_LINUX=\"\$GRUB_CMDLINE_LINUX $extra\""`} {
 		if !strings.Contains(script, want) {
 			t.Errorf("script lacks %q", want)

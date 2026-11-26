@@ -33,7 +33,7 @@ func fakeWaiter(release string, vms []model.VM, ssh []sshResult) (*waiter, *time
 			vm := vms[next(&a, len(vms))]
 			return vm, protocol.Success("VM status", vm), nil
 		},
-		release: func(context.Context, string) (string, error) { return release, nil },
+		release: func(context.Context, model.VM) (string, error) { return release, nil },
 		ssh: func(context.Context, model.VM) (string, string, error) {
 			r := ssh[next(&b, len(ssh))]
 			if r.text != "" {

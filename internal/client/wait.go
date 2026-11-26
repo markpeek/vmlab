@@ -28,14 +28,14 @@ const (
 // waiter waits for a VM. Its functions are replaced in tests.
 type waiter struct {
 	status  func(context.Context) (model.VM, protocol.Response, error)
-	release func(context.Context, string) (string, error)
+	release func(context.Context, model.VM) (string, error)
 	ssh     func(context.Context, model.VM) (stdout, stderr string, err error)
 	now     func() time.Time
 	sleep   func(context.Context, time.Duration)
 }
 
 // wait returns once the VM runs and, with ssh, its guest accepts a command.
-// With a symbol set that records a kernel release, the guest must also run
+// When the VM's booted kernel records a release, the guest must also run
 // that release, so a Linux guest that still has to reboot isn't ready.
 func (w waiter) wait(ctx context.Context, ssh bool, timeout time.Duration) (protocol.Response, error) {
 	start := w.now()
@@ -62,7 +62,7 @@ func (w waiter) wait(ctx context.Context, ssh bool, timeout time.Duration) (prot
 			return response, nil
 		default:
 			if !known {
-				if want, e = w.release(ctx, vm.Symbols); e != nil {
+				if want, e = w.release(ctx, vm); e != nil {
 					return response, e
 				}
 				known = true
@@ -123,17 +123,11 @@ func newWaiter(socket, name string, remote Remote) waiter {
 			r, e = call(ctx, "vm_status", name, &vm)
 			return vm, r, e
 		},
-		release: func(ctx context.Context, symbols string) (string, error) {
-			var sets []model.SymbolSet
-			if _, e := call(ctx, "symbols_list", "", &sets); e != nil {
-				return "", e
+		release: func(_ context.Context, vm model.VM) (string, error) {
+			if vm.Booted == nil {
+				return "", nil
 			}
-			for _, s := range sets {
-				if s.Name == symbols {
-					return s.Release, nil
-				}
-			}
-			return "", nil
+			return vm.Booted.Release, nil
 		},
 		ssh: func(ctx context.Context, vm model.VM) (string, string, error) {
 			program, args, e := RemoteArgs("ssh", vm, remote, []string{"uname", "-r"})

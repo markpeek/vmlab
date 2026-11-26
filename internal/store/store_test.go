@@ -38,7 +38,7 @@ func TestVersionsAndAtomicReplacement(t *testing.T) {
 		}()
 	}
 	wg.Wait()
-	for _, body := range []string{`{"name":"legacy"}`, `{"schema_version":3}`, `{`} {
+	for _, body := range []string{`{"name":"legacy"}`, `{"schema_version":4}`, `{`} {
 		if e := os.WriteFile(p, []byte(body), 0600); e != nil {
 			t.Fatal(e)
 		}

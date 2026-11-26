@@ -9,7 +9,7 @@ administrator-configured storage root (file directory or ZFS dataset). Require
 ```text
 vmlab --json host doctor
 vmlab --json template list
-vmlab --json symbols list
+vmlab --json kernel list
 vmlab --json vm list
 ```
 
@@ -38,28 +38,60 @@ FreeBSD guests (the default `--guest-os freebsd`):
 
 ```text
 vmlab --json template import NAME /approved/path/disk.raw
-vmlab --json symbols register NAME /usr/obj/.../sys/KERNEL --kind host-build
-vmlab --json symbols register NAME /approved/path/bundle --kind bundle
+vmlab --json kernel register NAME /usr/obj/.../sys/KERNEL --kind build
+vmlab --json kernel register NAME /approved/path/bundle --kind bundle
 ```
 
 Add `--arch arm64` to `template import` for a FreeBSD/arm64 image;
-`symbols register` reads the architecture from the kernel.
+`kernel register` reads the architecture from the kernel.
 
-A FreeBSD symbol source must contain `kernel`, `kernel.debug`, and any
-required `*.ko`/`*.ko.debug` pairs.
+A FreeBSD kernel source must contain `kernel`, `kernel.debug`, and any
+required `*.ko`/`*.ko.debug` pairs. `--modules DIR` (repeatable) adds
+out-of-tree modules. `kernel list` shows sizes and users; `kernel remove NAME`
+deletes a named kernel no VM uses.
+
+## Iterating on a build
+
+A VM can follow a kernel build tree instead of a named kernel. Use this to
+test changes; don't register a kernel or create a VM per build.
+
+```text
+vmlab --json vm create NAME --template T --build /usr/obj/.../sys/GENERIC \
+  [--modules /path/to/out-of-tree-modules]... --disposable
+vmlab --json vm build NAME          # after each kernel build
+vmlab --json vm start NAME [--generation N]
+vmlab --json vm generations NAME
+vmlab --json vm generation pin NAME N KERNEL
+vmlab --json vm set-kernel NAME --kernel K | --build DIR [--modules DIR]...
+vmlab --json run export NAME
+```
+
+- `vm build` takes a new generation if anything changed and makes it the
+  VM's current one; it reports `changed` files. It refuses a tree whose
+  build is incomplete or in progress: wait for the build to finish. It is the
+  only command that reads the tree; `vm start` boots the current generation.
+- A start's `booted` field names what booted (`NAME#N`); a collected run
+  records it, so `run analyze` uses the crashed kernel even after more builds.
+- Out-of-tree modules go to `/boot/modules` (FreeBSD) or
+  `/lib/modules/RELEASE/extra` (Linux), and `run analyze` loads their debug
+  information without `--module`. Loading them in the guest is the test's job.
+- `--generation N` goes back to an earlier build; `generation pin` keeps one
+  as a named kernel. Old generations are pruned; runs keep their kernel.
+- `run export NAME` copies the latest run's kernel files into the run under
+  `kernel/`, so it can be analyzed elsewhere.
 
 Linux guests:
 
 ```text
 vmlab --json template import NAME /approved/path/cloud.raw \
   --guest-os linux --root-device /dev/vda1
-vmlab --json symbols register NAME /approved/path/linux-build \
-  --guest-os linux --kind host-build
-vmlab --json symbols register NAME /approved/path/bundle \
+vmlab --json kernel register NAME /approved/path/linux-build \
+  --guest-os linux --kind build
+vmlab --json kernel register NAME /approved/path/bundle \
   --guest-os linux --kind bundle
 ```
 
-A Linux `host-build` is a kernel build tree after
+A Linux `build` is a kernel build tree after
 `make modules_install INSTALL_MOD_PATH=$PWD`. It needs `arch/x86/boot/bzImage`
 and `vmlinux`; `System.map`, `.config` and `lib/modules/RELEASE` are copied
 when present. A Linux `bundle` holds `bzImage` (or `vmlinuz`) and `vmlinux`
@@ -70,12 +102,12 @@ record shows `release`.
 ## VM lifecycle
 
 ```text
-vmlab --json vm create NAME --template TEMPLATE --symbols SYMBOLS --disposable
-vmlab --json vm create NAME --template TEMPLATE --symbols SYMBOLS \
+vmlab --json vm create NAME --template TEMPLATE --kernel KERNEL --disposable
+vmlab --json vm create NAME --template TEMPLATE --kernel KERNEL \
   --disposable --share-9p
-vmlab --json vm create NAME --template LINUX --symbols LINUX_SYMBOLS \
+vmlab --json vm create NAME --template LINUX --kernel LINUX_KERNEL \
   --disposable --kernel-args "oops=panic nokaslr" --dump-method kdump
-vmlab --json vm create NAME --template TEMPLATE --symbols SYMBOLS \
+vmlab --json vm create NAME --template TEMPLATE --kernel KERNEL \
   --disposable --tpm swtpm
 vmlab --json vm start NAME
 vmlab --json vm status NAME
@@ -108,7 +140,7 @@ and exposes it to that VM as `labshare`:
 
 The share and guest disk persist through stops and starts.
 
-`--guest-debug` (FreeBSD only) also installs the symbol set's `.debug` files
+`--guest-debug` (FreeBSD only) also installs the kernel's `.debug` files
 in the guest's `/boot/kernel`. Leave it off: `run analyze` reads them on the
 host. Use it only for a debugger running inside the guest.
 
@@ -150,7 +182,7 @@ Each `vm start` installs the registered kernel:
   `/boot/kernel`, overwriting same-named files there.
 - Every other combination: the kernel goes on a seed and payload disk that the
   guest applies at boot. A FreeBSD guest on QEMU reboots once when its kernel
-  changes. A Linux guest on QEMU boots the symbol set's `bzImage` directly.
+  changes. A Linux guest on QEMU boots the kernel's `bzImage` directly.
 
 Before mounting a FreeBSD guest's root, `vm start` runs `fsck_ffs -p` on it;
 `vm logs` shows the output as `fsck`. If the file system is damaged beyond
@@ -190,14 +222,14 @@ the controller. Without `-i`, the key is `VMLAB_IDENTITY`, then `identity` in
 `~/.config/vmlab/client.toml`.
 
 Use `vm wait NAME --ssh` after a start instead of a polling loop. It succeeds
-when the guest runs a command (on the symbol set's kernel release, if it records
+when the guest runs a command (on the kernel's kernel release, if it records
 one) and fails at once, with the reason, when the VM stops or panics.
 `--connect-timeout SECONDS` and `--ssh-option KEY=VALUE` tune all four commands.
 
 ## Crash workflow
 
 ```text
-vmlab --json run start NAME --template TEMPLATE --symbols SYMBOLS \
+vmlab --json run start NAME --template TEMPLATE --kernel KERNEL \
   [--dump-method METHOD] [--kernel-args ARGS] [--guest-debug] [--tpm swtpm]
 vmlab --json run status NAME
 vmlab --json run collect NAME
@@ -219,12 +251,12 @@ When to collect depends on the dump method:
 | `guest-memory` | the VM is still running, normally with `guest_state: "guest-panicked"` | Writes the guest's memory as `vmcore.kdump` over QMP, verifies it, then force-stops the VM |
 | `kdump` | the capture kernel has saved the vmcore and the VM has stopped (it reboots after saving, which ends the VM) | Copies the dump disk, mounts its ext4 file system read-only, copies the newest `/var/crash` directory written since the VM started into `kdump/`, and reassembles a flattened `dump.STAMP` into `dump.STAMP.kdump` |
 
-`run analyze` uses the recorded symbol manifest:
+`run analyze` uses the recorded kernel manifest:
 
 - FreeBSD guests: `kgdb` with `kernel.debug`, producing `kgdb.txt`. Each
   `--module` `.ko` needs a sibling `.ko.debug`.
 - Linux guests: `crash` with `vmlinux`, producing `crash.txt`. It loads the
-  symbol set's `lib/modules` unless explicit `--module` files are given; a
+  kernel's `lib/modules` unless explicit `--module` files are given; a
   sibling `.ko.debug` is optional.
 
 The controller copies and hashes every module before loading it. Each run

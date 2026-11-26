@@ -1,10 +1,12 @@
 // Package model contains versioned durable lab records.
 package model
 
-// SchemaVersion 2 adds guest operating systems, hypervisors and provisioning.
+// SchemaVersion 3 replaces symbol sets with kernels, which VMs name or follow
+// from a build. Version 2 added guest operating systems, hypervisors and
+// provisioning.
 // Version 1 records remain readable: their absent fields mean a FreeBSD guest
 // on bhyve, prepared by mounting its disk.
-const SchemaVersion = 2
+const SchemaVersion = 3
 
 // MinSchemaVersion is the oldest record version that can still be read.
 const MinSchemaVersion = 1
@@ -89,18 +91,38 @@ type Template struct {
 func (t Template) GuestOS() string { return osOrDefault(t.GuestOSName) }
 func (t Template) Arch() string    { return archOrDefault(t.ArchName) }
 
-type SymbolFile struct {
+// KernelFile is a file of a kernel, stored in the content store by its hash.
+type KernelFile struct {
 	Path   string `json:"path"`
 	SHA256 string `json:"sha256"`
 	Bytes  uint64 `json:"bytes"`
+	// Role is RoleExtra or RoleExtraDebug for an out-of-tree module; files
+	// of the kernel's own tree have none, so a manifest made before roles
+	// existed keeps its hash.
+	Role string `json:"role,omitempty"`
 }
-type SymbolSet struct {
+
+// Roles of out-of-tree module files.
+const (
+	RoleExtra      = "extra"
+	RoleExtraDebug = "extra-debug"
+)
+
+// Kernel is an immutable manifest of what a guest boots and is debugged
+// with: a kernel, its modules and their debug files. A named kernel comes
+// from kernel register or a pinned generation; a generation (VM set) comes
+// from a VM's build.
+type Kernel struct {
 	Record
-	Name           string       `json:"name"`
-	SourceKind     string       `json:"source_kind"`
-	Source         string       `json:"source"`
-	StoredAt       string       `json:"stored_at"`
-	Files          []SymbolFile `json:"files"`
+	// Name is the kernel's name, or VM#N for generation N of a VM.
+	Name       string `json:"name"`
+	VM         string `json:"vm,omitempty"`
+	Generation uint32 `json:"generation,omitempty"`
+	SourceKind string `json:"source_kind"`
+	Source     string `json:"source"`
+	// ModuleDirs are the out-of-tree module directories it was taken from.
+	ModuleDirs     []string     `json:"module_dirs,omitempty"`
+	Files          []KernelFile `json:"files"`
 	ManifestSHA256 string       `json:"manifest_sha256"`
 	CreatedAt      uint64       `json:"created_at"`
 	GuestOSName    string       `json:"guest_os,omitempty"`
@@ -108,10 +130,27 @@ type SymbolSet struct {
 	Release string `json:"release,omitempty"`
 	// ArchName is the architecture of the kernel; absent means amd64.
 	ArchName string `json:"arch,omitempty"`
+	// Changed and NewBytes describe a generation against the one before it.
+	Changed  []string `json:"changed,omitempty"`
+	NewBytes uint64   `json:"new_bytes,omitempty"`
 }
 
-func (s SymbolSet) GuestOS() string { return osOrDefault(s.GuestOSName) }
-func (s SymbolSet) Arch() string    { return archOrDefault(s.ArchName) }
+func (k Kernel) GuestOS() string { return osOrDefault(k.GuestOSName) }
+func (k Kernel) Arch() string    { return archOrDefault(k.ArchName) }
+
+// Build is a VM's link to a kernel build tree and out-of-tree modules.
+type Build struct {
+	Source     string   `json:"source"`
+	ModuleDirs []string `json:"module_dirs,omitempty"`
+	Kind       string   `json:"kind"`
+}
+
+// Boot is the kernel a VM last started with.
+type Boot struct {
+	Kernel   string `json:"kernel"`
+	Manifest string `json:"manifest"`
+	Release  string `json:"release,omitempty"`
+}
 
 type Phase string
 
@@ -124,10 +163,15 @@ const (
 
 type VM struct {
 	Record
-	StorageBackend string   `json:"storage_backend,omitempty"`
-	Name           string   `json:"name"`
-	Template       string   `json:"template"`
-	Symbols        string   `json:"symbols"`
+	StorageBackend string `json:"storage_backend,omitempty"`
+	Name           string `json:"name"`
+	Template       string `json:"template"`
+	// Kernel is the named kernel the VM boots; Build, when set instead, is
+	// the tree it follows, and Generation the generation it boots.
+	Kernel         string   `json:"kernel,omitempty"`
+	Build          *Build   `json:"build,omitempty"`
+	Generation     uint32   `json:"generation,omitempty"`
+	Booted         *Boot    `json:"booted,omitempty"`
 	Dataset        string   `json:"dataset"`
 	Disk           string   `json:"disk"`
 	DumpDataset    string   `json:"dump_dataset"`
@@ -165,7 +209,7 @@ type VM struct {
 	// GuestState is the hypervisor's view of a running guest, such as
 	// "guest-panicked" for a QEMU guest paused by pvpanic.
 	GuestState string `json:"guest_state,omitempty"`
-	// GuestDebug installs the symbol set's .debug files in the guest too.
+	// GuestDebug installs the kernel's .debug files in the guest too.
 	// Without it they stay on the host, where kgdb reads them.
 	GuestDebug bool `json:"guest_debug,omitempty"`
 	// TPM is the VM's TPM 2.0: TPMSwtpm or empty for none. Its state

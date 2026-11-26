@@ -12,9 +12,7 @@ import (
 	"testing"
 
 	"vmlab/internal/config"
-	"vmlab/internal/model"
 	"vmlab/internal/protocol"
-	"vmlab/internal/store"
 )
 
 // freebsdPkgConf is /etc/pkg/FreeBSD.conf from a FreeBSD 15 guest.
@@ -86,8 +84,8 @@ func TestMountedFreeBSDGuestProxySettingsFollowConfig(t *testing.T) {
 	dir, _, c := testController(t)
 	seed(t, c, dir)
 	v := createTest(t, c, "proxied", false, true)
-	var symbols model.SymbolSet
-	if e := store.Read(c.path("symbols", "debug"), &symbols); e != nil {
+	symbols, e := c.namedKernel("debug")
+	if e != nil {
 		t.Fatal(e)
 	}
 	root := filepath.Join(dir, "guest")

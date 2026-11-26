@@ -13,7 +13,7 @@ differences are listed in section 5.
 | Lab users (the `socket_group`, default `vmlab`) attacking the daemon through the control socket | Hosts shared with untrusted local users outside the lab group, beyond the file and socket permissions below |
 | Guests, which run untrusted test kernels, attacking the host | Remote or network APIs: vmlab has none |
 | Host files and processes that vmlab creates, reads or signals | Hypervisor vulnerabilities themselves (bhyve, QEMU, KVM, vmm) |
-| | Security of the guest operating systems, templates and symbol sources the administrator approves |
+| | Security of the guest operating systems, templates and kernel sources the administrator approves |
 | | NAT, DHCP, routing or firewalling of the lab network (vmlab configures none of them) |
 
 ## 2. Trust levels
@@ -38,7 +38,7 @@ differences are listed in section 5.
 - **No shell.** Every host command runs as a fixed absolute path with an
   argument array through `internal/runner`.
 - **Input validation.**
-  - VM, template and symbol names: `^[a-z0-9](?:[a-z0-9-]*[a-z0-9])?$`, at
+  - VM, template and kernel names: `^[a-z0-9](?:[a-z0-9-]*[a-z0-9])?$`, at
     most 48 characters.
   - ZFS datasets: confined to `zfs_root`.
   - Sizes and the lab CIDR: validated.
@@ -49,10 +49,12 @@ differences are listed in section 5.
     or Linux `DDDD:BB:SS.F` syntax for the host's hypervisor.
   - GDB ports: unprivileged, bound to `127.0.0.1`, and unique across VMs.
 - **Confined imports.**
-  - Templates, symbols and analysis modules are read only from
+  - Templates, kernel build trees and module directories, and analysis
+    modules are read only from
     `allowed_import_roots`, opened through `os.Root`, so a symlink swapped in
     after the check cannot escape the root.
-  - Symbol files are hashed at registration and re-hashed before each use: guest
+  - Kernel files are stored by hash in a root-only content store, hashed
+    from the stored copy, and re-hashed before each use: guest
     preparation, payload disks, analysis.
   - Analysis modules are hashed and copied through a single file handle, so
     the bytes analyzed are the bytes hashed.

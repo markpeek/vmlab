@@ -338,26 +338,96 @@ Install `kdump-tools` or `kexec-tools` in the image beforehand when using the
 need GRUB with `grub-set-default` (Debian/Ubuntu) or `grubby` (Fedora) to
 boot a delivered kernel. See `/usr/local/share/vmlab/guest/linux/README.md`.
 
-## 7. Register a matching kernel build
+## 7. Kernels
 
-Register a FreeBSD kernel build under an allowed root such as `/usr/obj`:
+A **kernel** is what a guest boots and is debugged with: the kernel, its
+modules and their debug files, each recorded with its SHA-256. A VM either
+boots a **named kernel** or follows a **build**, a kernel build tree from
+which `vm build` takes numbered **generations**. Each collected run keeps the
+kernel its dump came from, so analysis always uses the crashed kernel.
+
+Kernel files live once each in a content store, `state_root/store`, keyed by
+hash, so kernels share unchanged files. A file is deleted when no kernel,
+generation or collected run lists it.
+
+### 7.1 Iterating on your own kernel
+
+Point a VM at your build tree, here a FreeBSD build under an allowed root
+such as `/usr/obj`:
 
 ```text
-vmlab symbols register generic-15 \
-  /usr/obj/usr/src/amd64.amd64/sys/GENERIC \
-  --kind host-build
+vmlab vm create dev --template freebsd-15-ufs \
+  --build /usr/obj/usr/src/amd64.amd64/sys/GENERIC --disposable
+vmlab vm start dev && vmlab vm wait dev --ssh
 ```
 
-For a prepared imported bundle, use `--kind bundle`. The source must contain
-`kernel`, `kernel.debug`, and required `.ko`/`.ko.debug` artifacts.
+`vm create --build` takes generation 1 at once. Then, for every change:
+
+```text
+make -C /usr/src buildkernel KERNCONF=GENERIC -DKERNFAST
+vmlab vm build dev          # generation 2: only changed files are stored
+vmlab vm stop dev && vmlab vm start dev && vmlab vm wait dev --ssh
+```
+
+- **Only `vm build` reads the tree.** `vm start` boots the VM's current
+  generation, so a start is predictable even while a build runs. `vm build`
+  works while the VM runs; the new generation boots at the next start. It
+  says when nothing changed.
+- **A half-finished build is refused.** FreeBSD kernels and modules record a
+  checksum of their debug file, and Linux `bzImage` files their release;
+  `vm build` checks them.
+- **Going back:** `vm start dev --generation 1` boots an earlier generation
+  and makes it current. `vm generations dev` lists them with what changed,
+  which one is current and booted, and the runs that use them.
+- **Keeping one:** `vm generation pin dev 1 dev-good` makes it a named
+  kernel, sharing its files.
+- **Retention:** each VM keeps its newest `generations_retain` generations
+  (default 5) plus its current and last-booted ones; collected runs keep
+  their own. `build_max_bytes` (default 4G) limits one kernel. Both are
+  `vmlab.toml` settings, and `host doctor` reports the store's size.
+- `vm set-kernel dev --kernel NAME` or `--build DIR` switches a stopped VM
+  without changing its disk.
+
+### 7.2 Out-of-tree modules
+
+Add `--modules DIR`, once per directory, to `vm create --build`,
+`vm set-kernel` or `kernel register`, for modules built outside the kernel
+tree, such as a driver under development:
+
+```text
+vmlab vm create dev --template freebsd-15-ufs --disposable \
+  --build /usr/obj/usr/src/amd64.amd64/sys/GENERIC --modules /usr/obj/ebpf
+```
+
+- They are part of every generation, and checked like the kernel's own.
+- FreeBSD guests get them in `/boot/modules`, Linux guests in
+  `/lib/modules/RELEASE/extra`; a module the build no longer has is removed
+  at the next start. Loading them is the test's job (`kldload`, `modprobe`).
+- A module with the name of one in the kernel's tree is refused: the guest
+  would load only one of them.
+- `run analyze` loads their debug information automatically. `--module`
+  still adds a module that isn't part of the kernel.
+
+### 7.3 Named kernels
+
+Register kernels that aren't your build tree, such as a distribution kernel
+or a baseline several VMs share:
+
+```text
+vmlab kernel register generic-15 /usr/obj/usr/src/amd64.amd64/sys/GENERIC
+vmlab vm create base-1 --template freebsd-15-ufs --kernel generic-15
+```
+
+`--kind build` (the default) reads a build tree; `--kind bundle` a directory
+of files at its top level. A FreeBSD source must contain `kernel`,
+`kernel.debug`, and the `.ko`/`.ko.debug` pairs to include.
 
 Register a Linux kernel build tree after installing its modules into it:
 
 ```text
 make -j"$(nproc)" bzImage modules
 make modules_install INSTALL_MOD_PATH="$PWD"
-vmlab symbols register linux-dev "$PWD" \
-  --guest-os linux --kind host-build
+vmlab kernel register linux-dev "$PWD" --guest-os linux
 ```
 
 The tree needs `arch/x86/boot/bzImage` and `vmlinux` with debug info;
@@ -368,16 +438,23 @@ top level, with optional `System.map`, `config`, `initrd`, `release` and
 drivers into the kernel (`CONFIG_VIRTIO_BLK=y`, `CONFIG_EXT4_FS=y`) and
 include `CONFIG_PVPANIC=y` and `CONFIG_PVPANIC_MMIO=y`.
 
-A VM's template and symbol set must have the same guest OS.
+`kernel list` shows each named kernel's size, the space only it uses, and
+the VMs and runs that use it. `kernel remove NAME` deletes one that no VM
+uses.
 
-List registered symbol sets:
+A VM's template and kernel must have the same guest OS and architecture.
+Keep the manifest hash from JSON output with test results: it identifies the
+kernel a dump is analyzed with.
 
-```text
-vmlab symbols list
-```
+### 7.4 Upgrading from symbol sets
 
-Keep the manifest hash from JSON output with test results. It is the identity
-used to match a dump to its debugging symbols.
+Releases before kernels had symbol sets. The first start of a newer vmlabd
+moves each into the store as a named kernel of the same name, with the same
+manifest hash, points VMs at it, and removes `state_root/symbols` and
+`symbol-files`. Old collected runs stay analyzable. It copies every file
+once, which takes a few minutes for several GiB; the daemon accepts
+requests afterwards. Scripts need `kernel register` for `symbols register`
+and `--kernel` for `--symbols`.
 
 ## 8. Create and operate a VM
 
@@ -386,7 +463,7 @@ For a reusable lifecycle managed explicitly:
 ```text
 vmlab vm create test-1 \
   --template freebsd-15-ufs \
-  --symbols generic-15 \
+  --kernel generic-15 \
   --disposable
 vmlab vm start test-1
 vmlab vm status test-1
@@ -394,7 +471,7 @@ vmlab --json vm stats test-1
 ```
 
 `vm list` shows every VM with its phase, hypervisor process ID, address,
-guest OS, hypervisor, template and symbol set. Each phase is checked against
+guest OS, hypervisor, template and kernel. Each phase is checked against
 the running process, as `vm status` does; `--json` returns the full records.
 
 `vm stats` reads cumulative, per-vCPU counters for an owned, running VM:
@@ -409,7 +486,7 @@ Optional create settings include `--memory`, `--cpus`, `--gdb-port`,
 words of letters, digits and `_.,:=/+@-` appended to the kernel command line,
 such as `"oops=panic nokaslr"`.
 
-FreeBSD guests receive the symbol set's `kernel` and `.ko` files. Its
+FreeBSD guests receive the kernel's `kernel` and `.ko` files. Its
 `.debug` files (about 600 MB for a GENERIC build) stay on the host, where
 `run analyze` and the loopback GDB stub use them; DDB and DTrace in the guest
 use the symbols and CTF built into the kernel. Add `--guest-debug` only to run
@@ -433,10 +510,10 @@ a host running the other one.
 
 | Action | What happens to the VM's files |
 | --- | --- |
-| `vm create` | Creates a writable template copy (file backend) or ZFS clone and a separate dump disk. With `--share-9p`, also creates a private host directory under `state_root/shares/NAME`. The template and registered symbol set remain separate. |
-| `vm start` | FreeBSD guest on a FreeBSD host: checks the stopped guest's UFS root with `fsck_ffs -p`, mounts it on the host, updates managed network, SSH, and dump settings, and copies the registered symbol set's `kernel` and `.ko` files (and its `.debug` files only with `--guest-debug`) into guest `/boot/kernel` by filename. Without `--guest-debug`, `.debug` files of the symbol set left there by earlier releases are removed. Every other pairing: regenerates the seed and payload disks under `state_root/seeds/NAME`, which the guest applies at boot; a FreeBSD guest copies the payload kernel and modules (and `.debug` files with `--guest-debug`) into `/boot/kernel` and a Linux guest installs `lib/modules/RELEASE`. Either way, existing files with those names are overwritten on **every start**. On QEMU, the first start also creates the UEFI variable store `state_root/nvram/NAME.fd`. It then launches the hypervisor. Other guest disk changes, UEFI variables, TPM state, and 9P share contents persist. |
+| `vm create` | Creates a writable template copy (file backend) or ZFS clone and a separate dump disk. With `--share-9p`, also creates a private host directory under `state_root/shares/NAME`. The template and registered kernel remain separate. |
+| `vm start` | FreeBSD guest on a FreeBSD host: checks the stopped guest's UFS root with `fsck_ffs -p`, mounts it on the host, updates managed network, SSH, and dump settings, and copies the registered kernel's `kernel` and `.ko` files (and its `.debug` files only with `--guest-debug`) into guest `/boot/kernel` by filename. Without `--guest-debug`, `.debug` files of the kernel left there by earlier releases are removed. Every other pairing: regenerates the seed and payload disks under `state_root/seeds/NAME`, which the guest applies at boot; a FreeBSD guest copies the payload kernel and modules (and `.debug` files with `--guest-debug`) into `/boot/kernel` and a Linux guest installs `lib/modules/RELEASE`. Either way, existing files with those names are overwritten on **every start**. On QEMU, the first start also creates the UEFI variable store `state_root/nvram/NAME.fd`. It then launches the hypervisor. Other guest disk changes, UEFI variables, TPM state, and 9P share contents persist. |
 | Guest shutdown, reboot, or `vm stop` | Ends the running VM. The system disk, dump disk, seed disks, UEFI variables, and 9P share remain for the next start. `vm status` also records a VM that exited on its own as stopped, with its `exit_reason`. |
-| `vm destroy` | Requires a stopped VM. Removes its owned file-storage directory or ZFS dataset, including system and dump disks; its seed disks and UEFI variable store; its TPM state; its runtime logs and metadata; and, if enabled, recursively removes the private 9P share **and all its contents**. The template, registered symbol set, and separately collected artifacts remain. |
+| `vm destroy` | Requires a stopped VM. Removes its owned file-storage directory or ZFS dataset, including system and dump disks; its seed disks and UEFI variable store; its TPM state; its runtime logs and metadata; and, if enabled, recursively removes the private 9P share **and all its contents**. The template, registered kernel, and separately collected artifacts remain. |
 
 `--disposable` allows `vm destroy` without `--confirm`; it does not schedule
 automatic cleanup. A non-disposable VM needs `vm destroy NAME --confirm`.
@@ -444,17 +521,17 @@ Destroy a VM only after pulling any files needed from its guest disk or 9P
 share and saving any runtime logs needed for analysis. `run clean NAME` has
 the same destruction behavior for a disposable VM created with `run start`.
 
-The kernel and module copies come from the stored symbol set created by
-`symbols register`, not from a live build directory. A kernel or module placed
+The kernel and module copies come from the stored kernel created by
+`kernel register`, not from a live build directory. A kernel or module placed
 only in guest `/boot/kernel` (or `/lib/modules/RELEASE`) under a filename
 present in that set will be replaced at the next `vm start`. To make such a
-change persistent, register the desired build as a new symbol set and create
+change persistent, register the desired build as a new kernel and create
 a VM with it, or install an experimental module under a separate path such as
 `/boot/modules` and load it explicitly. `vm start` does not reset the entire
 guest disk to the template.
 
 How the kernel boots depends on the pairing. A Linux guest on QEMU boots the
-symbol set's `bzImage` directly with `root=DEVICE ro console=ttyS0,115200
+kernel's `bzImage` directly with `root=DEVICE ro console=ttyS0,115200
 panic=10` plus any `--kernel-args`. A Linux guest on bhyve, and a
 FreeBSD guest on QEMU, install the delivered kernel and reboot once when it
 differs from the running one. The serial log shows two boots and `vm status`
@@ -568,12 +645,12 @@ run only trusted kernels.
 ```text
 vmlab template import arm64-15 /approved/FreeBSD-arm64-aarch64-ufs.raw --arch arm64
 make -C /usr/src buildkernel TARGET=arm64 TARGET_ARCH=aarch64 KERNCONF=GENERIC
-vmlab symbols register arm64-generic /usr/obj/usr/src/arm64.aarch64/sys/GENERIC
-vmlab vm create arm-1 --template arm64-15 --symbols arm64-generic --cpus 2 --disposable
+vmlab kernel register arm64-generic /usr/obj/usr/src/arm64.aarch64/sys/GENERIC
+vmlab vm create arm-1 --template arm64-15 --kernel arm64-generic --cpus 2 --disposable
 ```
 
-- `symbols register` reads the architecture from the kernel. A template and
-  symbol set must match. The template's `--arch` is taken as given.
+- `kernel register` reads the architecture from the kernel. A template and
+  kernel must match. The template's `--arch` is taken as given.
 - vmlab chooses how a VM runs: hardware virtualization for the host's own
   architecture, emulation for others. `vm list` shows `qemu (emulated)`, and
   `host doctor` lists `architectures`.
@@ -586,7 +663,7 @@ vmlab vm create arm-1 --template arm64-15 --symbols arm64-generic --cpus 2 --dis
   are not evidence about real arm64 hardware.
 
 Building only `kernel` and its modules is enough: each `vm start` installs the
-symbol set's kernel and modules in the guest. Copy or register the cross-built
+kernel's kernel and modules in the guest. Copy or register the cross-built
 `sys/GENERIC` directory from an approved import root.
 
 ## 9. Use the hybrid access channels
@@ -613,7 +690,7 @@ vmlab vm ssh test-1 -- uname -a
 ```
 
 `vm wait NAME` returns when the VM is running. With `--ssh` it also waits until
-the guest runs a command, on the symbol set's kernel release if it records one,
+the guest runs a command, on the kernel's kernel release if it records one,
 so a Linux guest that still has to reboot into its kernel isn't ready. It fails
 at once when the VM stops or panics, after a minute of refused keys, or after
 `--timeout` seconds (default 300), with the last error. A VM that has been
@@ -757,7 +834,7 @@ Create and start a disposable run in one operation:
 ```text
 vmlab run start panic-1 \
   --template freebsd-15-ufs \
-  --symbols generic-15
+  --kernel generic-15
 ```
 
 Confirm the dump device and debugger policy over SSH:
@@ -792,12 +869,12 @@ If DDB appears, use its `dump` command to write the configured dump and
 
 ### 10.1 Linux guests
 
-Start the run with a Linux template and symbol set:
+Start the run with a Linux template and kernel:
 
 ```text
 vmlab run start panic-2 \
   --template debian-13 \
-  --symbols linux-dev
+  --kernel linux-dev
 ```
 
 An oops is not a panic unless the guest runs with `oops=panic` (through
@@ -875,7 +952,7 @@ The controller accepts the pair only from an allowed import root, hashes and
 copies it into the run artifact, and issues `add-kld` before requesting the
 panic string and backtraces.
 
-Linux guests are analyzed with `crash` and the symbol set's `vmlinux`, which
+Linux guests are analyzed with `crash` and the kernel's `vmlinux`, which
 writes `crash.txt` (`sys`, `bt`, `log`, `ps`, `bt -a`). It loads the symbol
 set's `lib/modules` unless `--module` files are given; for Linux a sibling
 `.ko.debug` is optional because modules can carry their own debug info.

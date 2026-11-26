@@ -88,7 +88,7 @@ recovers. Use `demo --yes` only for intentional unattended crash validation.
 
 ## Defaults and retained state
 
-The default VM is `panic-open-lab`, using template `freebsd-15-ufs`, symbol set
+The default VM is `panic-open-lab`, using template `freebsd-15-ufs`, kernel
 `generic-15`, kernel build directory
 `/usr/obj/usr/src/amd64.amd64/sys/GENERIC`, and SSH identity
 `$HOME/.ssh/vmlab`. Use `--help` for overrides.
@@ -97,7 +97,7 @@ Each deploy stages the loadable module and detached debug file under the
 controller's allowed import root by module SHA-256. A small per-VM receipt
 binds later watch and recovery commands to that exact build.
 
-The stable VM is reused only when its template, symbol set, and requested GDB
+The stable VM is reused only when its template, kernel, and requested GDB
 configuration match. A stopped VM is never reused because it may contain
 uncollected evidence. Successful recovery leaves the VM running; failures
 leave evidence untouched.

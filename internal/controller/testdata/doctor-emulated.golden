@@ -17,6 +17,7 @@ emulation:arm64-firmware
 emulation:arm64-firmware-vars
 emulation:isolation
 firmware
+kernel-store
 kernel:bridge
 kernel:nmdm
 kernel:tuntap

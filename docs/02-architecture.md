@@ -242,12 +242,12 @@ supervisor alone holds `qmp-events.sock`.
 
 ### 3.7 Guest operating systems
 
-Templates, symbol sets and VMs record `guest_os` (`freebsd` or `linux`). A VM
+Templates, kernels and VMs record `guest_os` (`freebsd` or `linux`). A VM
 also records its hypervisor, provisioning mode (`mount` or `seed`), MAC
 address, dump method, Linux root device and kernel arguments. These are fixed
 at creation and validated again whenever state is read.
 
-| Guest | Symbols | Dump methods | Analyzer |
+| Guest | Kernel files | Dump methods | Analyzer |
 |---|---|---|---|
 | FreeBSD | `kernel`, `kernel.debug`, `.ko`/`.ko.debug` | `dump-disk` | kgdb (`kgdb.txt`) |
 | Linux | `bzImage`, `vmlinux`, optional `System.map`, `config`, `initrd`, `lib/modules/RELEASE` | `guest-memory` (QEMU), `kdump` | crash (`crash.txt`) |
@@ -326,8 +326,9 @@ Controller files use the configured roots:
 ```text
 /var/db/vmlab/
 ├── templates/*.json
-├── symbols/*.json
-├── symbol-files/SYMBOL_SET/...
+├── kernels/*.json               named kernels (manifests)
+├── generations/VM/N.json        a VM's build generations; cache.json
+├── store/sha256/XX/HASH         kernel files by content, root-only
 ├── vms/*.json
 ├── seeds/VM/seed.img            CIDATA seed disk (seed provisioning)
 ├── seeds/VM/payload.img         VMLABPAYLD kernel/module payload
@@ -414,11 +415,11 @@ in pure Go (`internal/fat`) and attaches them read-only:
   hostname, key and an sshd drop-in, then its `bootcmd` runs
   `vmlab/linux-guest.sh` from the seed disk at every boot.
 - The payload disk, label `VMLABPAYLD`, carries the kernel files the guest
-  installs and a `MANIFEST` containing the symbol manifest hash.
+  installs and a `MANIFEST` containing the kernel manifest hash.
 
-Symbol files are re-verified against their recorded hashes before they are
-written to a payload. The seed's instance ID includes the manifest hash, so a
-new symbol set is applied as a new cloud-init instance.
+Kernel files are re-verified against their recorded hashes before they are
+written to a payload or a guest, or read for analysis. The seed's instance ID includes the manifest hash, so a
+new kernel is applied as a new cloud-init instance.
 
 ### 6.3 Kernel delivery
 
@@ -538,7 +539,7 @@ analyzer receives a fixed command script over standard input:
 - kgdb (FreeBSD guests): `panicstr`, all threads, and full backtraces for all
   threads, in `kgdb.txt`.
 - crash (Linux guests): `sys`, `bt`, module symbols, `log`, `ps` and `bt -a`,
-  in `crash.txt`. Without explicit modules, it loads the symbol set's
+  in `crash.txt`. Without explicit modules, it loads the kernel's
   `lib/modules/RELEASE` with `mod -S`.
 
 The analysis manifest records the VM, guest OS, analyzer, kernel, core,
@@ -550,7 +551,7 @@ them into a content-addressed artifact subdirectory, records origins and
 hashes, and loads them (`add-kld` or `mod -s`) before inspection commands.
 
 If the configured analyzer is not installed, analysis fails with a message
-naming the run directory, which already holds the core, symbol manifest and
+naming the run directory, which already holds the core, kernel manifest and
 logs for offline analysis.
 
 ## 10. Lifecycle and cleanup invariants

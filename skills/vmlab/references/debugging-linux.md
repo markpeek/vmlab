@@ -30,7 +30,7 @@ Choose a dump method when the VM is created:
   kexec-tools installed.
 
 Use the gdbstub (`--gdb-port`) for live debugging that needs breakpoints or
-stepping. Load `vmlinux` from the symbol set and `scripts/gdb/vmlinux-gdb.py`
+stepping. Load `vmlinux` from the kernel and `scripts/gdb/vmlinux-gdb.py`
 from the kernel tree, and boot with `nokaslr` so addresses match.
 
 ## Crash triage order
@@ -41,7 +41,7 @@ from the kernel tree, and boot with `nokaslr` so addresses match.
    inspected over the gdbstub before collection.
 3. Collect according to the dump method (see commands.md). Verify that
    `collection.json` reports successful extraction and verification.
-4. Verify the symbol manifest hash and `release` match the kernel the guest
+4. Verify the kernel manifest hash and `release` match the kernel the guest
    ran. Check `uname -r` from earlier SSH output or the `Linux version` line
    on serial.
 5. Read `crash.txt`. It contains, in order:

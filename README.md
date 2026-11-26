@@ -136,7 +136,7 @@ Then, on either host:
 ```sh
 vmlab host init --confirm
 vmlab --json host doctor
-make install-skill CODEX_SKILLS_DIR=/home/USER/.codex/skills
+make install-skill SKILLS_DIR=$HOME/.claude/skills   # or ~/.codex/skills
 ```
 
 Only trusted lab users should belong to `vmlab`: they can run test kernels and

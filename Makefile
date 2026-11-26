@@ -40,11 +40,11 @@ install:
 	sh scripts/install.sh "$(PREFIX)" "$(DESTDIR)"
 
 install-skill:
-	test -n "$(CODEX_SKILLS_DIR)"
-	install -d $(CODEX_SKILLS_DIR)/vmlab/agents $(CODEX_SKILLS_DIR)/vmlab/references
-	install -m 0644 skills/vmlab/SKILL.md $(CODEX_SKILLS_DIR)/vmlab/
-	install -m 0644 skills/vmlab/agents/openai.yaml $(CODEX_SKILLS_DIR)/vmlab/agents/
-	install -m 0644 skills/vmlab/references/*.md $(CODEX_SKILLS_DIR)/vmlab/references/
+	@test -n "$(SKILLS_DIR)" || { echo "set SKILLS_DIR, for example SKILLS_DIR=$$HOME/.claude/skills" >&2; exit 1; }
+	install -d $(SKILLS_DIR)/vmlab/agents $(SKILLS_DIR)/vmlab/references
+	install -m 0644 skills/vmlab/SKILL.md $(SKILLS_DIR)/vmlab/
+	install -m 0644 skills/vmlab/agents/openai.yaml $(SKILLS_DIR)/vmlab/agents/
+	install -m 0644 skills/vmlab/references/*.md $(SKILLS_DIR)/vmlab/references/
 
 clean:
 	rm -rf bin coverage

@@ -47,6 +47,11 @@ type platform interface {
 	// fixing what is safe to fix; with repair it fixes everything. It
 	// returns the checker's output.
 	checkUFS(device string, repair bool) (string, error)
+	// ext4Tools are the host's e2fsprogs and depmod, for Linux guest roots.
+	ext4Tools() ext4Tools
+	// partitionDevice names partition n (0: the whole disk) of an attached
+	// image or volume.
+	partitionDevice(disk string, n int) string
 	// fsType maps a portable file system name ("ufs", "ext4", "msdos") to
 	// this host's mount type.
 	fsType(name string) string

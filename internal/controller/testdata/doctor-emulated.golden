@@ -22,6 +22,7 @@ kernel:bridge
 kernel:nmdm
 kernel:tuntap
 kernel:vmm
+linux-modules
 tpm:swtpm
 zfs-root
 {"hypervisor":"bhyve","host_os":"freebsd","storage":"zfs","guest_os":["freebsd","linux"],"dump_methods":["dump-disk","kdump"],"analyzers":null,"gdb_stub":true,"tpm":null,"architectures":{"amd64":"hardware","arm64":"emulated"}}

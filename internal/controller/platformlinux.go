@@ -23,6 +23,9 @@ const (
 	findmnt   = "/usr/bin/findmnt"
 	linuxMnt  = "/usr/bin/mount"
 	linuxUmnt = "/usr/bin/umount"
+	e2fsck    = "/usr/sbin/e2fsck"
+	debugfs   = "/usr/sbin/debugfs"
+	depmod    = "/usr/sbin/depmod"
 )
 
 // linuxPlatform drives a Linux host with iproute2, losetup, mount and /proc.
@@ -289,6 +292,20 @@ func (h *linuxPlatform) unmount(mountpoint string) error {
 }
 func (h *linuxPlatform) checkUFS(string, bool) (string, error) {
 	return "", fmt.Errorf("a Linux host can't check UFS file systems")
+}
+
+func (h *linuxPlatform) ext4Tools() ext4Tools { return ext4Tools{e2fsck, debugfs, depmod} }
+
+// partitionDevice follows the kernel's names for loop devices (loop0p1) and
+// udev's for ZFS volumes (disk-part1).
+func (h *linuxPlatform) partitionDevice(disk string, n int) string {
+	switch {
+	case n == 0:
+		return disk
+	case strings.HasPrefix(disk, "/dev/zvol/"):
+		return fmt.Sprintf("%s-part%d", disk, n)
+	}
+	return fmt.Sprintf("%sp%d", disk, n)
 }
 
 func (h *linuxPlatform) fsType(name string) string {

@@ -167,7 +167,7 @@ func Command() *cobra.Command {
 			}
 		case "vm_start":
 			f.Uint32Var(&generation, "generation", 0, "Boot this generation of the VM's build, which becomes current")
-			f.BoolVar(&r.Repair, "repair", false, "If the guest's root file system is damaged, repair it with fsck_ffs -y, which can remove damaged files")
+			f.BoolVar(&r.Repair, "repair", false, "If the guest's root file system is damaged, repair it (fsck_ffs -y for FreeBSD guests, e2fsck -fy for Linux guests on QEMU), which can remove damaged files")
 		case "vm_stop":
 			f.BoolVar(&r.Force, "force", false, "Force poweroff")
 		case "vm_logs":

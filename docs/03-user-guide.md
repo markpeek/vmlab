@@ -511,7 +511,7 @@ a host running the other one.
 | Action | What happens to the VM's files |
 | --- | --- |
 | `vm create` | Creates a writable template copy (file backend) or ZFS clone and a separate dump disk. With `--share-9p`, also creates a private host directory under `state_root/shares/NAME`. The template and registered kernel remain separate. |
-| `vm start` | FreeBSD guest on a FreeBSD host: checks the stopped guest's UFS root with `fsck_ffs -p`, mounts it on the host, updates managed network, SSH, and dump settings, and copies the registered kernel's `kernel` and `.ko` files (and its `.debug` files only with `--guest-debug`) into guest `/boot/kernel` by filename. Without `--guest-debug`, `.debug` files of the kernel left there by earlier releases are removed. Every other pairing: regenerates the seed and payload disks under `state_root/seeds/NAME`, which the guest applies at boot; a FreeBSD guest copies the payload kernel and modules (and `.debug` files with `--guest-debug`) into `/boot/kernel` and a Linux guest installs `lib/modules/RELEASE`. Either way, existing files with those names are overwritten on **every start**. On QEMU, the first start also creates the UEFI variable store `state_root/nvram/NAME.fd`. It then launches the hypervisor. Other guest disk changes, UEFI variables, TPM state, and 9P share contents persist. |
+| `vm start` | FreeBSD guest on a FreeBSD host: checks the stopped guest's UFS root with `fsck_ffs -p`, mounts it on the host, updates managed network, SSH, and dump settings, and copies the registered kernel's `kernel` and `.ko` files (and its `.debug` files only with `--guest-debug`) into guest `/boot/kernel` by filename. Without `--guest-debug`, `.debug` files of the kernel left there by earlier releases are removed. Every other pairing: regenerates the seed and payload disks under `state_root/seeds/NAME`, which the guest applies at boot; a FreeBSD guest copies the payload kernel and modules (and `.debug` files with `--guest-debug`) into `/boot/kernel` and a Linux guest installs `lib/modules/RELEASE`. For a Linux guest on QEMU with an ext2/3/4 root, `vm start` first checks the root with `e2fsck -p` and writes `lib/modules/RELEASE` into it with `debugfs` when the kernel changed, so the modules are there before init starts. Either way, existing files with those names are overwritten on **every start**. On QEMU, the first start also creates the UEFI variable store `state_root/nvram/NAME.fd`. It then launches the hypervisor. Other guest disk changes, UEFI variables, TPM state, and 9P share contents persist. |
 | Guest shutdown, reboot, or `vm stop` | Ends the running VM. The system disk, dump disk, seed disks, UEFI variables, and 9P share remain for the next start. `vm status` also records a VM that exited on its own as stopped, with its `exit_reason`. |
 | `vm destroy` | Requires a stopped VM. Removes its owned file-storage directory or ZFS dataset, including system and dump disks; its seed disks and UEFI variable store; its TPM state; its runtime logs and metadata; and, if enabled, recursively removes the private 9P share **and all its contents**. The template, registered kernel, and separately collected artifacts remain. |
 
@@ -1123,9 +1123,12 @@ exclusive endpoint owner.
 ### `vm start` says the root file system is damaged
 
 After a panic, reset or forced stop, the guest's root file system is unclean.
-`vm start` runs `fsck_ffs -p` on it before the host mounts it, which skips a
-clean file system and repairs what an interrupted one is expected to need. The
-host kernel would otherwise mount it read-write as it is.
+For a FreeBSD guest on a FreeBSD host, `vm start` runs `fsck_ffs -p` on it
+before the host mounts it, which skips a clean file system and repairs what an
+interrupted one is expected to need. The host kernel would otherwise mount it
+read-write as it is. For a Linux guest on QEMU, `vm start` runs `e2fsck -p`
+before writing the kernel's modules into the root: it replays the journal a
+panic leaves behind, which ext4's clean flag doesn't show.
 
 If it needs more than that, `vm start` fails without mounting it or starting
 the VM. Read the output with `vm logs NAME` (`fsck`), then either examine the
@@ -1135,7 +1138,7 @@ disk or repair it:
 vmlab vm start NAME --repair
 ```
 
-`--repair` runs `fsck_ffs -y`, which can remove damaged files, so don't use it
+`--repair` runs `fsck_ffs -y` (FreeBSD) or `e2fsck -fy` (Linux), which can remove damaged files, so don't use it
 on a disk that is evidence of a file system bug. The check itself changes an
 unclean disk too. `run collect` copies the last output as `fsck.log`; collect
 before restarting a VM whose dump you need.

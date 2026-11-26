@@ -53,8 +53,14 @@ func (c *Controller) writeSeeds(v model.VM) (model.VM, error) {
 	if e != nil {
 		return v, e
 	}
+	return c.writeSeedsWith(v, kern, files)
+}
+
+// writeSeedsWith writes the seeds for a kernel whose files are verified.
+func (c *Controller) writeSeedsWith(v model.VM, kern model.Kernel, files []kernelFile) (model.VM, error) {
 	dir := c.seedDir(v.Name)
-	if e = os.MkdirAll(dir, 0700); e != nil {
+	e := os.MkdirAll(dir, 0700)
+	if e != nil {
 		return v, e
 	}
 	if e = os.Chmod(dir, 0700); e != nil {
@@ -282,10 +288,13 @@ manifest=$(cat /run/vmlab/payload/MANIFEST 2>/dev/null)
 modules="/lib/modules/$release"
 if [ -n "$release" ] && [ -f "/run/vmlab/payload/modules/$release.tar" ] &&
 	{ [ -z "$manifest" ] || [ "$manifest" != "$(cat "$modules/.vmlab-manifest" 2>/dev/null)" ]; }; then
-	# A panic or hard reset soon after boot must not catch a half-written
-	# module tree: the guest needs it, vfat included, to read this seed. The
-	# new tree is flushed before it replaces the old one, and the marker that
-	# skips an unchanged set on later boots is written last.
+	# On QEMU vmlabd has usually written this tree into an ext2/3/4 root
+	# before boot, with the same marker, so this runs only for other roots,
+	# hosts without e2fsprogs and bhyve. A panic or hard reset soon after
+	# boot must not catch a half-written module tree: the guest needs it,
+	# vfat included, to read this seed. The new tree is flushed before it
+	# replaces the old one, and the marker that skips an unchanged set on
+	# later boots is written last.
 	rm -rf "$modules.vmlab-new" "$modules.vmlab-old"
 	mkdir -p "$modules.vmlab-new" &&
 		tar -xf "/run/vmlab/payload/modules/$release.tar" -C "$modules.vmlab-new" &&
@@ -304,8 +313,12 @@ fi
 # On bhyve, which cannot boot a kernel directly, the delivered kernel is
 # installed in /boot and made the boot loader's default. The guest then
 # reboots once into it, marking the reboot on its dump disk so the supervisor
-# continues the VM; any unmarked reboot, such as after a panic, ends it.
-if $install && [ -n "$release" ] && [ -f /run/vmlab/payload/boot/bzImage ] && [ "$(uname -r)" != "$release" ]; then
+# continues the VM; any unmarked reboot, such as after a panic, ends it. A
+# rebuild usually keeps its release, so the kernel's manifest, recorded
+# before the reboot, decides whether the running kernel is the delivered one.
+kernel_marker=/var/lib/vmlab/kernel-manifest
+if $install && [ -n "$release" ] && [ -f /run/vmlab/payload/boot/bzImage ] &&
+	{ [ "$(uname -r)" != "$release" ] || [ "$manifest" != "$(cat "$kernel_marker" 2>/dev/null)" ]; }; then
 	install -m 0644 /run/vmlab/payload/boot/bzImage "/boot/vmlinuz-$release"
 	initrd="/boot/initrd.img-$release"
 	command -v update-initramfs >/dev/null || initrd="/boot/initramfs-$release.img"
@@ -346,6 +359,7 @@ if $install && [ -n "$release" ] && [ -f /run/vmlab/payload/boot/bzImage ] && [ 
 	fi
 	if $default; then
 		echo "vmlab: rebooting into kernel $release" > /dev/console
+		mkdir -p "${kernel_marker%%/*}" && echo "$manifest" > "$kernel_marker"
 		printf '%[8]s %%s\n' "$release" | dd of="$dump" bs=512 count=1 conv=sync 2>/dev/null
 		sync
 		umount /run/vmlab/payload

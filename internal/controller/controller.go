@@ -390,6 +390,9 @@ func (c *Controller) doctor() []protocol.DoctorCheck {
 		checks = append(checks, protocol.DoctorCheck{Name: name, OK: e == nil && s.Mode().IsRegular(), Detail: p})
 	}
 	checks = append(checks, c.tpmCheck(), c.kernelStoreCheck())
+	if c.Config.Hypervisor == config.QEMU || c.Config.AllowEmulation {
+		checks = append(checks, c.linuxModulesCheck())
+	}
 	if c.Config.GuestProxy != "" {
 		checks = append(checks, c.proxyCheck())
 	}

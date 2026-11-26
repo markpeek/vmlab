@@ -730,6 +730,14 @@ func TestLinuxGuestScriptOnBhyve(t *testing.T) {
 	if strings.Contains(script, "kexec") || strings.Contains(script, "%!") {
 		t.Fatal("script uses kexec or has a formatting error")
 	}
+	// A rebuild with the same release is installed too: the manifest of the
+	// kernel last installed, recorded before the reboot into it, decides.
+	install := strings.Index(script, `[ "$manifest" != "$(cat "$kernel_marker" 2>/dev/null)" ]`)
+	record := strings.Index(script, `mkdir -p "${kernel_marker%/*}" && echo "$manifest" > "$kernel_marker"`)
+	reboot := strings.Index(script, "systemctl reboot")
+	if install < 0 || record < install || reboot < record || !strings.Contains(script, "kernel_marker=/var/lib/vmlab/kernel-manifest") {
+		t.Fatal("script doesn't reinstall a same-release kernel", install, record, reboot)
+	}
 	for _, want := range []string{`"$instance" != "$(cat /var/lib/vmlab/host-keys`, "ssh-keygen -A", `install -m 0600 "$here/authorized_keys" /root/.ssh/authorized_keys`, `"$here/sshd_config" /etc/ssh/sshd_config.d/50-vmlab.conf`} {
 		if !strings.Contains(script, want) {
 			t.Errorf("script lacks %q", want)

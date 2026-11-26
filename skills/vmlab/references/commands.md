@@ -182,12 +182,16 @@ Each `vm start` installs the registered kernel:
   `/boot/kernel`, overwriting same-named files there.
 - Every other combination: the kernel goes on a seed and payload disk that the
   guest applies at boot. A FreeBSD guest on QEMU reboots once when its kernel
-  changes. A Linux guest on QEMU boots the kernel's `bzImage` directly.
+  changes. A Linux guest on QEMU boots the kernel's `bzImage` directly; for
+  an ext2/3/4 root, `vm start` first writes the kernel's modules into it with
+  e2fsprogs, so a kernel with a new release boots. `vm logs NAME` shows this
+  under `fsck`; "left to the guest at boot" means it didn't, and why.
 
-Before mounting a FreeBSD guest's root, `vm start` runs `fsck_ffs -p` on it;
-`vm logs` shows the output as `fsck`. If the file system is damaged beyond
-that, the start fails and nothing is mounted. `vm start NAME --repair` runs
-`fsck_ffs -y`, which can remove damaged files: ask the user first, especially
+Before mounting a FreeBSD guest's root, `vm start` runs `fsck_ffs -p` on it,
+and before writing a Linux guest's modules, `e2fsck -p`; `vm logs` shows the
+output as `fsck`. If the file system is damaged beyond that, the start fails
+and nothing is changed. `vm start NAME --repair` runs `fsck_ffs -y` or
+`e2fsck -fy`, which can remove damaged files: ask the user first, especially
 when the test concerns file systems.
 
 `vm stop` asks for an ACPI poweroff: SIGTERM to bhyve, or QMP

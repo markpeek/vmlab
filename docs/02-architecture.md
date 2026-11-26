@@ -158,7 +158,7 @@ the disk and ext4's superblock starts at byte 1024, so that sector is free.
 The supervisor clears the marker before rerunning, and clears any stale
 marker at startup. Every unmarked reboot, including one after a panic, ends
 the VM as before. The controller grants this for guests that install a
-delivered kernel through their own boot loader (section 6.3). QEMU restarts
+delivered kernel through their own boot loader (section 6.4). QEMU restarts
 reconnect to the console broker, which keeps logging across them.
 
 ### 3.4 `vmlab-console`
@@ -405,7 +405,8 @@ requires a FreeBSD host.
 ### 6.2 Seed provisioning
 
 The controller never mounts the guest root. It writes two small FAT32 images
-in pure Go (`internal/fat`) and attaches them read-only:
+in pure Go (`internal/fat`) and attaches them read-only. For a Linux guest on
+QEMU it also writes the module tree into the root (6.3).
 
 - The seed disk, label `CIDATA`, is a cloud-init NoCloud source with
   `meta-data`, `user-data` and `network-config` (version 2, a static address
@@ -421,14 +422,45 @@ Kernel files are re-verified against their recorded hashes before they are
 written to a payload or a guest, or read for analysis. The seed's instance ID includes the manifest hash, so a
 new kernel is applied as a new cloud-init instance.
 
-### 6.3 Kernel delivery
+### 6.3 Linux modules on QEMU
+
+A Linux guest booted directly by QEMU needs `lib/modules/RELEASE` before init
+runs: udev, modules-load and fstab mounts load modules long before cloud-init
+runs the seed script, and vfat, which the seed disk and `/boot/efi` need, is
+usually a module. So before each start, for an ext2/3/4 root, `vm start`:
+
+1. reads the GPT and superblock itself to find the root partition named by
+   `--root-device` (`/dev/vdaN`) and recognize the file system;
+2. skips the rest if the file system is clean and its
+   `RELEASE/.vmlab-manifest` matches the kernel;
+3. attaches the disk (`losetup --partscan` or `mdconfig`; a ZFS volume's
+   partition device directly) and runs `e2fsck -p` on the partition,
+   replaying the journal a panic leaves. A root it can't fix fails the
+   start; `--repair` runs `e2fsck -fy` first. e2fsprogs gets the partition
+   device, not `DISK?offset=N`, because e2fsck drops the offset when it
+   reopens the file system after replaying a journal;
+4. indexes the tree with the host's `depmod -b` on a staging tree of
+   symlinks into the store, when the host has `depmod`;
+5. in one `debugfs -w` session, removes the release's old tree and any
+   half-installed one, writes the new one owned by root, and writes the
+   marker last. Paths are absolute below the real module directory
+   (`/usr/lib/modules` when `/lib` links to `usr/lib`, since debugfs doesn't
+   follow a symlink at the end of a path). Every name read from the guest
+   must match a conservative character set. debugfs exits 0 when a command
+   fails, so its stderr is the failure report;
+6. checks the result with `e2fsck -fn`.
+
+The output is in `vm logs` as `fsck`. Other roots, and hosts without
+e2fsprogs, keep the seed script's install at boot.
+
+### 6.4 Kernel delivery
 
 | Pairing | Delivery |
 |---|---|
 | FreeBSD on bhyve | copied into `/boot/kernel` by mount provisioning |
 | FreeBSD on QEMU | payload `boot/kernel/`; the rc.d hook installs it when `MANIFEST` differs and reboots once, which the supervisor allows (`--reboots 1`) |
-| Linux on QEMU | direct kernel boot: `-kernel bzImage [-initrd]` with `root=DEVICE ro console=ttyS0,115200 panic=10`, `crashkernel=256M` for kdump, and any `--kernel-args`; payload carries `lib/modules/RELEASE`, installed with `depmod` |
-| Linux on bhyve | when `uname -r` differs, the guest script installs the payload's `bzImage` as `/boot/vmlinuz-RELEASE`, builds an initrd (update-initramfs or dracut) unless one is delivered, makes it the default with `grub-set-default` (Debian/Ubuntu, `GRUB_DEFAULT=saved`) or `grubby` (Fedora), and reboots once, marked; modules as above |
+| Linux on QEMU | direct kernel boot: `-kernel bzImage [-initrd]` with `root=DEVICE ro console=ttyS0,115200 panic=10`, `crashkernel=256M` for kdump, and any `--kernel-args`; `lib/modules/RELEASE` is written into an ext2/3/4 root before boot (6.3), and the payload carries it for other roots |
+| Linux on bhyve | when `uname -r` differs, or a rebuild keeps the release but its manifest differs from `/var/lib/vmlab/kernel-manifest`, the guest script installs the payload's `bzImage` as `/boot/vmlinuz-RELEASE`, builds an initrd (update-initramfs or dracut) unless one is delivered, makes it the default with `grub-set-default` (Debian/Ubuntu, `GRUB_DEFAULT=saved`) or `grubby` (Fedora), and reboots once, marked; modules as above |
 
 Only the guest knows whether it must reboot, so it marks the reboot itself.
 A guest already running the delivered kernel writes no marker, and a later

@@ -23,6 +23,7 @@ acceptance has passed.
 | bhyve and QEMU argument arrays | exact-argv tests, including QEMU option escaping |
 | Guest kernel/network/dump/SSH preparation (mount) | confined mounted-directory tests |
 | Seed and payload disks (cloud-init, FreeBSD hook, Linux guest script) | generated-content tests; FAT32 images read back by mtools when installed |
+| Linux module trees written into ext4 roots (GPT and superblock reading, e2fsck results, debugfs sessions, unsafe guest names, hosts without depmod) | parser and exit-code tests; real images made with mkfs.ext4 and checked with e2fsck when e2fsprogs is installed |
 | QMP client | fake-socket command, event and error tests |
 | Linux network, image attachment and `/proc` identity | recorded iproute2/losetup/findmnt commands and parser tests |
 | Serial capture, single writer, slow reader detachment | console broker tests, nmdm device and QEMU serial socket |
@@ -214,15 +215,26 @@ crash 8.0.6 and file storage on ext4:
 - `vm list`, `vm wait`, identity order and `--ssh-option` limits;
 - FreeBSD/arm64 under emulation: seed provisioning, a panic and its dump;
 - the permission checks: the lab group can reach the control and console
-  sockets but not QMP, serial or swtpm sockets.
+  sockets but not QMP, serial or swtpm sockets;
+- on 2026-11-26, kernels, builds and generations: migration of four symbol
+  sets, `vm build` on a Debian build tree (unchanged, half-finished, a new
+  release), out-of-tree modules added and dropped, pruning, pinning,
+  `--generation`, and collect and analyze of a generation's panic;
+- module trees written into the ext4 root before boot (e2fsprogs 1.47.2): a
+  generation with a new release boots, which it didn't when the seed script
+  installed the modules (no vfat for `/boot/efi`, emergency mode); after a
+  panic, `e2fsck` replays the journal and the next generation boots;
+  `depmod` indexes an out-of-tree module, which loads; `vm start --repair`.
 
 Not verified on Linux: ZFS storage, PCI passthrough, Fedora or Ubuntu guests,
 and kgdb analysis (the dump is left for offline analysis).
 
 **FreeBSD/bhyve**: changes up to 722d0b4 were tested there live, including a
 Debian guest. Later changes to the Linux guest script (module installation and
-SSH setup at every boot) have run only on QEMU so far; check Linux guests on
-bhyve again before relying on them.
+SSH setup at every boot, and reinstalling a rebuild that keeps its release)
+have run only on QEMU or in script tests so far; check Linux guests on bhyve
+again before relying on them. Writing module trees with e2fsprogs from
+FreeBSD packages (QEMU guests on FreeBSD hosts) is untested.
 
 ## Local checks
 

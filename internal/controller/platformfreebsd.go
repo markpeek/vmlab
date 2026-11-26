@@ -242,6 +242,20 @@ func (h *freebsdPlatform) checkUFS(device string, repair bool) (string, error) {
 	return out + text, e
 }
 
+// ext4Tools are e2fsprogs from packages. FreeBSD has no depmod, so a Linux
+// kernel delivered without modules.dep is left to the guest's seed script.
+func (h *freebsdPlatform) ext4Tools() ext4Tools {
+	return ext4Tools{fsck: "/usr/local/sbin/e2fsck", debugfs: "/usr/local/sbin/debugfs"}
+}
+
+// partitionDevice follows GEOM's names: md0p1, and diskp1 for a volume.
+func (h *freebsdPlatform) partitionDevice(disk string, n int) string {
+	if n == 0 {
+		return disk
+	}
+	return fmt.Sprintf("%sp%d", disk, n)
+}
+
 func (h *freebsdPlatform) fsType(name string) string {
 	return map[string]string{"ufs": "ufs", "ext4": "ext2fs", "msdos": "msdosfs"}[name]
 }

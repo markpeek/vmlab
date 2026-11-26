@@ -8,6 +8,7 @@ import (
 	"syscall"
 	"time"
 
+	"vmlab/internal/config"
 	"vmlab/internal/detach"
 	"vmlab/internal/model"
 	"vmlab/internal/store"
@@ -159,8 +160,8 @@ func (c *Controller) startWith(name string, repair bool, generation *uint32) (v 
 	if e = c.runnable(v); e != nil {
 		return v, e
 	}
-	if repair && v.Provisioning() != model.ProvisionMount {
-		return v, fmt.Errorf("--repair applies only to VMs prepared by mounting their disk")
+	if repair && v.Provisioning() != model.ProvisionMount && (v.GuestOS() != model.Linux || v.Hypervisor() != config.QEMU) {
+		return v, fmt.Errorf("--repair applies only to VMs whose root vmlab checks before boot: FreeBSD guests prepared by mounting their disk and Linux guests on QEMU")
 	}
 	if generation != nil {
 		if e = c.selectGeneration(&v, *generation); e != nil {

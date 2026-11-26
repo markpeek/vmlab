@@ -135,11 +135,21 @@ func macFor(tap uint16) string {
 // FreeBSD root directly; seed mode regenerates the seed and payload disks.
 func (c *Controller) prepareGuest(v model.VM, repair bool) (model.VM, error) {
 	if v.Provisioning() == model.ProvisionSeed {
-		v, e := c.writeSeeds(v)
+		kern, e := c.kernelFor(v)
 		if e != nil {
 			return v, e
 		}
-		return v, c.save(v)
+		files, e := c.verifiedKernel(kern)
+		if e != nil {
+			return v, e
+		}
+		if v, e = c.writeSeedsWith(v, kern, files); e != nil {
+			return v, e
+		}
+		if e = c.save(v); e != nil || c.Config.DryRun {
+			return v, e
+		}
+		return v, c.prepareLinuxRoot(v, kern, files, repair)
 	}
 	if c.Config.DryRun {
 		return v, nil
@@ -161,6 +171,12 @@ func (c *Controller) fsckLog(name string) string { return filepath.Join(c.runtim
 // checkGuestRoot checks v's root file system before the host mounts it.
 func (c *Controller) checkGuestRoot(v model.VM, device string, repair bool) error {
 	text, e := c.platform.checkUFS(device, repair)
+	return c.recordRootCheck(v, text, e, "mounted")
+}
+
+// recordRootCheck keeps the output of a check of v's root for vm logs and
+// turns a failed check into an error that says how to repair it.
+func (c *Controller) recordRootCheck(v model.VM, text string, e error, action string) error {
 	if writeErr := os.WriteFile(c.fsckLog(v.Name), []byte(text), 0640); writeErr != nil {
 		return errors.Join(e, writeErr)
 	}
@@ -168,7 +184,21 @@ func (c *Controller) checkGuestRoot(v model.VM, device string, repair bool) erro
 		return nil
 	}
 	lines, _ := tail(c.fsckLog(v.Name), 3)
-	return fmt.Errorf("the root file system of VM %s is damaged and was not mounted: %s; see vm logs (fsck). To repair it, which can remove damaged files, use vm start %s --repair (%w)", v.Name, strings.Join(lines, "; "), v.Name, e)
+	return fmt.Errorf("the root file system of VM %s is damaged and was not %s: %s; see vm logs (fsck). To repair it, which can remove damaged files, use vm start %s --repair (%w)", v.Name, action, strings.Join(lines, "; "), v.Name, e)
+}
+
+// prepareLinuxRoot writes a Linux guest's modules into its root before a
+// direct kernel boot; see ext4.go.
+func (c *Controller) prepareLinuxRoot(v model.VM, kern model.Kernel, files []kernelFile, repair bool) error {
+	defer func() { _ = os.RemoveAll(filepath.Join(c.runtime(v.Name), "depmod")) }()
+	text, e := c.writeLinuxModules(v, kern, files, repair)
+	if text == "" && e == nil {
+		return nil
+	}
+	if errors.Is(e, errDamaged) {
+		return c.recordRootCheck(v, text, e, "written")
+	}
+	return errors.Join(e, c.recordRootCheck(v, text, nil, ""))
 }
 
 func (c *Controller) prepareGuestDevice(v model.VM, repair bool) error {

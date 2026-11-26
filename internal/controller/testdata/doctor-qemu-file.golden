@@ -15,6 +15,7 @@ firmware
 firmware-vars
 kernel-store
 kernel:bridge
+linux-modules
 passthrough:0000:03:00.0
 qemu-version
 ssh-authorized-key

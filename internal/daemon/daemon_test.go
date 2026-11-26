@@ -262,6 +262,11 @@ func TestTightenTreeRestoresRuntimeGroup(t *testing.T) {
 	if e = os.WriteFile(outside, nil, 0600); e != nil {
 		t.Fatal(e)
 	}
+	// BSD file systems give a new file its directory's group, which can be
+	// the group the test moves to.
+	if e = os.Chown(outside, -1, from); e != nil {
+		t.Fatal(e)
+	}
 	if e = os.Symlink(outside, filepath.Join(vm, "link")); e != nil {
 		t.Fatal(e)
 	}

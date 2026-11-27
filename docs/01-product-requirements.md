@@ -2,7 +2,7 @@
 
 ## 1. Purpose
 
-`vmlab` provides Codex and trusted local operators with a constrained way
+`vmlab` gives AI coding agents and trusted local operators a constrained way
 to create disposable FreeBSD and Linux virtual machines, exercise kernels and
 device drivers, preserve kernel panics, and perform repeatable postmortem
 analysis.
@@ -20,13 +20,13 @@ The product must:
 - Offer the same commands, protocol and agent workflow on every supported
   host and guest pairing, and report what a host supports rather than letting
   clients discover limits through failures.
-- Expose a narrow, structured interface suitable for both people and Codex.
+- Expose a narrow, structured interface suitable for both people and AI coding agents.
 - Keep privileged resource management inside a validating controller.
 - Preserve serial output even when the guest network or kernel fails.
 - Use SSH for routine guest commands and file transfer while the guest is
   healthy.
 - Store crash dumps separately from the guest system disk.
-- Bind every analysis to the exact registered kernel kernel manifest.
+- Bind every analysis to the exact registered kernel manifest.
 - Keep normal driver deployment and test execution independent from crash
   recovery, while making controlled panic demonstrations reproducible.
 - Notify the operator when serial capture detects a panic and present the
@@ -42,18 +42,19 @@ A developer imports a known FreeBSD or Linux image, registers a matching
 kernel build, loads or exercises a driver, reproduces a fault, and examines
 the resulting core dump.
 
-### 3.2 Codex-operated debugging session
+### 3.2 Agent-operated debugging session
 
-Codex follows the installed `vmlab` skill and invokes only the structured
-client. The controller enforces lifecycle, path, dataset, device, and
+An AI coding agent follows the installed `vmlab` skill and invokes only the
+structured client. The controller enforces lifecycle, path, dataset, device, and
 passthrough constraints independently of the model.
 
 ### 3.3 Lab administrator
 
 An administrator configures the hypervisor, storage backend and root, trusted
-group, import roots, SSH public key, private network, firmware, analyzers, and
-optional PCI passthrough allowlist.
-The administrator can audit durable VM, template, symbol, and artifact state.
+group, import roots, SSH public key, private network, firmware, analyzers,
+kernel retention, and optional PCI passthrough allowlist, software TPM, guest
+package proxy and arm64 emulation.
+The administrator can audit durable VM, template, kernel, and artifact state.
 
 ## 4. Functional requirements
 
@@ -70,25 +71,27 @@ The supported host and guest matrix is:
 | FreeBSD/amd64, bhyve | mount provisioning; dump disk, `savecore`, kgdb | seed provisioning, one provisioning reboot into the delivered kernel; kdump, crash |
 | Linux/amd64, QEMU/KVM | seed provisioning, one provisioning reboot; dump disk, built-in reader, kgdb | seed provisioning, direct kernel boot; guest memory or kdump, crash |
 
-On FreeBSD, required facilities are bhyve/vmm, nmdm, bridge, and tuntap. The
-default host configuration should not request `if_tuntap` when the running
-kernel already contains it. On Linux, required facilities are `/dev/kvm`,
-`/dev/net/tun`, QEMU 7.2 or later, OVMF code and variable templates, iproute2
-and, for file storage, `losetup` and `findmnt`. The bridge module may load on
-demand. Host forwarding and bridge netfilter settings must be reported, not
-changed. Allowlisted passthrough devices must be reported as bound or not
-bound to `vfio-pci`.
+Required host facilities:
+
+| Host | Required |
+|---|---|
+| FreeBSD | vmm, nmdm, bridge, tuntap (built in or loaded) |
+| Linux | `/dev/kvm`, `/dev/net/tun`, QEMU 7.2 or later, OVMF, iproute2; `losetup` and `findmnt` for file storage |
+
+On Linux, `host doctor` reports IP forwarding, bridge netfilter and the
+`vfio-pci` binding of allowlisted devices. It never changes them.
 
 `host doctor` must also return a capabilities block naming the hypervisor,
 host OS, storage backend, guest operating systems, dump methods, installed
-analyzers, and gdb-stub support. A missing analyzer is reported but does not
+analyzers, gdb-stub support, TPM support, and how each guest architecture
+runs (hardware or emulated). A missing analyzer is reported but does not
 make the host unready.
 
 ### 4.2 Template management
 
 The controller must import raw disk images only from configured import roots.
-Each template records its guest OS. Supported guest formats are amd64 UEFI
-images: FreeBSD with GPT and a UFS root filesystem, and Linux images with
+Each template records its guest OS and architecture. Supported guest formats
+are amd64 UEFI images (and FreeBSD/arm64, §4.10): FreeBSD with GPT and a UFS root filesystem, and Linux images with
 cloud-init's NoCloud data source. A Linux template must record the `root=`
 device for direct kernel boot. A FreeBSD template used with seed provisioning
 must contain the `vmlab` rc.d hook.
@@ -97,21 +100,48 @@ An imported template must be stored as a private raw file for the file backend,
 or as a ZFS volume and immutable ready snapshot. VM preparation must never modify
 the template. Removal must apply ownership and confirmation rules.
 
-### 4.3 Kernel and symbol management
+### 4.3 Kernel management
 
-The controller must accept either a named host kernel build or an imported
-symbol bundle, for a declared guest OS. A FreeBSD registration must contain a
+The controller must accept either a host kernel build tree or a kernel
+bundle, for a declared guest OS. A FreeBSD registration must contain a
 bootable `kernel`, matching `kernel.debug`, and any required module and
 module-debug files. A Linux registration must contain a `bzImage` and a
 matching `vmlinux`, and may contain `System.map`, the kernel configuration, an
 initrd and an installed module tree; the kernel release is recorded.
-A VM's template and kernel must have the same guest OS.
+A VM's template and kernel must have the same guest OS and architecture.
 
-Files must be copied into controller-owned storage and hashed. Directory
-compatibility symlinks may be ignored, but kernel and module artifact symlinks
-must be rejected. A stable manifest hash must identify the registered set.
+Files must be copied into a controller-owned content store and hashed. The
+store keeps one copy of each file, keyed by SHA-256. Directory compatibility
+symlinks may be ignored, but kernel and module artifact symlinks must be
+rejected. A stable manifest hash must identify each kernel.
 
-### 4.4 VM lifecycle
+The controller must refuse a build tree caught during or after a failed
+build. A FreeBSD kernel or module must match the CRC in its
+`.gnu_debuglink`. A Linux `bzImage` must match the module release. A kernel
+larger than `build_max_bytes` (default 4G) must be refused.
+
+A named kernel is registered with `kernel register` and removed with
+`kernel remove`. Removal must be refused while a VM uses it.
+
+### 4.4 Builds and generations
+
+A VM boots either a named kernel (`--kernel`) or follows a build tree
+(`--build`). `vm build` takes a new generation from the tree when it has
+changed. Only changed files are stored. The next start boots the newest
+generation.
+
+- `vm generations` lists a VM's generations, with how many files each changed.
+- `vm start --generation N` boots an earlier generation, which becomes
+  current.
+- `vm generation pin` keeps a generation as a named kernel.
+- `vm set-kernel` switches a stopped VM to another named kernel or build.
+
+Retention must keep the `generations_retain` newest generations (default 5),
+plus the current and last-booted ones. A stored file must be kept while any
+named kernel, generation or collected run lists it. Other stored files are
+removed.
+
+### 4.5 VM lifecycle
 
 The product must support create, start, status, graceful stop, forced stop,
 reset, destroy, console access, and bounded logs.
@@ -124,12 +154,13 @@ Each VM must receive:
 - A deterministic host-only IPv4 address and a deterministic MAC address.
 - A unique tap interface and nmdm console unit (bhyve) or private serial
   socket (QEMU).
-- A selected kernel and kernel, guest OS, hypervisor, provisioning mode
+- A selected kernel, guest OS, architecture, hypervisor, provisioning mode
   and dump method.
 - On QEMU, a persistent UEFI variable store.
+- Optionally, a software TPM (§4.8).
 - Durable controller state and runtime logs.
 
-Before every start, the controller must deliver the registered kernel and the
+Before every start, the controller must deliver the VM's kernel and the
 managed hostname, network, SSH and dump settings. It edits the UFS root
 directly only for a FreeBSD guest on a FreeBSD host; every other pairing uses
 generated seed and payload disks that the guest applies at boot. A VM's
@@ -137,10 +168,12 @@ recorded hypervisor must match the host's.
 
 Restarting a stopped VM must be idempotent with respect to bridge membership,
 guest configuration, console resources, and supervisor state. Each stop must
-record a portable exit reason (`poweroff`, `reboot`, `halt`, `crash`,
-`panic`, `forced`, `signal`, `suspend` or `error`) with the raw exit status.
+record a portable exit reason with the raw exit status. The reasons are
+`poweroff`, `reboot`, `halt`, `crash`, `panic`, `forced`, `signal`,
+`suspend`, `error` and `tpm-exited`. `tpm-exited` means the VM's TPM process
+did not start, or ended before the VM.
 
-### 4.5 Hybrid guest access
+### 4.6 Hybrid guest access
 
 SSH must be the normal guest-control channel. The client must support:
 
@@ -156,7 +189,7 @@ the host side of each nmdm pair or QEMU serial socket, log all guest output
 from the start of boot, and permit at most one interactive writer.
 Interactive access must not interrupt serial capture.
 
-### 4.6 Crash workflow
+### 4.7 Crash workflow
 
 A disposable run must combine VM creation and startup. Each VM has one dump
 method, chosen at creation from those its host and guest support:
@@ -179,7 +212,7 @@ For `dump-disk` and `kdump`, collection must:
 4. Verify nonempty core output (and info output for FreeBSD) before clearing
    the live dump header.
 5. Preserve VM state, serial and hypervisor logs, collection metadata, and
-   symbol identity.
+   the kernel manifest.
 6. Retain the pre-extraction snapshot if extraction, verification, or clearing
    fails.
 
@@ -197,9 +230,46 @@ which remains ready for offline analysis.
 Analysis must optionally accept one or more module paths from allowed import
 roots. A FreeBSD `.ko` requires a sibling `.ko.debug`; for Linux the sibling
 is optional. All files must be copied and hashed in the artifact before the
-analyzer loads the module symbols.
+analyzer loads the modules.
 
-### 4.7 Output formats
+`run export` must copy the run's kernel files into the run directory, so the
+run can be analyzed on another host.
+
+### 4.8 TPM
+
+A VM created with `--tpm swtpm` has a TPM 2.0 device. A template can set the
+default. The supervisor runs one `swtpm` process for each hypervisor run.
+
+- TPM state must persist across starts and guest reboots.
+- No two VMs may share TPM state. Each VM's state starts empty.
+- Destroying a VM must destroy its TPM state.
+- `vm tpm reset` returns a stopped VM's TPM to its manufactured state. A
+  non-disposable VM requires `--confirm`.
+- `host doctor` must fail the TPM check only when `swtpm` is missing and a VM
+  or template asks for a TPM.
+
+### 4.9 Guest package access
+
+Guest package access is optional and off by default. The administrator runs
+an HTTP proxy on the bridge address and sets `guest_proxy` to it. Guests
+still have no route off the lab network and no DNS.
+
+- The controller must only tell guest programs where the proxy is. It
+  rewrites these settings at every start, and removes them when
+  `guest_proxy` is unset.
+- `host doctor` must fetch a probe URL through the proxy.
+
+### 4.10 arm64 emulation (experimental)
+
+FreeBSD/arm64 guests can run on an amd64 host under QEMU software emulation.
+It is off by default and requires `allow_emulation = true`. Emulation is not
+a security boundary.
+
+- The controller must choose how a VM runs: hardware virtualization for the
+  host's architecture, emulation for others.
+- Emulated VMs must refuse 9P shares, passthrough and a TPM.
+
+### 4.11 Output formats
 
 All controller operations must support JSON responses containing `ok`,
 `message`, and optional `data`. Human-oriented output must remain available;
@@ -224,8 +294,8 @@ All controller operations must support JSON responses containing `ok`,
 - GDB listeners must bind to loopback and require tunneling for remote use.
 - Unknown state transitions must stop the workflow and preserve evidence.
 - A dump device must not be cleared or reused before successful collection.
-- Analysis must not be reported as conclusive when the dump or symbols cannot
-  be read reliably.
+- Analysis must not be reported as conclusive when the dump or kernel debug
+  files cannot be read reliably.
 
 Membership in the configured group grants significant lab authority. It must
 be limited to trusted users.
@@ -261,7 +331,7 @@ all of the following on that pairing:
 8. The dump is collected before reuse of the dump device.
 9. The guest can be restarted and reached over SSH.
 10. kgdb or crash resolves the recorded panic and useful stack frames with the
-    recorded symbols, or the run is reported ready for offline analysis when
+    recorded kernel, or the run is reported ready for offline analysis when
     the host has no analyzer for that guest.
 11. Automated tests, go vet, and golangci-lint pass without warnings.
 
@@ -271,12 +341,15 @@ The current release does not provide:
 
 - Cross-host or multi-tenant control.
 - An MCP server or remote network API.
-- NAT, DHCP, or automatic Internet access for guests.
+- NAT, DHCP, or Internet access for guests, other than the optional package
+  proxy.
 - Installer orchestration or ISO installation.
 - ZFS-root guest modification.
 - Durable bhyve or QEMU checkpoint compatibility guarantees.
 - libvirt or other hypervisor-manager integration.
-- Non-amd64 hosts or guests, or guests other than FreeBSD and Linux.
+- Non-amd64 hosts.
+- Non-amd64 guests, except experimental FreeBSD/arm64 under emulation.
+- Guests other than FreeBSD and Linux.
 - Long-lived service VMs; every VM is a lab VM under these rules.
 - Unrestricted host administration.
 - Automatic diagnosis that substitutes for a kernel developer's judgment.

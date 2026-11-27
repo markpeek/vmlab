@@ -4,34 +4,51 @@ Use local checks for build and regression verification. Native acceptance
 exercises real VMs on a dedicated, prepared FreeBSD/bhyve or Linux/QEMU-KVM
 host.
 
+## Local checks
+
+Run `make test` for unit and unprivileged subprocess tests. Run `make ci`
+for formatting, module tidiness and checksum verification, vet, lint, race
+and coverage tests, vulnerability checks, and production builds. It runs on
+FreeBSD/amd64 or Linux/amd64, and also vets and builds the other OS with
+cgo disabled. The complete checks require the development tools listed in the
+[README](../README.md#development).
+
+`make ci` does not install services or start VMs. Native acceptance is a
+separate, explicit `make test-lab` run with the prerequisites below.
+These local checks do no hosted CI or deployment.
+
 ## Capability checklist
 
-All application capabilities below are implemented. Unit, fake-host and
-unprivileged subprocess tests run in `make ci` on either host OS; pure argument
-builders and parsers for both hypervisors are tested on both. Real hypervisor
-acceptance is a separate gate; implementation does not imply that native
-acceptance has passed.
+All capabilities below are implemented. Unit, fake-host and unprivileged
+subprocess tests run in `make ci` on either host OS. Argument builders and
+parsers for both hypervisors are tested on both. Native acceptance is a
+separate gate; see [Verification status](#verification-status).
 
 | Capability | Automated coverage |
 |---|---|
 | Host doctor, capabilities and default/config validation | configuration, controller and CLI/daemon tests for both hypervisors |
 | Template import/list/removal and confirmations | controller resource and subprocess tests |
 | Kernel registration, builds and generations, the content store, retention and migration from symbol sets | controller and subprocess tests; Linux build trees and bundles |
+| `vm set-kernel`, out-of-tree modules and `run export` | controller kernel tests for FreeBSD and Linux guests |
+| Linux module trees written into ext4 roots (GPT and superblock reading, e2fsck results, debugfs sessions, unsafe guest names, hosts without depmod) | parser and exit-code tests; real images made with mkfs.ext4 and checked with e2fsck when e2fsprogs is installed |
 | Template/kernel guest OS and architecture matching, dump-method and kernel-argument validation | controller tests |
 | VM creation, allocation and rollback | controller exact-resource and injected-failure tests |
 | Start/status/stop/reset/destroy and run lifecycle | controller dry-run, restart/PID and subprocess tests |
 | bhyve and QEMU argument arrays | exact-argv tests, including QEMU option escaping |
 | Guest kernel/network/dump/SSH preparation (mount) | confined mounted-directory tests |
 | Seed and payload disks (cloud-init, FreeBSD hook, Linux guest script) | generated-content tests; FAT32 images read back by mtools when installed |
-| Linux module trees written into ext4 roots (GPT and superblock reading, e2fsck results, debugfs sessions, unsafe guest names, hosts without depmod) | parser and exit-code tests; real images made with mkfs.ext4 and checked with e2fsck when e2fsprogs is installed |
 | QMP client | fake-socket command, event and error tests |
 | Linux network, image attachment and `/proc` identity | recorded iproute2/losetup/findmnt commands and parser tests |
 | Serial capture, single writer, slow reader detachment | console broker tests, nmdm device and QEMU serial socket |
-| Console raw mode, restoration and Ctrl-] | real PTY detach, EOF and cancellation tests |
+| Console raw mode, restoration and Ctrl-] | real PTY detach, EOF and cancellation tests; an operator may also inspect the live console during `make test-lab` |
 | Helper self-detach and pidfiles | detach subprocess tests |
 | Supervisor restrictions, signals, exit reasons and durable exit | supervisor, QMP reason and real bhyve-help subprocess tests |
 | SSH/SCP client and private-key boundary | argument construction; native transfers in test-lab |
 | Optional 9P and loopback GDB | controller arguments and share lifecycle tests |
+| `vm wait`, default SSH identities and `--ssh-option` limits | client tests with fake VM states and SSH failures |
+| TPM (swtpm) | supervisor argument, exit-reason and control-channel tests; controller create, start, reset and destroy tests; real swtpm state, PCR and kill tests when swtpm is installed |
+| Guest package proxy | configuration validation, Linux guest script and FreeBSD hook settings, and doctor proxy probe tests |
+| Emulated guests (FreeBSD/arm64) | architecture matching, administrator opt-in and feature refusal tests; native `make test-arm64` on FreeBSD |
 | Per-vCPU counters | libvmmapi native build, JSON precision and invalid-input tests; QMP `query-stats` mapping; live sampling in test-lab |
 | File storage, isolation, allocation and confined cleanup | real file copies plus injected md/mount/extraction failures |
 | Hardening with file storage | pinned imports, orphan preservation, root aliases, external-root permission repair, mountpoint symlinks and exact retry selection |
@@ -45,22 +62,7 @@ acceptance has passed.
 
 ## Interface contracts
 
-- Socket requests/responses require `version: 2`.
-- Durable JSON objects are written with `schema_version: 2`. Version 1 records
-  are read as FreeBSD guests on bhyve with mount provisioning and the
-  `dump-disk` method, and are rewritten as version 2 when next saved. Missing
-  or unsupported versions are rejected without rewrite. The argv record is an
-  object with `program` and an `args` array.
-- Default state/runtime/ZFS roots use `vmlab`.
-- `helper_root` supports a staged installation and defaults to `/usr/local/libexec`.
-- `hypervisor` defaults to the host's native hypervisor; `firmware`,
-  `firmware_vars`, `qemu_binary`, `kgdb` and `crash` default per hypervisor.
-- Omitted artifact roots are derived from the configured state root.
-- Guest filesystem writes and kdump copies are confined with `os.Root`. Slow
-  console clients are detached rather than allowed to stall serial evidence
-  capture.
-- CLI response failures exit 2, local errors exit 1, and SSH/SCP propagate their
-  child exit codes. Supervisor setup failures exit 125.
+See [Go implementation contracts](02-architecture.md#12-go-implementation-contracts).
 
 ## Native file-storage acceptance
 
@@ -120,20 +122,23 @@ VMLAB_QEMU_FREEBSD_KERNEL=/path/generic make test-qemu-freebsd
 
 ## Native acceptance
 
-Use a dedicated FreeBSD/amd64 (bhyve) or Linux/amd64 (QEMU/KVM) host with no
-existing VMs or independent controller. Separate durable roots alone do not
-coordinate global tap/nmdm allocation. Configure a dedicated dataset ending in
-`/vmlab-test` with no existing acceptance resources, or select file storage
-using a new directory as below. The test uses `host init --confirm` to create
-that namespace before doctor runs. This operation can only create the
-daemon-configured root. Use a private `bridge98` network at `192.0.3.0/24`
-without other users.
+**Host:** a dedicated FreeBSD/amd64 (bhyve) or Linux/amd64 (QEMU/KVM) host
+with no other VMs or controllers. Tap and nmdm numbers are global, so separate
+durable roots do not keep two controllers apart. You need root access and the
+host's hypervisor facilities and firmware (see the
+[user guide](03-user-guide.md#2-host-prerequisites)).
 
-Prerequisites: root access, the host's hypervisor facilities and firmware (see
-the [user guide](03-user-guide.md#2-host-prerequisites)), the analyzer for the
-guest (kgdb or crash) when testing panics, a guest image with matching
-kernel/debug files and modules, and a dedicated SSH key pair. Only the public
-key enters daemon configuration. No passthrough is used.
+**Storage:** a new ZFS dataset ending in `/vmlab-test` with no acceptance
+resources in it, or a new directory for file storage (below). The test runs
+`host init --confirm` to create that namespace before doctor runs. It can only
+create the root the daemon is configured with.
+
+**Network:** a private `bridge98` on `192.0.3.0/24` with no other users.
+
+**Also:** the guest's analyzer (kgdb or crash) when testing panics, a guest
+image with matching kernel, debug files and modules, and a dedicated SSH key
+pair. Only the public key enters the daemon configuration. No passthrough is
+used.
 
 `VMLAB_TEST_GUEST_OS` selects the guest: `freebsd` (the default) needs a
 GPT/UFS FreeBSD raw image (seed-ready on Linux hosts) and a FreeBSD kernel
@@ -167,26 +172,23 @@ sudo env VMLAB_ENABLE=1 \
   make test-lab
 ```
 
-Every host, guest and backend combination exercises the same boot, transfer,
-reset, persistence, and cleanup behavior. Add the panic opt-in below to verify
-real dump collection and analysis. A completed file-backend collection from a
-dump disk also retains a full raw dump copy in the returned artifact directory.
+Every host, guest and backend combination checks the same behavior. The test
+runs a staged daemon and helper set, or the installed binaries when
+`VMLAB_TEST_INSTALLED=1`. It initializes its namespace and requires doctor to
+pass. It then checks boot, live counters, SSH/SCP, 9P, serial forwarding,
+reset, persistence, stop/start and cleanup.
 
-The test runs a staged daemon/helper set (or installed binaries when
-`VMLAB_TEST_INSTALLED=1`), initializes its configured namespace, requires
-doctor to pass, and verifies boot, live counters, SSH/SCP, 9P, serial forwarding,
-reset, stop/start and cleanup.
-Failures retain the VM and all evidence for inspection; do not automatically
-rerun or delete evidence. Logs and artifacts remain in the printed `/tmp/vmlab-native-*`
-directory. The fixture kernel registration remains there for inspection.
+On failure, the VM and all evidence stay for inspection. Do not rerun the test
+or delete the evidence automatically. Logs and artifacts stay in the printed
+`/tmp/vmlab-native-*` directory, along with the fixture kernel registration.
 
-Add `VMLAB_PANIC=1` only to explicitly select an intentional guest panic,
-completed dump, collection and analysis. Ordinary acceptance never panics a
-guest. A FreeBSD guest is configured for automatic dumping rather than entering
-DDB; a Linux guest is crashed with `sysrq-trigger` and collected with the
-VM's default dump method (`guest-memory` on QEMU, `kdump` on bhyve).
-The raw-terminal detach/restoration paths are also covered by ordinary tests
-using real PTYs; an operator may additionally inspect the live console.
+Ordinary acceptance never panics a guest. Add `VMLAB_PANIC=1` to opt in to an
+intentional guest panic, a completed dump, collection and analysis. A FreeBSD
+guest is set up to dump automatically instead of entering DDB. A Linux guest is
+crashed with `sysrq-trigger` and collected with the VM's default dump method
+(`guest-memory` on QEMU, `kdump` on bhyve). With file storage, a completed
+collection from a dump disk also keeps a full raw dump copy in the returned
+artifact directory.
 
 ## Verification status
 
@@ -217,34 +219,23 @@ crash 8.0.6 and file storage on ext4:
 - the permission checks: the lab group can reach the control and console
   sockets but not QMP, serial or swtpm sockets;
 - on 2026-11-26, kernels, builds and generations: migration of four symbol
-  sets, `vm build` on a Debian build tree (unchanged, half-finished, a new
+  sets, `vm build` on a Debian build tree (unchanged, half finished, a new
   release), out-of-tree modules added and dropped, pruning, pinning,
-  `--generation`, and collect and analyze of a generation's panic;
+  `--generation`, and collecting and analyzing a generation's panic;
 - module trees written into the ext4 root before boot (e2fsprogs 1.47.2): a
   generation with a new release boots, which it didn't when the seed script
-  installed the modules (no vfat for `/boot/efi`, emergency mode); after a
-  panic, `e2fsck` replays the journal and the next generation boots;
-  `depmod` indexes an out-of-tree module, which loads; `vm start --repair`.
+  installed the modules; after a panic, `e2fsck` replays the journal and the
+  next generation boots; `depmod` indexes an out-of-tree module, which
+  loads; `vm start --repair`.
 
 Not verified on Linux: ZFS storage, PCI passthrough, Fedora or Ubuntu guests,
 and kgdb analysis (the dump is left for offline analysis).
 
-**FreeBSD/bhyve**: changes up to 722d0b4 were tested there live, including a
-Debian guest. Later changes to the Linux guest script (module installation and
-SSH setup at every boot, and reinstalling a rebuild that keeps its release)
-have run only on QEMU or in script tests so far; check Linux guests on bhyve
-again before relying on them. Writing module trees with e2fsprogs from
-FreeBSD packages (QEMU guests on FreeBSD hosts) is untested.
+**swtpm** has been tested at 0.10 on FreeBSD and 0.7.1 on Debian 13.
 
-## Local checks
-
-Run `make test` for unit and unprivileged subprocess tests. Run `make ci`
-for formatting, module tidiness and checksum verification, vet, lint, race
-and coverage tests, vulnerability checks, and production builds. It runs on
-FreeBSD/amd64 or Linux/amd64, and also vets and builds the other OS with
-cgo disabled. The complete checks require the development tools listed in the
-[README](../README.md#build-and-development).
-
-`make ci` does not install services or start VMs. Native acceptance is a
-separate, explicit `make test-lab` invocation with the prerequisites above.
-No hosted CI or deployment is performed by these local checks.
+**FreeBSD/bhyve**: commits up to 722d0b4 (2026-11-25, which added `vm wait`)
+were tested there live, including a Debian guest. Later changes to the Linux
+guest script (module installation and SSH setup at every boot, and
+reinstalling a rebuild that keeps its release) have run only on QEMU or in
+script tests. Check Linux guests on bhyve again before relying on them.
+Writing module trees with e2fsprogs on a FreeBSD host is untested.

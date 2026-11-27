@@ -20,8 +20,8 @@ On either host you need:
 - The analyzer for each guest OS you will debug: `kgdb` suitable for the
   FreeBSD guest kernel, or `crash` for Linux guests. A host without one can
   still collect dumps for offline analysis.
-- Optionally `swtpm` (FreeBSD package `swtpm`, Debian `swtpm`; tested with
-  0.10 on FreeBSD and 0.7.1 on Debian 13), only for VMs with a TPM (section 8.3).
+- Optionally `swtpm` (FreeBSD package `swtpm`, Debian `swtpm`), only for VMs
+  with a TPM (section 12.1).
 
 A FreeBSD host additionally needs:
 
@@ -37,60 +37,69 @@ A Linux host additionally needs:
 - OVMF UEFI firmware (Debian's `ovmf`, providing
   `/usr/share/OVMF/OVMF_CODE_4M.fd` and `OVMF_VARS_4M.fd`).
 - iproute2 and util-linux (`losetup`, `findmnt`, `mount`).
+- e2fsprogs and kmod (`depmod`), installed on Debian by default, to write
+  Linux guests' modules into their root before boot. Without them the guest
+  installs its modules at boot, and a kernel with a new release may not boot.
 - `zfsutils-linux` only for ZFS storage.
 
 Guest images are raw amd64 UEFI disks: FreeBSD with GPT and a UFS root
 filesystem, or a Linux cloud-init image. See section 6 for template
 requirements.
 
-## 3. Build and install
+## 3. Install the host
 
-From the repository root, on FreeBSD:
+Both hosts take the same steps: create the `vmlab` group, build and install,
+configure, and start the service.
+
+`make install` installs:
+
+- the binaries;
+- `/usr/local/etc/vmlab.toml`, only if it doesn't exist yet, and always
+  `/usr/local/etc/vmlab.toml.example`;
+- the guest template hooks under `/usr/local/share/vmlab/guest`;
+- the service for the host OS.
+
+Group membership is fixed when the login session starts. After adding
+yourself to `vmlab`, log out completely and log in again. Another shell in
+the same session is not enough. Check with `id -Gn`.
+
+vmlab creates its host-only bridge and tap interfaces itself. You don't need
+`cloned_interfaces`, a static bridge or tap, forwarding or NAT in
+`/etc/rc.conf`. You don't need bridge configuration in systemd-networkd,
+NetworkManager or `/etc/network/interfaces` either. The one exception is the
+guest package proxy, which needs the bridge at boot (section 12.2). Keep
+network managers from claiming the lab bridge and `tap*` interfaces.
+
+Enabling the service starts the controller. VMs are still started
+explicitly.
+
+### 3.1 FreeBSD host
+
+**1. Create the group and add yourself.** If the group already exists, omit
+`groupadd`. Then log out, log in again, and check `id -Gn`.
 
 ```text
-make
 sudo pw groupadd vmlab
 sudo pw groupmod vmlab -m USER
 ```
 
-On Linux:
+**2. Build and install.** From the repository root:
 
 ```text
 make
-sudo groupadd vmlab
-sudo usermod -aG vmlab USER
-```
-
-If the group already exists, omit `groupadd`.
-
-Log out completely and log in again after adding the user. Group membership is
-fixed when the login session starts; opening another shell in the same session
-is insufficient. Confirm it before continuing:
-
-```text
-id -Gn
-```
-
-Install the binaries and create the import directory:
-
-```text
 sudo make install
-sudo install -d -o root -g vmlab -m 2770 \
-  /var/tmp/vmlab-imports
+sudo install -d -o root -g vmlab -m 2770 /var/tmp/vmlab-imports
 ```
 
-`make install` installs the binaries, the configuration sample, the guest
-template hooks under `/usr/local/share/vmlab/guest`, and the service: the rc
-script on FreeBSD, or `/usr/local/lib/systemd/system/vmlabd.service` on Linux.
-`install -d` creates the import directory if absent, assigns it to the trusted
-`vmlab` group, and sets mode `2770`. The set-group-ID bit makes staged
-module directories inherit that group. It does not copy an image.
+This installs the rc script `/usr/local/etc/rc.d/vmlabd`.
+`/var/tmp/vmlab-imports` is where you put images to import. The
+set-group-ID bit makes staged files inherit the `vmlab` group.
 
-On FreeBSD, load the kernel facilities and enable the service:
+**3. Load the kernel facilities.**
 
 ```text
 sudo sysrc kld_list+="vmm nmdm if_bridge"
-sudo sysrc vmlabd_enable=YES
+sudo kldload -n vmm nmdm if_bridge
 ```
 
 FreeBSD GENERIC includes tuntap. For a custom kernel that provides it only as
@@ -102,52 +111,85 @@ sudo sysrc kld_list+="if_tuntap"
 
 Do not add the obsolete `if_tap` name.
 
-On Linux, make systemd read the new unit and enable it:
+**4. Configure.** Create the SSH key and edit `/usr/local/etc/vmlab.toml`
+(section 4).
+
+**5. Start the service and initialize storage.**
+
+```text
+sudo sysrc vmlabd_enable=YES
+sudo service vmlabd start
+vmlab host init --confirm
+```
+
+After later configuration changes, run `sudo service vmlabd restart`.
+
+### 3.2 Linux host
+
+**1. Create the group and add yourself.** If the group already exists, omit
+`groupadd`. Then log out, log in again, and check `id -Gn`.
+
+```text
+sudo groupadd vmlab
+sudo usermod -aG vmlab USER
+```
+
+**2. Build and install.** From the repository root:
+
+```text
+make
+sudo make install
+sudo install -d -o root -g vmlab -m 2770 /var/tmp/vmlab-imports
+```
+
+This installs the systemd unit
+`/usr/local/lib/systemd/system/vmlabd.service`. `/var/tmp/vmlab-imports` is
+where you put images to import. The set-group-ID bit makes staged files
+inherit the `vmlab` group.
+
+**3. Configure.** Create the SSH key and edit `/usr/local/etc/vmlab.toml`
+(section 4). Most Linux hosts have no ZFS pool, so set
+`storage_backend = "file"` (section 4.2).
+
+**4. Start the service and initialize storage.**
 
 ```text
 sudo systemctl daemon-reload
-sudo systemctl enable vmlabd
+sudo systemctl enable --now vmlabd
+vmlab host init --confirm
 ```
 
-The unit stops only the daemon on restart, so running guests and their
-console sockets survive `systemctl restart vmlabd`. The bridge module loads
-when the controller creates the lab bridge.
+After later configuration changes, run `sudo systemctl restart vmlabd`. The
+unit stops only the daemon, so running guests and their console sockets
+survive a restart. The bridge module loads when the controller creates the
+lab bridge.
 
 ## 4. Configure the controller
 
-Edit `/usr/local/etc/vmlab.toml`. The installed example contains:
+The controller reads `/usr/local/etc/vmlab.toml`. `make install` creates it
+from `config/vmlab.toml.example`, whose comments describe every setting and
+its default. Restart the service after changing it.
 
-```toml
-helper_root = "/usr/local/libexec"
-socket_path = "/var/run/vmlab/control.sock"
-state_root = "/var/db/vmlab"
-artifact_root = "/var/db/vmlab/artifacts"
-# hypervisor = "bhyve"
-storage_backend = "zfs"
-zfs_root = "zroot/vmlab"
-bridge = "bridge99"
-lab_cidr = "192.0.2.0/24"
-# firmware = "/usr/share/OVMF/OVMF_CODE_4M.fd"
-# firmware_vars = "/usr/share/OVMF/OVMF_VARS_4M.fd"
-# qemu_binary = "/usr/bin/qemu-system-x86_64"
-# kgdb = "/usr/local/bin/kgdb"
-# crash = "/usr/bin/crash"
-dump_size = "4G"
-default_memory = "2G"
-default_cpus = 2
-socket_group = "vmlab"
-allowed_import_roots = ["/usr/obj", "/var/tmp/vmlab-imports"]
-allowed_passthrough = []
-# guest_proxy = "http://192.0.2.1:3128"
-dry_run = false
-```
+These are the settings you are most likely to change:
 
-`guest_proxy` gives guests package access through a proxy on the host; see
-[9.3 Guest package access](#93-guest-package-access).
+| Setting | Installed value | Change it when |
+|---|---|---|
+| `ssh_authorized_key` | unset | Before the first VM: the public key injected into guests (section 4.1). |
+| `storage_backend` | `"zfs"` | The host has no ZFS pool: use `"file"` (section 4.2). |
+| `zfs_root` | `"zroot/vmlab"` | Your pool or dataset has another name. |
+| `bridge`, `lab_cidr` | `"bridge99"`, `"192.0.2.0/24"` | They clash with the host's networks. |
+| `default_memory`, `default_cpus`, `dump_size` | `"2G"`, `2`, `"4G"` | VMs need other defaults. |
+| `allowed_import_roots` | `["/usr/obj", "/var/tmp/vmlab-imports"]` | Templates or kernels live elsewhere. |
+| `allowed_passthrough` | `[]` | VMs need PCI devices (see below). |
+| `generations_retain`, `build_max_bytes` | `5`, `"4G"` | Section 7.1. |
+| `guest_proxy` | unset | Guests need packages (section 12.2). |
+| `allow_emulation` | unset | You run arm64 guests (section 12.3). |
 
-The installed sample also contains explanatory comments. Settings left
-unset default from `hypervisor`, which itself defaults to `bhyve` on FreeBSD
-and `qemu` on Linux:
+`allowed_passthrough` holds bhyve `B/S/F` selectors or, for QEMU, vfio-pci
+addresses such as `0000:03:00.0`.
+
+Paths to firmware and tools default from `hypervisor`, which itself defaults
+to `bhyve` on FreeBSD and `qemu` on Linux:
 
 | Setting | bhyve | qemu |
 |---|---|---|
@@ -156,62 +198,14 @@ and `qemu` on Linux:
 | `qemu_binary` | not allowed | `/usr/bin/qemu-system-x86_64` |
 | `kgdb` | `/usr/local/bin/kgdb` | `/usr/local/bin/kgdb` |
 | `crash` | `/usr/bin/crash` | `/usr/bin/crash` |
-| `swtpm` | `/usr/local/bin/swtpm` | `/usr/bin/swtpm` |
 
 `qemu_binary` must be `/usr/bin/qemu-system-x86_64`,
-`/usr/local/bin/qemu-system-x86_64` or `/usr/libexec/qemu-kvm`. `swtpm`
-must be `/usr/local/bin/swtpm` or `/usr/bin/swtpm`.
-`allowed_passthrough` holds bhyve `B/S/F` selectors or, for QEMU, vfio-pci
-addresses such as `0000:03:00.0`.
+`/usr/local/bin/qemu-system-x86_64` or `/usr/libexec/qemu-kvm`.
 
-### Storage on an existing filesystem
+`swtpm` defaults to `/usr/local/bin/swtpm` on FreeBSD and `/usr/bin/swtpm` on
+Linux. It must be one of those two paths.
 
-To use this host's existing UFS, ext4 or xfs disk instead of ZFS, set:
-
-```toml
-storage_backend = "file"
-storage_root = "/var/db/vmlab/storage"
-```
-
-No ZFS pool or additional disk is required. `storage_root` defaults to
-`state_root/storage`. `zfs_root` is ignored by the file backend. Storage paths
-must be absolute. Administrator-configured root aliases are resolved at startup;
-symlinks below those resolved roots are rejected for image operations. The file
-storage root must have no commas or whitespace, and file-backend artifact paths
-must have no whitespace. Storage cannot reside inside guest-owned 9P shares.
-The controller creates private directories and fully allocated raw images.
-Startup repairs legacy group-writable state and also covers a configured file
-storage root outside `state_root`. Clients retain access through the group-writable
-control socket; directories used by privileged helpers are not group writable.
-Each VM receives a full copy of its template and a separate raw dump image.
-Copies take time and disk space; creation checks free space and fails cleanly
-if allocation cannot finish. Collection additionally needs space for a full dump
-copy plus extracted artifacts. Neither backend grows the guest filesystem when
-an imported disk is padded to a larger size.
-
-`mdconfig` (FreeBSD) or `losetup` (Linux) temporarily exposes images as
-block devices for guest preparation and collection. These devices are detached
-before the hypervisor opens the raw files. Interrupted preparation is recovered
-using the actual backing-file mapping; a foreign mount or failed
-unmount/detach blocks reuse instead of forcing it. GENERIC provides md
-support; `mdconfig` can load `geom_md` when needed. No persistent
-`mdconfig_*` entries in `/etc/rc.conf` or loop-device setup are required.
-
-Keep the host module/service settings from section 3. The controller creates its
-host-only bridge and tap interfaces, so no `cloned_interfaces`, static bridge/tap,
-forwarding, or NAT settings are needed in `/etc/rc.conf`, and no bridge
-configuration is needed in systemd-networkd, NetworkManager or
-`/etc/network/interfaces`. Keep network managers from claiming the lab bridge
-and `tap*` interfaces. Enabling the service starts the controller; VMs are
-still started explicitly.
-
-The default backend remains ZFS. Existing records without a backend field mean
-ZFS, and changing the configured backend does not migrate them. Use separate
-state and storage roots for a new backend inventory, and import templates again.
-`host init --confirm` initializes the selected storage namespace; `host doctor`
-checks that backend without requiring ZFS for file storage.
-
-### 4.1 Configure hybrid SSH access
+### 4.1 SSH key
 
 Create a dedicated key rather than reusing a personal login key:
 
@@ -219,7 +213,7 @@ Create a dedicated key rather than reusing a personal login key:
 ssh-keygen -t ed25519 -f /home/USER/.ssh/vmlab -N ''
 ```
 
-Add the public-key path to the daemon configuration:
+Add the public-key path to `vmlab.toml`:
 
 ```toml
 ssh_authorized_key = "/home/USER/.ssh/vmlab.pub"
@@ -228,22 +222,31 @@ ssh_authorized_key = "/home/USER/.ssh/vmlab.pub"
 The daemon injects only this public key. The client uses the private key
 directly and does not send it through the privileged controller.
 
-Start the service and initialize the storage namespace. On FreeBSD:
+### 4.2 Storage on an existing filesystem
 
-```text
-sudo service vmlabd start
-vmlab host init --confirm
+To use the host's existing UFS, ext4 or xfs disk instead of ZFS, set:
+
+```toml
+storage_backend = "file"
+storage_root = "/var/db/vmlab/storage"
 ```
 
-On Linux:
+`storage_root` defaults to `state_root/storage`. The file backend ignores
+`zfs_root`.
 
-```text
-sudo systemctl start vmlabd
-vmlab host init --confirm
-```
+No ZFS pool is needed. Each VM gets a full copy of its template and its own
+dump image, so creation takes time and disk space. Creation checks free space
+first. Collection needs room for one more dump copy, plus the extracted
+artifacts. Neither backend grows the guest filesystem when an imported disk is
+padded to a larger size.
 
-After later configuration changes, use `sudo service vmlabd restart` or
-`sudo systemctl restart vmlabd`.
+Rules: storage paths are absolute, contain no whitespace (and no commas in
+`storage_root`), and are not inside a 9P share.
+
+ZFS stays the default. Switching backends does not migrate existing VMs. Use
+new state and storage roots and import the templates again. `host init
+--confirm` initializes the selected backend. `host doctor` checks it, and
+doesn't require ZFS for file storage.
 
 ## 5. Verify the host
 
@@ -446,16 +449,6 @@ A VM's template and kernel must have the same guest OS and architecture.
 Keep the manifest hash from JSON output with test results: it identifies the
 kernel a dump is analyzed with.
 
-### 7.4 Upgrading from symbol sets
-
-Releases before kernels had symbol sets. The first start of a newer vmlabd
-moves each into the store as a named kernel of the same name, with the same
-manifest hash, points VMs at it, and removes `state_root/symbols` and
-`symbol-files`. Old collected runs stay analyzable. It copies every file
-once, which takes a few minutes for several GiB; the daemon accepts
-requests afterwards. Scripts need `kernel register` for `symbols register`
-and `--kernel` for `--symbols`.
-
 ## 8. Create and operate a VM
 
 For a reusable lifecycle managed explicitly:
@@ -470,31 +463,30 @@ vmlab vm status test-1
 vmlab --json vm stats test-1
 ```
 
-`vm list` shows every VM with its phase, hypervisor process ID, address,
-guest OS, hypervisor, template and kernel. Each phase is checked against
-the running process, as `vm status` does; `--json` returns the full records.
+`vm create` takes these flags (`run start` takes most of them too):
 
-`vm stats` reads cumulative, per-vCPU counters for an owned, running VM:
-kernel counters through libvmmapi on bhyve, or KVM statistics through QMP
-`query-stats` on QEMU. Each counter includes its index, description, and
-value. Take snapshots before and after a workload and subtract values with
-matching vCPU IDs and indices to isolate that workload's activity.
-
-Optional create settings include `--memory`, `--cpus`, `--gdb-port`,
-`--share-9p`, an administrator-allowlisted `--passthrough` selector, and
-`--dump-method`. Linux guests also accept `--kernel-args`, space-separated
-words of letters, digits and `_.,:=/+@-` appended to the kernel command line,
-such as `"oops=panic nokaslr"`.
+| Flag | Purpose | Notes |
+|---|---|---|
+| `--template NAME` | Template to copy | |
+| `--kernel NAME` | Named kernel to boot | Use `--kernel` or `--build`, not both. |
+| `--build DIR` | Kernel build tree to follow | Takes generation 1 at once (section 7.1). `--kind` and `--modules` apply only with `--build`. |
+| `--disposable` | Allow `vm destroy` without `--confirm` | Does not schedule automatic cleanup. |
+| `--memory`, `--cpus` | Guest memory and vCPU count | Default to `default_memory` and `default_cpus`. |
+| `--dump-method` | `dump-disk`, `guest-memory` or `kdump` | Fixed at creation; see the table below. |
+| `--gdb-port PORT` | Loopback GDB stub | |
+| `--share-9p` | Private disposable 9P share | Created under `state_root/shares/NAME`. |
+| `--passthrough SEL` | PCI device for the VM | Must be in `allowed_passthrough`. Repeatable. |
+| `--kernel-args ARGS` | Extra Linux kernel arguments | Linux only. Space-separated words of letters, digits and `_.,:=/+@-`, such as `"oops=panic nokaslr"`. |
+| `--guest-debug` | Also install the `.debug` files in the guest | FreeBSD only; see below. |
+| `--tpm swtpm` or `none` | TPM 2.0 for the guest | Defaults to the template's choice (section 12.1). |
 
 FreeBSD guests receive the kernel's `kernel` and `.ko` files. Its
 `.debug` files (about 600 MB for a GENERIC build) stay on the host, where
-`run analyze` and the loopback GDB stub use them; DDB and DTrace in the guest
-use the symbols and CTF built into the kernel. Add `--guest-debug` only to run
-a debugger inside the guest against the live kernel, such as
-`kgdb /boot/kernel/kernel /dev/mem`; the guest disk then needs room for the
+`run analyze` and the loopback GDB stub use them. DDB and DTrace in the guest
+use the symbol table and CTF built into the kernel. Add `--guest-debug` only to
+run a debugger inside the guest against the live kernel, such as
+`kgdb /boot/kernel/kernel /dev/mem`. The guest disk then needs room for the
 debug files.
-
-`--tpm swtpm` gives the VM a TPM 2.0 (section 8.3).
 
 The dump method is fixed when the VM is created:
 
@@ -506,36 +498,64 @@ The dump method is fixed when the VM is created:
 A VM is tied to the hypervisor it was created for; `vm start` refuses it on
 a host running the other one.
 
+`vm list` shows every VM with its phase, hypervisor process ID, address,
+guest OS, hypervisor, template and kernel. Each phase is checked against
+the running process, as `vm status` does; `--json` returns the full records.
+
+`vm stats` reads cumulative, per-vCPU counters for an owned, running VM:
+kernel counters through libvmmapi on bhyve, or KVM statistics through QMP
+`query-stats` on QEMU. Each counter includes its index, description, and
+value. Take snapshots before and after a workload and subtract values with
+matching vCPU IDs and indices to isolate that workload's activity.
+
 ### 8.1 What persists through the lifecycle
 
 | Action | What happens to the VM's files |
 | --- | --- |
 | `vm create` | Creates a writable template copy (file backend) or ZFS clone and a separate dump disk. With `--share-9p`, also creates a private host directory under `state_root/shares/NAME`. The template and registered kernel remain separate. |
-| `vm start` | FreeBSD guest on a FreeBSD host: checks the stopped guest's UFS root with `fsck_ffs -p`, mounts it on the host, updates managed network, SSH, and dump settings, and copies the registered kernel's `kernel` and `.ko` files (and its `.debug` files only with `--guest-debug`) into guest `/boot/kernel` by filename. Without `--guest-debug`, `.debug` files of the kernel left there by earlier releases are removed. Every other pairing: regenerates the seed and payload disks under `state_root/seeds/NAME`, which the guest applies at boot; a FreeBSD guest copies the payload kernel and modules (and `.debug` files with `--guest-debug`) into `/boot/kernel` and a Linux guest installs `lib/modules/RELEASE`. For a Linux guest on QEMU with an ext2/3/4 root, `vm start` first checks the root with `e2fsck -p` and writes `lib/modules/RELEASE` into it with `debugfs` when the kernel changed, so the modules are there before init starts. Either way, existing files with those names are overwritten on **every start**. On QEMU, the first start also creates the UEFI variable store `state_root/nvram/NAME.fd`. It then launches the hypervisor. Other guest disk changes, UEFI variables, TPM state, and 9P share contents persist. |
+| `vm start` | Prepares the guest (below), then launches the hypervisor. |
 | Guest shutdown, reboot, or `vm stop` | Ends the running VM. The system disk, dump disk, seed disks, UEFI variables, and 9P share remain for the next start. `vm status` also records a VM that exited on its own as stopped, with its `exit_reason`. |
 | `vm destroy` | Requires a stopped VM. Removes its owned file-storage directory or ZFS dataset, including system and dump disks; its seed disks and UEFI variable store; its TPM state; its runtime logs and metadata; and, if enabled, recursively removes the private 9P share **and all its contents**. The template, registered kernel, and separately collected artifacts remain. |
 
-`--disposable` allows `vm destroy` without `--confirm`; it does not schedule
-automatic cleanup. A non-disposable VM needs `vm destroy NAME --confirm`.
+**On every start** vmlab overwrites the kernel and modules in the guest and
+rewrites its network, SSH and dump settings. Everything else on the guest
+disk persists, as do the UEFI variables, TPM state and 9P share contents.
+
+- FreeBSD on bhyve: the host runs `fsck_ffs -p` on the stopped guest's UFS
+  root, mounts it and copies the files in.
+- Other pairings: vmlab writes seed and payload disks under
+  `state_root/seeds/NAME`, which the guest applies at boot. A FreeBSD guest
+  copies the kernel and modules from them; a Linux guest installs
+  `lib/modules/RELEASE`.
+- Linux on QEMU with an ext2/3/4 root: when the kernel changed, the host
+  checks the root with `e2fsck -p` and writes `lib/modules/RELEASE` into it
+  before boot, so the modules are there before init starts.
+- QEMU only: the first start creates the UEFI variable store
+  `state_root/nvram/NAME.fd`.
+
+Without `--guest-debug`, a start removes `.debug` files that earlier releases
+left in the guest's `/boot/kernel`.
+
+`vm start` installs the VM's current kernel: a named kernel, or the latest
+generation taken by `vm build`. It never reads the live build tree.
+
+| Guest | Replaced at every start | Left alone |
+|---|---|---|
+| FreeBSD | Files with the kernel's names in `/boot/kernel`. Out-of-tree modules in `/boot/modules`; ones it delivered earlier that the kernel no longer has are removed. | Other files in `/boot/modules`. |
+| Linux | The whole `/lib/modules/RELEASE` tree, when the kernel changed. | Other releases' trees. |
+
+So a file you copy by hand over one of the kernel's files is replaced at the
+next start. Put experiments under another name in `/boot/modules`, or take a
+new generation. `vm start` does not reset the rest of the guest disk to the
+template.
+
+Linux on bhyve and FreeBSD on QEMU reboot once to install a new kernel; the
+serial log shows two boots.
+
+A non-disposable VM needs `vm destroy NAME --confirm`.
 Destroy a VM only after pulling any files needed from its guest disk or 9P
 share and saving any runtime logs needed for analysis. `run clean NAME` has
 the same destruction behavior for a disposable VM created with `run start`.
-
-The kernel and module copies come from the stored kernel created by
-`kernel register`, not from a live build directory. A kernel or module placed
-only in guest `/boot/kernel` (or `/lib/modules/RELEASE`) under a filename
-present in that set will be replaced at the next `vm start`. To make such a
-change persistent, register the desired build as a new kernel and create
-a VM with it, or install an experimental module under a separate path such as
-`/boot/modules` and load it explicitly. `vm start` does not reset the entire
-guest disk to the template.
-
-How the kernel boots depends on the pairing. A Linux guest on QEMU boots the
-kernel's `bzImage` directly with `root=DEVICE ro console=ttyS0,115200
-panic=10` plus any `--kernel-args`. A Linux guest on bhyve, and a
-FreeBSD guest on QEMU, install the delivered kernel and reboot once when it
-differs from the running one. The serial log shows two boots and `vm status`
-stays `running`.
 
 ### 8.2 Stop and remove a VM
 
@@ -549,8 +569,8 @@ vmlab vm status test-1
 
 `vm stop` asks for an ACPI poweroff: SIGTERM to the bhyve supervisor, which
 forwards it to bhyve as a power-button press, or QMP `system_powerdown` on
-QEMU. It waits up to 10 seconds (30 for an emulated VM). Request a shutdown inside the guest when
-preserving guest data matters:
+QEMU. It waits up to 10 seconds (30 for an emulated VM). Request a shutdown
+inside the guest when preserving guest data matters:
 
 ```text
 vmlab vm stop test-1
@@ -565,106 +585,30 @@ vmlab vm stop test-1 --force
 On QEMU, forcing a stop of a panicked `guest-memory` VM discards its memory;
 collect first.
 
-`vm status` reports `exit_reason` after the VM stops: `poweroff`, `reboot`,
-`halt`, `crash` (bhyve triple fault), `panic` (QEMU pvpanic), `forced`,
-`signal`, `suspend`, `tpm-exited` (the VM's swtpm didn't start, or ended first) or `error`,
-with the raw `exit_status`. A guest reboot,
-including one after a panic, ends the VM on both hypervisors.
+`vm reset NAME` hard-resets a running VM: `bhyvectl --force-reset`, or QMP
+`system_reset` on QEMU. Like a guest reboot, it ends the VM.
+
+`vm status` reports `exit_reason` after the VM stops, with the raw
+`exit_status`:
+
+| `exit_reason` | Meaning |
+|---|---|
+| `poweroff` | The guest powered off, for example after `vm stop`. |
+| `reboot` | The guest rebooted, including after a panic, or `vm reset` was used. A reboot ends the VM on both hypervisors. |
+| `halt` | The guest halted (bhyve). |
+| `crash` | bhyve stopped the guest after a triple fault. |
+| `panic` | QEMU's pvpanic device reported a guest panic. |
+| `forced` | QEMU was told to quit, for example by `vm stop --force`. |
+| `signal` | The hypervisor was killed by a signal. |
+| `suspend` | The guest suspended (bhyve). |
+| `tpm-exited` | The VM's swtpm didn't start, or ended first (section 12.1). |
+| `error` | Any other exit; see `exit_status`. |
 
 Destroy a stopped disposable VM:
 
 ```text
 vmlab vm destroy test-1
 ```
-
-### 8.3 A TPM for the guest
-
-`vm create NAME --tpm swtpm` (or `run start --tpm swtpm`) gives the VM a TPM
-2.0 backed by `swtpm`, a software TPM. A template can make it the default
-with `template import ... --tpm swtpm`; `--tpm none` then declines it for one
-VM. The choice is stored with the VM.
-
-| | bhyve | QEMU |
-|---|---|---|
-| Guest device | TPM 2.0 CRB on the LPC bridge, with an ACPI `TPM2` table (`-l tpm,swtpm,SOCKET`) | `tpm-crb`, through swtpm's control channel |
-| Firmware | `edk2-bhyve` includes the TCG2 measured-boot drivers | OVMF built with TPM 2 support (Debian's is) |
-
-How it behaves:
-
-- **Identity persists.** The TPM's state (endorsement key, NV indexes, owner
-  hierarchy) is in `state_root/tpm/NAME`, mode 0700, kept across starts,
-  stops and guest reboots and removed by `vm destroy`. Every VM starts with
-  an empty state of its own: templates never carry one, so two VMs never
-  share an endorsement key.
-- **PCRs reset at every boot.** `vmlab-supervise` starts a new swtpm before
-  each hypervisor run and stops it, saving its state, when the hypervisor
-  exits. A guest reboot ends the VM on both hypervisors, so each boot sees a
-  freshly reset TPM, as after a platform reset. A provisioning reboot gets a
-  new swtpm too.
-- **A failed TPM is reported.** If swtpm doesn't start, `vm start` fails with
-  its log and `exit_reason` is `tpm-exited`. If it ends while the guest runs,
-  bhyve exits at the guest's next TPM command. `vm status` then reports
-  `exit_reason: "tpm-exited"`, and, while the hypervisor still runs,
-  `tpm_device.exited: true`.
-- **Crash capture is unaffected.** swtpm keeps running while the guest sits
-  in DDB, under GDB or paused after a panic.
-
-`vm status` reports the TPM as `tpm_device`: its state directory, socket,
-log and swtpm PID. `vm logs` includes the swtpm log as `tpm`, and
-`run collect` copies it into the artifacts as `swtpm.log`. The state itself
-is not collected: it holds the VM's keys.
-
-To return a stopped VM's TPM to its manufactured state, for example to test
-first-boot provisioning, run:
-
-```text
-vmlab vm tpm reset NAME [--confirm]
-```
-
-A non-disposable VM needs `--confirm`. The next start creates a new
-endorsement key and empty NV storage.
-
-`host doctor` reports swtpm's version. Its check fails only when swtpm is
-missing and a VM or template asks for a TPM; such a VM refuses to start
-rather than start without its TPM. vmlab never passes the host's own TPM
-(`/dev/tpm0`) to a guest.
-
-In the guest, FreeBSD needs `device tpm` in the kernel, which amd64 `GENERIC`
-has on 15, or `tpm_load="YES"` in `/boot/loader.conf`, for `/dev/tpm0`;
-`security/tpm2-tools` reads it.
-Linux kernels with `CONFIG_TCG_CRB` find it as `/dev/tpm0` and
-`/dev/tpmrm0`.
-
-### 8.4 arm64 guests (experimental)
-
-FreeBSD/arm64 guests can run on an amd64 host under QEMU's software emulation,
-beside ordinary bhyve VMs. Install QEMU (FreeBSD package `qemu-nox11`), set
-`allow_emulation = true`, and read "Emulated guests" in `SECURITY.md` first:
-run only trusted kernels.
-
-```text
-vmlab template import arm64-15 /approved/FreeBSD-arm64-aarch64-ufs.raw --arch arm64
-make -C /usr/src buildkernel TARGET=arm64 TARGET_ARCH=aarch64 KERNCONF=GENERIC
-vmlab kernel register arm64-generic /usr/obj/usr/src/arm64.aarch64/sys/GENERIC
-vmlab vm create arm-1 --template arm64-15 --kernel arm64-generic --cpus 2 --disposable
-```
-
-- `kernel register` reads the architecture from the kernel. A template and
-  kernel must match. The template's `--arch` is taken as given.
-- vmlab chooses how a VM runs: hardware virtualization for the host's own
-  architecture, emulation for others. `vm list` shows `qemu (emulated)`, and
-  `host doctor` lists `architectures`.
-- Emulated VMs have no 9P share, passthrough, TPM or `vm stats`. Crash dumps,
-  `run analyze`, the GDB stub, SSH and package access work as for amd64.
-- Boot takes about a minute. A guest that is still booting may not react to
-  `vm stop`; check `vm status` before using `--force`. Other vmlab commands
-  wait while `vm stop` does.
-- Timing, memory-ordering and hardware-driver results from an emulated guest
-  are not evidence about real arm64 hardware.
-
-Building only `kernel` and its modules is enough: each `vm start` installs the
-kernel's kernel and modules in the guest. Copy or register the cross-built
-`sys/GENERIC` directory from an approved import root.
 
 ## 9. Use the hybrid access channels
 
@@ -689,12 +633,13 @@ vmlab vm wait test-1 --ssh
 vmlab vm ssh test-1 -- uname -a
 ```
 
-`vm wait NAME` returns when the VM is running. With `--ssh` it also waits until
-the guest runs a command, on the kernel's kernel release if it records one,
-so a Linux guest that still has to reboot into its kernel isn't ready. It fails
-at once when the VM stops or panics, after a minute of refused keys, or after
-`--timeout` seconds (default 300), with the last error. A VM that has been
-created but not started is waited for.
+`vm wait NAME` returns once the VM is running. A VM that is created but not
+yet started is waited for. With `--ssh`, it waits until the guest also runs a
+command on the expected kernel, so a guest still rebooting into its new kernel
+does not count. The kernel is checked by the release the kernel records, when
+it records one. `vm wait` fails early if the VM stops or panics, or if the
+guest refuses the key for a minute. Otherwise it fails after `--timeout`
+seconds (default 300). It reports the last error.
 
 `vm ssh`, `vm push`, `vm pull` and `vm wait` accept `--connect-timeout SECONDS`
 and `--ssh-option KEY=VALUE` with `ConnectTimeout`, `ConnectionAttempts`,
@@ -739,92 +684,6 @@ vmlab vm console test-1
 Press Ctrl-] to detach. Do not open `/dev/nmdm*`, QEMU serial sockets or
 QMP sockets directly. The broker must remain the only serial reader so bytes
 are captured exactly once. A Linux guest's kernel console is `ttyS0`.
-
-### 9.3 Guest package access
-
-Guests have no route off the lab network and no DNS. To let them install
-packages, run squid on the host, listening only on the bridge address, and
-set `guest_proxy`. squid accepts requests only from `lab_cidr`, forwards only
-to the domains in an allowlist, and caches package downloads. vmlab never
-installs, starts or changes squid, the firewall or rc.conf; it only tells
-guests where the proxy is and checks it from `host doctor`.
-
-**1. Create the bridge at boot.** vmlab otherwise creates it, with the first
-address of `lab_cidr`, only when the first VM starts, and squid can't listen
-on an address that doesn't exist yet. vmlab reuses a bridge that exists.
-
-```sh
-# FreeBSD
-sysrc cloned_interfaces+=bridge99
-sysrc ifconfig_bridge99="inet 192.0.2.1/24 up"
-service netif cloneup bridge99   # or reboot
-```
-
-On Linux, define the bridge with that address in systemd-networkd or netplan.
-
-**2. Install and configure squid.** `vmlabd --print-squid-config` prints a
-configuration that matches `bridge`, `lab_cidr` and `guest_proxy` (port 3128
-when unset). It reads its allowlist from
-`/usr/local/etc/vmlab-squid-domains.txt`, which `make install` creates with
-the Debian archive and `pkg.freebsd.org`; other common sites are listed
-commented out.
-
-```sh
-# FreeBSD
-pkg install squid
-vmlabd --print-squid-config > /usr/local/etc/squid/squid.conf
-squid -k parse            # check the configuration
-squid -z                  # create the cache directories
-sysrc squid_enable=YES
-service squid start
-
-# Linux (Debian)
-apt install squid
-vmlabd --print-squid-config > /etc/squid/squid.conf
-squid -k parse && systemctl restart squid
-```
-
-Regenerate the configuration after changing `lab_cidr` or `guest_proxy`.
-After editing the allowlist, run `squid -k reconfigure`.
-
-**3. Point vmlab at it.** In `vmlab.toml`:
-
-```toml
-guest_proxy = "http://192.0.2.1:3128"
-```
-
-It must be `http://` with the bridge address and a port. Restart vmlabd and
-run `host doctor`: its `guest-proxy` check fetches `guest_proxy_probe`
-(default `http://deb.debian.org/debian/`) through the proxy. A refusal shows
-squid's HTTP status; denied requests also appear in squid's `access.log`.
-
-**4. Start VMs again.** Guest settings are written at every start and removed
-when `guest_proxy` is unset:
-
-| Guest | Settings |
-|---|---|
-| All | sshd `SetEnv` with `http_proxy`, `https_proxy`, `no_proxy` (and upper-case forms), so every `vm ssh` session has them. Console logins don't. |
-| Linux | `/etc/apt/apt.conf.d/90vmlab-proxy`; a `proxy=` line in `/etc/dnf/dnf.conf` when it exists; `/etc/ssh/sshd_config.d/51-vmlab-proxy.conf` |
-| FreeBSD | the managed block in `/etc/ssh/sshd_config`; `/usr/local/etc/pkg/repos/vmlab-proxy.conf`, which points each repository that uses SRV mirror lookup (`pkg+https://`, which needs DNS) at the same URL over plain `https://` with `mirror_type: "none"`, keeping its branch |
-
-FreeBSD templates used with seed provisioning (FreeBSD guests on QEMU) need
-the current `vmlab` rc.d hook for the pkg override; see
-`guest/freebsd/README.md`.
-
-Then, for example:
-
-```text
-vmlab vm ssh test-1 -- apt-get update
-vmlab vm ssh test-1 -- apt-get install -y kdump-tools
-vmlab vm ssh fbsd-1 -- pkg install -y gdb
-```
-
-**Caching.** squid caches plain-HTTP downloads. HTTPS is tunnelled, so it is
-filtered by host name but not cached. Debian cloud images fetch over
-`https://`; `guest_proxy_apt_http = true` switches `deb.debian.org` and
-`security.debian.org` to `http://` in Linux guests so packages are cached.
-apt still checks the archive signatures. The switch isn't undone when the
-setting is turned off. pkg fetches over HTTPS and is not cached.
 
 ## 10. Run a controlled panic test
 
@@ -911,10 +770,17 @@ Collect before restarting or reusing the dump device:
 vmlab run collect panic-1
 ```
 
-The command returns an artifact directory. Confirm that `collection.json`
-contains `"savecore_ok": true`, `"verified": true`, and `"clear_ok": true`.
-`savecore_ok` reports successful extraction by whichever method was used, and
-`method` names the dump method.
+The command returns an artifact directory. Its `collection.json` records:
+
+| Field | Meaning |
+|---|---|
+| `method` | The dump method used. |
+| `savecore_ok` | The core was extracted, by savecore or the method's equivalent. |
+| `verified` | The extracted core passed its check. |
+| `clear_ok` | The dump disk is ready for the next panic. |
+| `dump_snapshot` or `dump_copy` | For `dump-disk` and `kdump`: the ZFS snapshot or file-backend `raw/dump.raw` copy of the dump disk, taken before extraction and kept. |
+
+Confirm that `savecore_ok`, `verified` and `clear_ok` are all `true`.
 
 - `dump-disk`: the controller extracts `vmcore.N` and `info.N` with savecore
   on FreeBSD hosts or a built-in savecore-compatible reader on Linux hosts,
@@ -922,10 +788,6 @@ contains `"savecore_ok": true`, `"verified": true`, and `"clear_ok": true`.
 - `kdump`: it mounts the dump disk's ext4 filesystem read-only and copies the
   newest `/var/crash` directory written since the VM started into `kdump/`.
 - `guest-memory`: it writes `vmcore.kdump` over QMP and verifies its header.
-
-For the dump-disk methods, the pre-extraction ZFS snapshot or file-backend
-`raw/dump.raw` copy remains preserved, and `collection.json` records the
-`dump_snapshot` or `dump_copy` location.
 
 Restart the VM and verify it is reachable:
 
@@ -948,19 +810,27 @@ vmlab run analyze panic-1 \
   --module /var/tmp/vmlab-imports/BUILD_SHA/MODULE.ko
 ```
 
-The controller accepts the pair only from an allowed import root, hashes and
-copies it into the run artifact, and issues `add-kld` before requesting the
-panic string and backtraces.
+The pair must be below an allowed import root. It is hashed and copied into
+the run artifact.
 
 Linux guests are analyzed with `crash` and the kernel's `vmlinux`, which
-writes `crash.txt` (`sys`, `bt`, `log`, `ps`, `bt -a`). It loads the symbol
-set's `lib/modules` unless `--module` files are given; for Linux a sibling
-`.ko.debug` is optional because modules can carry their own debug info.
+writes `crash.txt` (`sys`, `bt`, `log`, `ps`, `bt -a`). It loads the kernel's
+`lib/modules` unless `--module` files are given. For Linux a sibling
+`.ko.debug` is optional, because modules can carry their own debug info.
 
 `analysis.json` records the `analyzer` and whether the report is
 `conclusive`. If the analyzer is not installed on this host, `run analyze`
 fails with a message naming the run directory, which is ready for offline
-analysis with the recorded symbols.
+analysis with the recorded kernel.
+
+To analyze a run on another host, copy its kernel files into it first:
+
+```text
+vmlab run export panic-1
+```
+
+This copies the latest run's kernel files into the run directory under
+`kernel/`.
 
 Review `kgdb.txt` or `crash.txt` in the returned artifact directory. Triage in
 this order:
@@ -1015,7 +885,188 @@ prompts immediately before the intentional crash. See the example README for
 commands, defaults, and evidence-retention behavior. `examples/linux-driver`
 shows the same loop for a Linux guest with an out-of-tree module.
 
-## 12. JSON automation
+## 12. Advanced
+
+These features are optional. Each needs extra host setup.
+
+### 12.1 A TPM for the guest
+
+`vm create NAME --tpm swtpm` (or `run start --tpm swtpm`) gives the VM a TPM
+2.0 backed by `swtpm`, a software TPM. A template can make it the default
+with `template import ... --tpm swtpm`; `--tpm none` then declines it for one
+VM. The choice is stored with the VM.
+
+| | bhyve | QEMU |
+|---|---|---|
+| Guest device | TPM 2.0 CRB on the LPC bridge, with an ACPI `TPM2` table (`-l tpm,swtpm,SOCKET`) | `tpm-crb`, through swtpm's control channel |
+| Firmware | `edk2-bhyve` includes the TCG2 measured-boot drivers | OVMF built with TPM 2 support (Debian's is) |
+
+How it behaves:
+
+- **Identity persists.** The TPM's state (endorsement key, NV indexes, owner
+  hierarchy) is in `state_root/tpm/NAME`, mode 0700, kept across starts,
+  stops and guest reboots and removed by `vm destroy`. Every VM starts with
+  an empty state of its own: templates never carry one, so two VMs never
+  share an endorsement key.
+- **PCRs reset at every boot.** `vmlab-supervise` starts a new swtpm before
+  each hypervisor run and stops it, saving its state, when the hypervisor
+  exits. A guest reboot ends the VM on both hypervisors, so each boot sees a
+  freshly reset TPM, as after a platform reset. A provisioning reboot gets a
+  new swtpm too.
+- **A failed TPM is reported.** If swtpm doesn't start, `vm start` fails with
+  its log and `exit_reason` is `tpm-exited`. If it ends while the guest runs,
+  bhyve exits at the guest's next TPM command. `vm status` then reports
+  `exit_reason: "tpm-exited"`, and, while the hypervisor still runs,
+  `tpm_device.exited: true`.
+- **Crash capture is unaffected.** swtpm keeps running while the guest sits
+  in DDB, under GDB or paused after a panic.
+
+`vm status` reports the TPM as `tpm_device`: its state directory, socket,
+log and swtpm PID. `vm logs` includes the swtpm log as `tpm`, and
+`run collect` copies it into the artifacts as `swtpm.log`. The state itself
+is not collected: it holds the VM's keys.
+
+To return a stopped VM's TPM to its manufactured state, for example to test
+first-boot provisioning, run:
+
+```text
+vmlab vm tpm reset NAME [--confirm]
+```
+
+A non-disposable VM needs `--confirm`. The next start creates a new
+endorsement key and empty NV storage.
+
+`host doctor` reports swtpm's version. Its check fails only when swtpm is
+missing and a VM or template asks for a TPM; such a VM refuses to start
+rather than start without its TPM. vmlab never passes the host's own TPM
+(`/dev/tpm0`) to a guest.
+
+In the guest, FreeBSD needs `device tpm` in the kernel, which amd64 `GENERIC`
+has on 15, or `tpm_load="YES"` in `/boot/loader.conf`, for `/dev/tpm0`;
+`security/tpm2-tools` reads it.
+Linux kernels with `CONFIG_TCG_CRB` find it as `/dev/tpm0` and
+`/dev/tpmrm0`.
+
+### 12.2 Guest package access
+
+Guests have no route off the lab network and no DNS. To let them install
+packages, run squid on the host, listening only on the bridge address, and
+set `guest_proxy`. squid accepts requests only from `lab_cidr`, forwards only
+to the domains in an allowlist, and caches package downloads. vmlab never
+installs, starts or changes squid, the firewall or rc.conf; it only tells
+guests where the proxy is and checks it from `host doctor`.
+
+**1. Create the bridge at boot.** Without a proxy, vmlab creates the bridge
+when the first VM starts and gives it the first address of `lab_cidr`
+(section 3). squid can't listen on an address that doesn't exist yet, so
+create the bridge at boot with that address. vmlab reuses a bridge that
+exists.
+
+```sh
+# FreeBSD
+sysrc cloned_interfaces+=bridge99
+sysrc ifconfig_bridge99="inet 192.0.2.1/24 up"
+service netif cloneup bridge99   # or reboot
+```
+
+On Linux, define the bridge with that address in systemd-networkd or netplan.
+
+**2. Install and configure squid.** `vmlabd --print-squid-config` prints a
+configuration that matches `bridge`, `lab_cidr` and `guest_proxy` (port 3128
+when unset). It reads its allowlist from
+`/usr/local/etc/vmlab-squid-domains.txt`, which `make install` creates with
+the Debian archive and `pkg.freebsd.org`; other common sites are listed
+commented out.
+
+```sh
+# FreeBSD
+pkg install squid
+vmlabd --print-squid-config > /usr/local/etc/squid/squid.conf
+squid -k parse            # check the configuration
+squid -z                  # create the cache directories
+sysrc squid_enable=YES
+service squid start
+
+# Linux (Debian)
+apt install squid
+vmlabd --print-squid-config > /etc/squid/squid.conf
+squid -k parse && systemctl restart squid
+```
+
+Regenerate the configuration after changing `lab_cidr` or `guest_proxy`.
+After editing the allowlist, run `squid -k reconfigure`.
+
+**3. Point vmlab at it.** In `vmlab.toml`:
+
+```toml
+guest_proxy = "http://192.0.2.1:3128"
+```
+
+It must be `http://` with the bridge address and a port. Restart vmlabd and
+run `host doctor`: its `guest-proxy` check fetches `guest_proxy_probe`
+(default `http://deb.debian.org/debian/`) through the proxy. A refusal shows
+squid's HTTP status; denied requests also appear in squid's `access.log`.
+
+**4. Start VMs again.** Guest settings are written at every start and removed
+when `guest_proxy` is unset:
+
+| Guest | Settings |
+|---|---|
+| All | sshd `SetEnv` with `http_proxy`, `https_proxy`, `no_proxy` (and upper-case forms), so every `vm ssh` session has them. Console logins don't. |
+| Linux | `/etc/apt/apt.conf.d/90vmlab-proxy`; a `proxy=` line in `/etc/dnf/dnf.conf` when it exists; `/etc/ssh/sshd_config.d/51-vmlab-proxy.conf` |
+| FreeBSD | the managed block in `/etc/ssh/sshd_config`; `/usr/local/etc/pkg/repos/vmlab-proxy.conf`, which points each repository that uses SRV mirror lookup (`pkg+https://`, which needs DNS) at the same URL over plain `https://` with `mirror_type: "none"`, keeping its branch |
+
+FreeBSD templates used with seed provisioning (FreeBSD guests on QEMU) need
+the current `vmlab` rc.d hook for the pkg override; see
+`guest/freebsd/README.md`.
+
+Then, for example:
+
+```text
+vmlab vm ssh test-1 -- apt-get update
+vmlab vm ssh test-1 -- apt-get install -y kdump-tools
+vmlab vm ssh fbsd-1 -- pkg install -y gdb
+```
+
+**Caching.** squid caches plain-HTTP downloads. HTTPS is tunnelled, so it is
+filtered by host name but not cached. Debian cloud images fetch over
+`https://`; `guest_proxy_apt_http = true` switches `deb.debian.org` and
+`security.debian.org` to `http://` in Linux guests so packages are cached.
+apt still checks the archive signatures. The switch isn't undone when the
+setting is turned off. pkg fetches over HTTPS and is not cached.
+
+### 12.3 arm64 guests (experimental)
+
+FreeBSD/arm64 guests can run on an amd64 host under QEMU's software emulation,
+beside ordinary bhyve VMs. Install QEMU (FreeBSD package `qemu-nox11`), set
+`allow_emulation = true`, and read "Emulated guests" in `SECURITY.md` first:
+run only trusted kernels.
+
+```text
+vmlab template import arm64-15 /approved/FreeBSD-arm64-aarch64-ufs.raw --arch arm64
+make -C /usr/src buildkernel TARGET=arm64 TARGET_ARCH=aarch64 KERNCONF=GENERIC
+vmlab kernel register arm64-generic /usr/obj/usr/src/arm64.aarch64/sys/GENERIC
+vmlab vm create arm-1 --template arm64-15 --kernel arm64-generic --cpus 2 --disposable
+```
+
+- `kernel register` reads the architecture from the kernel. A template and
+  kernel must match. The template's `--arch` is taken as given.
+- vmlab chooses how a VM runs: hardware virtualization for the host's own
+  architecture, emulation for others. `vm list` shows `qemu (emulated)`, and
+  `host doctor` lists `architectures`.
+- Emulated VMs have no 9P share, passthrough, TPM or `vm stats`. Crash dumps,
+  `run analyze`, the GDB stub, SSH and package access work as for amd64.
+- Boot takes about a minute. A guest that is still booting may not react to
+  `vm stop`; check `vm status` before using `--force`. Other vmlab commands
+  wait while `vm stop` does.
+- Timing, memory-ordering and hardware-driver results from an emulated guest
+  are not evidence about real arm64 hardware.
+
+Building only `kernel` and its modules is enough: each `vm start` installs the
+kernel and modules in the guest. Copy or register the cross-built
+`sys/GENERIC` directory from an approved import root.
+
+## 13. JSON automation
 
 Place `--json` before or after subcommands because it is a global option:
 
@@ -1040,7 +1091,7 @@ human message.
 operations after a validated controller status lookup. They are intended for
 human output rather than JSON transport of command streams.
 
-## 13. Troubleshooting
+## 14. Troubleshooting
 
 ### `make` appears to do nothing
 
@@ -1050,16 +1101,6 @@ reuses cached build results when sources and dependencies are unchanged.
 for the host OS; it builds only when a binary is missing, so it doesn't need
 Go on root's `PATH`. Run `make` after changing the source, before
 `sudo make install`.
-
-### `host doctor` still prints JSON
-
-Run it without the global flag:
-
-```text
-vmlab host doctor
-```
-
-`vmlab --json host doctor` deliberately emits JSON.
 
 ### A kernel module does not appear loaded
 
@@ -1105,13 +1146,9 @@ explains which case applies:
 
 ### A guest clock is off by the host's UTC offset
 
-bhyve runs every guest with its RTC in UTC (`-u`), which FreeBSD guests
-without `/etc/wall_cmos_clock` and Linux guests expect. Releases before this
-change used bhyve's default of local time, so a VM started by one is off by
-the host's offset. Stopping and starting it again fixes the clock, which
-then jumps forward or back by that offset. A FreeBSD template that contains
-`/etc/wall_cmos_clock` now runs off by the offset instead; remove that file
-from the template. QEMU guests already used a UTC RTC and are unaffected.
+bhyve runs guests with the RTC in UTC. A VM started by an older release used
+local time; restart it once to fix the clock. Remove `/etc/wall_cmos_clock`
+from FreeBSD templates. QEMU is unaffected.
 
 ### Console output is garbled or duplicated
 
@@ -1123,31 +1160,28 @@ exclusive endpoint owner.
 ### `vm start` says the root file system is damaged
 
 After a panic, reset or forced stop, the guest's root file system is unclean.
-For a FreeBSD guest on a FreeBSD host, `vm start` runs `fsck_ffs -p` on it
-before the host mounts it, which skips a clean file system and repairs what an
-interrupted one is expected to need. The host kernel would otherwise mount it
-read-write as it is. For a Linux guest on QEMU, `vm start` runs `e2fsck -p`
-before writing the kernel's modules into the root: it replays the journal a
-panic leaves behind, which ext4's clean flag doesn't show.
+`vm start` checks it before changing it:
 
-If it needs more than that, `vm start` fails without mounting it or starting
-the VM. Read the output with `vm logs NAME` (`fsck`), then either examine the
-disk or repair it:
+| Guest | Check | Why |
+|---|---|---|
+| FreeBSD on bhyve | `fsck_ffs -p`, before the host mounts the root | The host kernel would otherwise mount it read-write as it is. |
+| Linux on QEMU (ext2/3/4) | `e2fsck -p`, before writing the kernel's modules | It replays the journal a panic leaves, which ext4's clean flag doesn't show. |
+
+Both skip a clean file system and repair what an interrupted one is expected
+to need.
+
+If it needs more than that, `vm start` fails without changing the root or
+starting the VM. Read the output with `vm logs NAME` (`fsck`), then either
+examine the disk or repair it:
 
 ```text
 vmlab vm start NAME --repair
 ```
 
-`--repair` runs `fsck_ffs -y` (FreeBSD) or `e2fsck -fy` (Linux), which can remove damaged files, so don't use it
-on a disk that is evidence of a file system bug. The check itself changes an
+`--repair` runs `fsck_ffs -y` or `e2fsck -fy`, which can remove damaged
+files, so don't use it on a disk that is evidence of a file system bug. The check itself changes an
 unclean disk too. `run collect` copies the last output as `fsck.log`; collect
 before restarting a VM whose dump you need.
-
-### VM restart reports existing bridge membership
-
-Current versions detect existing membership and reuse it. If this occurs with
-an older installed binary, run `make` and `sudo make install`, and restart
-`vmlabd`.
 
 ### Collection fails
 
@@ -1162,11 +1196,11 @@ the same second.
 ### The analyzer reports missing symbols or an unreadable core
 
 Treat the analysis as inconclusive, as `"conclusive": false` in
-`analysis.json` also indicates. Verify that the run's recorded symbol
-manifest (and, for Linux, `release`) belongs to the kernel the guest ran and
+`analysis.json` also indicates. Verify that the run's kernel manifest (and,
+for Linux, `release`) belongs to the kernel the guest ran and
 retain the raw artifacts.
 
-## 14. Operational boundaries
+## 15. Operational boundaries
 
 The current release supports local amd64 UEFI FreeBSD GPT/UFS and Linux
 cloud-init guests on FreeBSD/bhyve and Linux/QEMU-KVM hosts, file copies or
@@ -1178,9 +1212,18 @@ ZFS-root guests, or an MCP transport. PCI passthrough requires both an exact
 administrator allowlist entry and host boot-time `ppt` reservation (bhyve) or
 vfio-pci binding (QEMU).
 
-## 15. Protocol and verification
+## 16. Protocol and verification
 
-Socket messages use protocol version 2, and durable records use state schema
-version 2. Version 1 records are read as FreeBSD guests on bhyve. Missing or
-unsupported versions are rejected. See the
-[testing guide](testing.md) for local checks and native acceptance prerequisites.
+See the [architecture](02-architecture.md#12-go-implementation-contracts)
+for protocol and record versions, and the [testing guide](testing.md) for
+local checks and native acceptance prerequisites.
+
+## Appendix A. Upgrading from symbol sets
+
+Releases before kernels had symbol sets. The first start of a newer vmlabd
+moves each into the store as a named kernel of the same name, with the same
+manifest hash, points VMs at it, and removes `state_root/symbols` and
+`symbol-files`. Old collected runs stay analyzable. It copies every file
+once, which takes a few minutes for several GiB; the daemon accepts
+requests afterwards. Scripts need `kernel register` for `symbols register`
+and `--kernel` for `--symbols`.

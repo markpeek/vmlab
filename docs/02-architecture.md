@@ -8,7 +8,7 @@ separates procedural guidance, unprivileged user interaction, privileged policy
 enforcement, and hypervisor processes.
 
 ```text
-Codex or operator
+AI coding agent or operator
         |
         | vmlab CLI
         v
@@ -25,7 +25,7 @@ group-restricted control.sock
         +-- platform: FreeBSD | Linux      (host OS)
         +-- engine:   bhyve   | QEMU       (hypervisor)
         |
-        +-- vmlab-supervise -- bhyve | qemu-system-x86_64
+        +-- vmlab-supervise -- [swtpm] -- bhyve | qemu-system-*
         |                              (QMP: qemu/qmp.sock, qemu/qmp-events.sock)
         |
         +-- vmlab-console -- /dev/nmdmNB | qemu/serial.sock
@@ -37,7 +37,7 @@ Client-side only:
   vmlab vm ssh/push/pull -- ssh/scp -- host-only guest address
 ```
 
-The Codex skill explains how to use this system. It does not confer privilege
+The agent skill explains how to use this system. It does not confer privilege
 or enforce policy.
 
 ## 2. Trust boundaries
@@ -111,13 +111,13 @@ The root daemon:
 - creates state, artifact, and runtime directories with set-group-ID mode
   `2750`, so the lab group can read and traverse them but never plant or
   rename entries that root-owned helpers later open;
-- at startup, removes group and other write access left beneath those
-  directories by earlier releases and takes ownership of entries a lab user
-  created, without following symlinks, entering 9P shares, or crossing into
-  a mounted guest;
+- at startup, repairs unsafe permissions left by earlier releases (see
+  [SECURITY.md §3](../SECURITY.md));
+- at startup, moves symbol sets from earlier releases into the kernel store
+  (section 5.5);
 - binds the control socket with group read/write permission;
 - accepts one newline-terminated JSON request per connection;
-- serializes controller mutations behind an internal lock;
+- handles one request at a time, behind an internal lock;
 - returns one structured JSON response.
 
 Durable state files are written atomically so daemon restarts do not expose
@@ -131,12 +131,14 @@ start, closing console sockets to the lab group.
 ### 3.3 `vmlab-supervise`
 
 The supervisor launches bhyve or QEMU and writes a durable exit record. It
-executes only `/usr/sbin/bhyve` or an allowlisted QEMU binary
+executes only `/usr/sbin/bhyve`, an allowlisted QEMU binary
 (`/usr/bin/qemu-system-x86_64`, `/usr/local/bin/qemu-system-x86_64`,
-`/usr/libexec/qemu-kvm`). The controller records and verifies the supervisor
-PID rather than trusting an arbitrary PID. This lets it distinguish a live
-owned VM from stale state or PID reuse. Identity uses procstat on FreeBSD and
-`/proc/PID/exe` plus `/proc/PID/cmdline` on Linux.
+`/usr/libexec/qemu-kvm`), or an allowlisted emulator
+(`/usr/local/bin/qemu-system-aarch64`, `/usr/bin/qemu-system-aarch64`). The
+only other program it runs is swtpm (section 3.8). The controller records and
+verifies the supervisor PID rather than trusting an arbitrary PID. This lets
+it distinguish a live owned VM from stale state or PID reuse. Identity uses
+procstat on FreeBSD and `/proc/PID/exe` plus `/proc/PID/cmdline` on Linux.
 
 FreeBSD may report the executable path as `-` if the installed supervisor was
 replaced while an older process remained active. In that case the controller
@@ -148,18 +150,18 @@ The exit record has a portable `reason`. bhyve statuses map to `reboot` (0),
 `suspend` (5). For QEMU, the supervisor watches a dedicated QMP event socket
 and maps the last `SHUTDOWN` reason and any `GUEST_PANICKED` event to
 `poweroff`, `reboot`, `panic`, `forced`, `signal` or `error`. A child killed
-by a signal records `signal`.
+by a signal records `signal`. A TPM that failed to start, or ended before
+the hypervisor, records `tpm-exited`.
 
-With `--reboots 1 --reboot-disk DUMP`, the supervisor starts the hypervisor
-once more after a guest reboot, which is bhyve exit status 0 or a QEMU
-`guest-reset` shutdown, but only if the guest first wrote `VMLAB-REBOOT` to
-the first sector of its dump disk. FreeBSD dumps are written at the end of
-the disk and ext4's superblock starts at byte 1024, so that sector is free.
-The supervisor clears the marker before rerunning, and clears any stale
-marker at startup. Every unmarked reboot, including one after a panic, ends
-the VM as before. The controller grants this for guests that install a
-delivered kernel through their own boot loader (section 6.4). QEMU restarts
-reconnect to the console broker, which keeps logging across them.
+Some guests must reboot once to install a new kernel (section 7.4). To tell
+that reboot from a panic, the guest writes `VMLAB-REBOOT` to sector 0 of its
+dump disk first. Nothing else uses that sector. If the marker is present, the
+supervisor clears it and restarts the hypervisor once (`--reboots 1`). Any
+other reboot ends the VM.
+
+A marker left by an earlier run is cleared when the supervisor starts. A
+reboot after the TPM ended is never repeated. QEMU restarts reconnect to the
+console broker, which keeps logging across them.
 
 ### 3.4 `vmlab-console`
 
@@ -186,23 +188,24 @@ re-execute in a new session with standard input from `/dev/null`, output
 appended to a log, and the child's PID written to the pidfile. daemon(8) is
 not used for helpers, so the same start path works on both hosts.
 
-### 3.5 Codex skill
+### 3.5 Agent skill
 
 The installed `vmlab` skill contains the safe crash workflow, command
 reference, host differences, per-guest triage order, and escalation rules. It
-directs Codex to read `host doctor` capabilities and use the structured client
-rather than direct bhyve, bhyvectl, QEMU, QMP, ip, ifconfig, ZFS, mdconfig,
-losetup, mount, savecore, kgdb or crash commands.
+directs the agent to read `host doctor` capabilities and use the structured
+client rather than direct bhyve, bhyvectl, QEMU, QMP, ip, ifconfig, ZFS,
+mdconfig, losetup, mount, savecore, kgdb or crash commands.
 
 ### 3.6 Engine and platform
 
-Host differences live in `internal/controller` behind two interfaces. An
-`engine` is a hypervisor. A `platform` is the host operating system and knows
-nothing of the hypervisor. The platform is the host's own. The engine is
-chosen per VM (`selectEngine`): the `hypervisor` setting (default: `bhyve` on
-FreeBSD, `qemu` on Linux) for guests of the host's architecture, and emulation
-with QEMU for others when `allow_emulation` is set. An engine's `features`
-decide what a VM may have. A dry run models the amd64 host its hypervisor is
+Host differences sit behind two interfaces in `internal/controller`. A
+**platform** is the host OS (FreeBSD or Linux). An **engine** is the
+hypervisor. Each VM picks its engine: the host's native one (bhyve on FreeBSD,
+QEMU on Linux), or QEMU emulation for another architecture when
+`allow_emulation` is set.
+
+An engine's features decide what a VM may have. An emulated VM gets no 9P
+share, passthrough or TPM. A dry run models the amd64 host its hypervisor is
 native to.
 
 | Engine concern | `bhyveEngine` | `qemuEngine` |
@@ -212,6 +215,7 @@ native to.
 | Guest state | none | QMP `query-status` (`guest-panicked`) |
 | Statistics | libvmmapi per-vCPU counters | QMP `query-stats` (vCPU) |
 | Memory dump | unsupported | QMP `dump-guest-memory` |
+| TPM device | `-l tpm,swtpm,SOCKET` (CRB) | `-tpmdev emulator`, `-device tpm-crb` |
 | Doctor | bhyve tools, `vmm` and `nmdm` | `/dev/kvm`, QEMU version, OVMF variables |
 
 | Platform concern | `freebsdPlatform` | `linuxPlatform` |
@@ -230,10 +234,6 @@ review the difference as a change in behaviour.
 Pure argument builders and parsers have no build tags, so both hosts' code is
 unit-tested on either OS. Shared policy above the interfaces (validation,
 allocation, storage ownership, collection ordering) is identical on both.
-
-`host doctor` returns `checks` and a `capabilities` block: hypervisor, host
-OS, storage backend, guest operating systems, dump methods, installed
-analyzers, and gdb-stub support.
 
 The QMP client (`internal/qmp`) negotiates capabilities, runs synchronous
 commands, and reads events, with each message bounded to 4 MiB. The
@@ -255,13 +255,46 @@ at creation and validated again whenever state is read.
 The first listed dump method is the default for the host. A request for a
 method the host and guest do not support is rejected.
 
+### 3.8 TPM
+
+A VM created with `--tpm swtpm` gets a TPM 2.0 device. The supervisor starts
+a new swtpm process before each hypervisor run and stops it after. It runs
+swtpm only from `/usr/local/bin/swtpm` or `/usr/bin/swtpm`.
+
+- **State.** The TPM's state lives in `state_root/tpm/VM/` (mode 0700). Its
+  endorsement key and NV storage persist across starts and guest reboots.
+- **PCRs.** Each hypervisor run gets a fresh swtpm, so PCRs reset at every
+  boot, including a provisioning reboot.
+- **Isolation.** Each VM's state directory starts empty. It is never cloned
+  from a template and never shared.
+- **Runtime.** The socket, PID file and log are in the root-only
+  `vms/VM/tpm/` runtime directory. The log is private because swtpm may write
+  TPM data to it.
+
+| Hypervisor | swtpm socket | Initialization |
+|---|---|---|
+| bhyve | command channel (`--server`) | swtpm initializes itself (`not-need-init`), because bhyve sends no `CMD_INIT` |
+| QEMU | control channel (`--ctrl`) | QEMU initializes the TPM and shuts swtpm down when it exits |
+
+A start waits until swtpm serves its socket. The supervisor gives swtpm 5
+seconds. If swtpm ends while the hypervisor runs, the supervisor writes an
+`exited` marker so `vm status` can report it at once. The run then ends as
+`tpm-exited`. Before each start, the controller stops any swtpm a lost
+supervisor left holding the state.
+
+`vm tpm reset` deletes a stopped VM's TPM state, so the next start gets a new
+endorsement key and empty NV storage. It needs `--confirm` for a
+non-disposable VM. `host doctor` fails its `tpm:swtpm` check only when swtpm
+is missing and a VM or template asks for a TPM.
+
 ## 4. Storage model
 
 Storage operations are centralized in `internal/controller/storage.go`.
 `storage_backend` selects `zfs` (the compatible default) or `file`. New VM and
 template records identify their backend; absent backend fields in schema-v1
 records mean ZFS. Exact resource validation rejects backend or root mismatches
-rather than reinterpreting existing state.
+rather than reinterpreting existing state. Changing the configured backend
+does not migrate existing VMs.
 
 With `storage_backend = "file"`, storage on any local filesystem (UFS, ext4,
 xfs) is:
@@ -274,25 +307,50 @@ STATE_ROOT/storage/
     └── dump.raw                 dedicated raw dump image
 ```
 
-Images are fully written, synced, and published without replacement only after
-completion. Failed copies remove their temporary files. Abrupt process death
-can leave `.image-*` staging files or unregistered VM directories; these are
-never treated as ready resources and require administrator inspection before
-removal. Administrator-configured root aliases are resolved once at startup;
-private storage paths below those roots reject symlinks and image hard links.
-Images must have one link and private permissions when passed to host tools.
-Imports are opened once through their allowed root and copied from that handle
-for both backends. ZFS creation allows existing shared parents but never reuses
-an existing template or VM dataset. Startup permission repair includes custom
-file storage roots outside `state_root`, while guest-owned 9P shares are excluded.
+Creation checks free space first and fails cleanly if allocation cannot
+finish. Neither backend grows the guest filesystem when an imported disk is
+padded to a larger size.
+
+### 4.1 File storage invariants
+
+- Images are written in full and synced before they are published. A
+  published image never replaces an existing one.
+- A failed copy removes its temporary files.
+- After a crash, leftover `.image-*` staging files or unregistered VM
+  directories may remain. They are never used as ready resources. The
+  administrator inspects and removes them.
+- Administrator-configured root aliases are resolved once at startup.
+- Paths below the storage root reject symlinks and image hard links.
+- Images passed to host tools must be private, with one link.
+- Imports are opened once through their allowed root and copied from that
+  handle, on both backends.
+- ZFS creation allows existing shared parents, but never reuses an existing
+  template or VM dataset.
+- Startup permission repair covers a file storage root outside `state_root`.
+  Guest-owned 9P shares are excluded.
+
+### 4.2 Temporary block devices
 
 Guest preparation and collection temporarily attach a raw image as a block
-device: a vnode-backed md device on FreeBSD, or a loop device with partition
-scanning on Linux. Mount provisioning then uses the same GPT/UFS preparation
-code as ZFS. `mdconfig -l -v` or `losetup --list --json` discovers attachments
-by backing filename rather than trusting saved unit numbers. Retry recovers
-only mounts at the VM's expected mountpoint, and detach never uses force. The
-hypervisor opens the raw image files after preparation detaches them.
+device.
+
+| Host | Device | Discovery |
+|---|---|---|
+| FreeBSD | vnode-backed md device (`mdconfig`) | `mdconfig -l -v` |
+| Linux | loop device with partition scanning (`losetup --partscan`) | `losetup --list --json` |
+
+- Attachments are found by backing filename, never by saved unit numbers.
+- Mount provisioning then uses the same GPT/UFS preparation code as ZFS.
+- The devices are detached before the hypervisor opens the raw image files.
+- Retry after interrupted preparation recovers only mounts at the VM's
+  expected mountpoint.
+- A foreign mount, or a failed unmount or detach, blocks reuse. Detach never
+  uses force.
+- GENERIC includes md support, and `mdconfig` loads `geom_md` when needed.
+  No `mdconfig_*` entries in `/etc/rc.conf` and no loop-device setup are
+  needed.
+
+### 4.3 File collection
 
 File collection durably copies the stopped VM's dump into the artifact
 directory's `raw/dump.raw`. It extracts from that copy through a temporary
@@ -302,6 +360,8 @@ cleanup. `collection.json` identifies the preserved copy. VM destruction
 retains collected artifacts. Same-second retries use fixed-width numeric
 suffixes (`VM-TIMESTAMP-000001`); artifact lookup matches the exact VM name
 and orders timestamp and retry fields numerically.
+
+### 4.4 ZFS layout
 
 Assuming the default ZFS root, a VM uses:
 
@@ -321,6 +381,8 @@ system disk and dump device are sibling ZVOLs beneath it. Recursive destruction
 can therefore target one validated VM container. ZVOLs appear under
 `/dev/zvol/` on both FreeBSD and OpenZFS on Linux.
 
+### 4.5 Controller files
+
 Controller files use the configured roots:
 
 ```text
@@ -330,6 +392,8 @@ Controller files use the configured roots:
 ├── generations/VM/N.json        a VM's build generations; cache.json
 ├── store/sha256/XX/HASH         kernel files by content, root-only
 ├── vms/*.json
+├── storage/                     file backend images (section 4)
+├── tpm/VM/                      persistent swtpm state, mode 0700
 ├── seeds/VM/seed.img            CIDATA seed disk (seed provisioning)
 ├── seeds/VM/payload.img         VMLABPAYLD kernel/module payload
 ├── nvram/VM.fd                  QEMU UEFI variable store
@@ -346,11 +410,17 @@ Controller files use the configured roots:
     ├── console.sock
     ├── console-broker.log
     ├── serial.log
+    ├── fsck.log                 guest root check (UFS, or ext4 on QEMU)
     ├── exit.json
-    └── qemu/                    mode 0700, QEMU only
-        ├── qmp.sock
-        ├── qmp-events.sock
-        └── serial.sock
+    ├── qemu/                    mode 0700, QEMU only
+    │   ├── qmp.sock
+    │   ├── qmp-events.sock
+    │   └── serial.sock
+    └── tpm/                     mode 0700, TPM only
+        ├── swtpm.sock
+        ├── swtpm.pid
+        ├── swtpm.log
+        └── exited               written if swtpm ends first
 ```
 
 Seed and payload images are regenerated on every start. The UEFI variable
@@ -359,10 +429,101 @@ is destroyed.
 
 An artifact directory contains the extracted core (`vmcore.N` and `info.N`,
 `vmcore.kdump`, or `kdump/`), copied run evidence, `collection.json`, the
-analyzer report (`kgdb.txt` or `crash.txt`), and `analysis.json` as
-available.
+kernel the run used (`kernel.json`), the analyzer report (`kgdb.txt` or
+`crash.txt`), and `analysis.json` as available. `run export` adds the
+kernel's files under `kernel/`.
 
-## 5. Resource allocation
+## 5. Kernels and generations
+
+### 5.1 Kernels
+
+A kernel is an immutable manifest. It lists files, each with a path, SHA-256
+and size, plus the guest OS, architecture, release and source. The manifest
+hash covers the paths and file hashes, not where the files are stored.
+
+| Kind | Made by | Record |
+|---|---|---|
+| Named kernel | `kernel register`, or `vm generation pin` | `state_root/kernels/NAME.json` |
+| Generation | `vm build`, and once at `vm create --build` | `state_root/generations/VM/N.json`, shown as `VM#N` |
+
+A VM follows either a named kernel or a build. A build is a kernel build tree
+plus optional out-of-tree module directories (`--modules`). `vm set-kernel`
+switches a stopped VM to another named kernel or build. Generation numbers are
+per VM.
+
+### 5.2 Content store
+
+- Each file is stored once, in `state_root/store/sha256/XX/HASH`. The store is
+  root-only, and stored files are read-only.
+- Sources are read only from `allowed_import_roots`, through `os.Root`.
+- A file is copied into a temporary file, synced, and hashed again from the
+  copy. If the hashes differ, the file changed during the copy and is
+  refused. Only then is it renamed to its hash.
+- A stat cache (`generations/VM/cache.json`) skips hashing source files that
+  have not changed.
+- Every file is checked against its hash again before it reaches a guest, a
+  payload disk or an analyzer.
+
+### 5.3 Taking a generation
+
+`vm start` never reads the build tree. Only `vm build` and `vm create --build`
+take a generation:
+
+1. Select the kernel's files (section 3.7) and the modules in each module
+   directory. A module that is also in the kernel's tree, or in two module
+   directories, is refused.
+2. Refuse the kernel if its files exceed `build_max_bytes` (default `4G`).
+3. Check the build is complete. For FreeBSD, each kernel and module's
+   `.gnu_debuglink` CRC32 must match its debug file. For Linux, the release in
+   the `bzImage` header must match the modules' release. A mismatch means a
+   build is under way or failed.
+4. Check that every ELF file has the same architecture. Only FreeBSD kernels
+   may be other than amd64.
+5. Compare with the latest generation. If the manifests are equal, no new
+   generation is made. Otherwise write generation N+1 and record which files
+   changed.
+
+### 5.4 Boots and runs
+
+- Each start records the kernel it booted: its name (or `VM#N`), manifest
+  hash and release.
+- `vm start --generation N` makes an earlier generation current first.
+- Out-of-tree modules go to `/boot/modules` on FreeBSD and to
+  `lib/modules/RELEASE/extra` on Linux. On FreeBSD, `/boot/modules/.vmlab-modules`
+  lists them, so a later start removes the ones the kernel no longer has.
+- Debug files stay on the host unless the VM was created with
+  `--guest-debug`.
+- Collection copies the booted kernel's manifest into the run as
+  `kernel.json`. Analysis uses that copy, so switching the VM's kernel after
+  a crash does not change the analysis.
+- Runs collected before kernels existed have `symbols.json`, which is read
+  the same way.
+- `run export` copies the run kernel's files into the run directory, under
+  `kernel/`. The run directory can then be analyzed on another host.
+
+### 5.5 Retention and garbage collection
+
+A generation is kept while it is one of the VM's newest `generations_retain`
+(default 5), the VM's current generation, or the one it last booted. Older
+generations are removed after `vm build` and `vm set-kernel`. `vm destroy`
+removes all of a VM's generations.
+
+A named kernel is kept until `kernel remove`. That command refuses a kernel
+a VM uses. A collected run keeps its own copy of its kernel's manifest, so
+removing a kernel never breaks a run's analysis.
+
+Garbage collection removes stored files that no named kernel, generation or
+collected run lists. It runs after `kernel register`, `vm build`,
+`vm set-kernel`, `kernel remove`, `vm destroy` and a failed `vm create`.
+`host doctor`, `kernel list` and `vm generations` report the store's size.
+
+**Migration.** At startup the daemon moves symbol sets from earlier releases
+into the store as named kernels of the same name. It keeps each manifest
+hash, points VM records at the new kernel, and then removes the old
+`symbols/` and `symbol-files/` directories. Each step can be repeated, so an
+interrupted migration finishes at the next start.
+
+## 6. Resource allocation
 
 VM names are validated lowercase identifiers. From existing durable VM state,
 the controller assigns the first free:
@@ -379,34 +540,37 @@ The controller validates that derived datasets remain below `zfs_root`, that
 interface and PCI identifiers contain only accepted syntax (`B/S/F` for bhyve,
 `DDDD:BB:SS.F` for QEMU), and that debug ports are unprivileged.
 
-## 6. Guest preparation
+## 7. Guest preparation
 
 Before every start, the controller prepares the stopped guest offline. The
 provisioning mode is fixed at creation: `mount` for a FreeBSD guest on bhyve,
 `seed` for every other pairing.
 
-### 6.1 Mount provisioning
+### 7.1 Mount provisioning
 
 1. Run `gpart show -p` against the system-disk provider (a ZVOL or temporary md device).
 2. Select only a partition whose provider is an exact child of that disk provider and
    whose type is `freebsd-ufs`.
-3. Mount it temporarily as UFS beneath the VM runtime directory.
-4. Install registered kernel and module artifacts into `/boot/kernel`.
-5. Replace the managed `/etc/rc.conf` block with hostname, deterministic
+3. Check it with `fsck_ffs -p` and keep the output in `fsck.log`. A damaged
+   root is not mounted. `vm start --repair` runs `fsck_ffs -y` first.
+4. Mount it temporarily as UFS beneath the VM runtime directory.
+5. Install the VM's kernel and its modules into `/boot/kernel`, and
+   out-of-tree modules into `/boot/modules`.
+6. Replace the managed `/etc/rc.conf` block with hostname, deterministic
    address, SSH enablement, and `dumpdev=/dev/vtbd1`.
-6. If configured, create root's `authorized_keys` and prepend a managed,
+7. If configured, create root's `authorized_keys` and prepend a managed,
    key-only root SSH policy to `sshd_config`.
-7. Unmount the filesystem before starting bhyve.
+8. Unmount the filesystem before starting bhyve.
 
 The disk is already a GEOM provider, so it is not attached through mdconfig.
 Unknown partition layouts are rejected. Linux cannot write UFS, so this mode
 requires a FreeBSD host.
 
-### 6.2 Seed provisioning
+### 7.2 Seed provisioning
 
 The controller never mounts the guest root. It writes two small FAT32 images
 in pure Go (`internal/fat`) and attaches them read-only. For a Linux guest on
-QEMU it also writes the module tree into the root (6.3).
+QEMU it also writes the module tree into the root (7.3).
 
 - The seed disk, label `CIDATA`, is a cloud-init NoCloud source with
   `meta-data`, `user-data` and `network-config` (version 2, a static address
@@ -419,48 +583,67 @@ QEMU it also writes the module tree into the root (6.3).
   installs and a `MANIFEST` containing the kernel manifest hash.
 
 Kernel files are re-verified against their recorded hashes before they are
-written to a payload or a guest, or read for analysis. The seed's instance ID includes the manifest hash, so a
-new kernel is applied as a new cloud-init instance.
+written to a payload or a guest, or read for analysis. The seed's instance ID
+includes the manifest hash, so a new kernel is applied as a new cloud-init
+instance.
 
-### 6.3 Linux modules on QEMU
+### 7.3 Linux modules on QEMU
 
-A Linux guest booted directly by QEMU needs `lib/modules/RELEASE` before init
-runs: udev, modules-load and fstab mounts load modules long before cloud-init
-runs the seed script, and vfat, which the seed disk and `/boot/efi` need, is
-usually a module. So before each start, for an ext2/3/4 root, `vm start`:
+A Linux guest needs `lib/modules/RELEASE` before init runs. udev,
+modules-load and fstab load modules long before cloud-init runs the seed
+script, and vfat, needed for the seed disk and `/boot/efi`, is usually a
+module. So for an ext2/3/4 root, `vm start` writes the tree before boot:
 
-1. reads the GPT and superblock itself to find the root partition named by
-   `--root-device` (`/dev/vdaN`) and recognize the file system;
-2. skips the rest if the file system is clean and its
-   `RELEASE/.vmlab-manifest` matches the kernel;
-3. attaches the disk (`losetup --partscan` or `mdconfig`; a ZFS volume's
-   partition device directly) and runs `e2fsck -p` on the partition,
-   replaying the journal a panic leaves. A root it can't fix fails the
-   start; `--repair` runs `e2fsck -fy` first. e2fsprogs gets the partition
-   device, not `DISK?offset=N`, because e2fsck drops the offset when it
-   reopens the file system after replaying a journal;
-4. indexes the tree with the host's `depmod -b` on a staging tree of
-   symlinks into the store, when the host has `depmod`;
-5. in one `debugfs -w` session, removes the release's old tree and any
-   half-installed one, writes the new one owned by root, and writes the
-   marker last. Paths are absolute below the real module directory
-   (`/usr/lib/modules` when `/lib` links to `usr/lib`, since debugfs doesn't
-   follow a symlink at the end of a path). Every name read from the guest
-   must match a conservative character set. debugfs exits 0 when a command
-   fails, so its stderr is the failure report;
-6. checks the result with `e2fsck -fn`.
+1. Read the GPT and superblock in Go to find the partition named by
+   `--root-device` (`/dev/vdaN`) and recognize the file system.
+2. Stop here if the file system is clean and its `RELEASE/.vmlab-manifest`
+   matches the kernel.
+3. Attach the disk (`losetup --partscan` or `mdconfig`; a ZVOL's partition
+   device directly) and run `e2fsck -p` on the partition. This replays the
+   journal a panic leaves. A root it can't fix fails the start;
+   `--repair` runs `e2fsck -fy` first.
+4. Index the tree with the host's `depmod -b`, out-of-tree modules
+   included, on a staging tree of symlinks into the store.
+5. In one `debugfs -w` session, remove the release's old tree and any
+   half-installed one, write the new one owned by root, and write the
+   marker last.
+6. Check the result with `e2fsck -fn`.
 
-The output is in `vm logs` as `fsck`. Other roots, and hosts without
-e2fsprogs, keep the seed script's install at boot.
+The output goes to `fsck.log`. Other roots, and hosts without e2fsprogs,
+keep the seed script's install at boot. A FreeBSD host has no `depmod`, so
+there a kernel without `modules.dep`, and indexing out-of-tree modules, are
+left to the seed.
 
-### 6.4 Kernel delivery
+Notes on e2fsprogs:
+
+- It gets the partition device, not `DISK?offset=N`, because e2fsck drops
+  the offset when it reopens the file system after replaying a journal.
+- debugfs doesn't follow a symlink at the end of a path, so paths are
+  absolute below the real module directory (`/usr/lib/modules` when `/lib`
+  links to `usr/lib`).
+- Every name read from the guest must match a conservative character set
+  before it goes back to debugfs.
+- debugfs exits 0 when a command fails, so its stderr is the failure report.
+
+### 7.4 Kernel delivery
 
 | Pairing | Delivery |
 |---|---|
 | FreeBSD on bhyve | copied into `/boot/kernel` by mount provisioning |
 | FreeBSD on QEMU | payload `boot/kernel/`; the rc.d hook installs it when `MANIFEST` differs and reboots once, which the supervisor allows (`--reboots 1`) |
-| Linux on QEMU | direct kernel boot: `-kernel bzImage [-initrd]` with `root=DEVICE ro console=ttyS0,115200 panic=10`, `crashkernel=256M` for kdump, and any `--kernel-args`; `lib/modules/RELEASE` is written into an ext2/3/4 root before boot (6.3), and the payload carries it for other roots |
-| Linux on bhyve | when `uname -r` differs, or a rebuild keeps the release but its manifest differs from `/var/lib/vmlab/kernel-manifest`, the guest script installs the payload's `bzImage` as `/boot/vmlinuz-RELEASE`, builds an initrd (update-initramfs or dracut) unless one is delivered, makes it the default with `grub-set-default` (Debian/Ubuntu, `GRUB_DEFAULT=saved`) or `grubby` (Fedora), and reboots once, marked; modules as above |
+| Linux on QEMU | direct kernel boot: `-kernel bzImage [-initrd]` with `root=DEVICE ro console=ttyS0,115200 panic=10`, `crashkernel=256M` for kdump, and any `--kernel-args`; `lib/modules/RELEASE` is written into an ext2/3/4 root before boot (7.3), and the payload carries it for other roots |
+| Linux on bhyve | the guest script installs the payload's kernel and reboots once (steps below); modules as for Linux on QEMU |
+
+On Linux on bhyve, when `uname -r` differs from the payload's release, or a
+rebuild keeps the release but its manifest differs from
+`/var/lib/vmlab/kernel-manifest`, the guest script:
+
+1. installs the payload's `bzImage` as `/boot/vmlinuz-RELEASE`;
+2. builds an initrd with update-initramfs or dracut, unless one is delivered;
+3. makes the new kernel the default: `grub-set-default` on Debian/Ubuntu
+   (with `GRUB_DEFAULT=saved`), or `grubby` on Fedora;
+4. writes the reboot marker;
+5. reboots once.
 
 Only the guest knows whether it must reboot, so it marks the reboot itself.
 A guest already running the delivered kernel writes no marker, and a later
@@ -471,37 +654,68 @@ For `kdump`, the guest script formats the dump disk
 (`/dev/disk/by-id/virtio-vmlab-dump`) as ext4 on first use, mounts it at
 `/var/crash`, and points kdump-tools or kexec-tools there.
 
-## 7. VM startup sequence
+### 7.5 Guest package proxy
+
+Guests have no route off the lab network and no DNS. When `guest_proxy` is
+set, guests reach package repositories through an HTTP proxy the
+administrator runs. vmlab does not run the proxy. `vmlabd
+--print-squid-config` prints a squid configuration for it.
+
+- `guest_proxy` must be `http://GATEWAY:PORT`, where the gateway is the first
+  address of `lab_cidr`, the bridge's address. A mistyped address cannot point
+  guests anywhere else.
+- The proxy can only listen once the bridge has that address, so the bridge
+  must exist at boot. The controller would otherwise create it at the first
+  VM start.
+- vmlab only tells guest programs where the proxy is. Every setting is
+  rewritten at each start and removed when `guest_proxy` is unset.
+
+| Guest | What vmlab writes |
+|---|---|
+| All | an sshd `SetEnv` line with `http_proxy`, `https_proxy` and `no_proxy` (localhost and `lab_cidr`), so every SSH session gets them |
+| FreeBSD | `/usr/local/etc/pkg/repos/vmlab-proxy.conf`: each `pkg+` repository gets the same URL without `pkg+` and `mirror_type: "none"`, because pkg cannot look up SRV records without DNS |
+| Linux | apt `90vmlab-proxy` and a managed block in `dnf.conf`; with `guest_proxy_apt_http`, Debian archive URLs switch to plain HTTP so the proxy can cache them (apt still checks signatures) |
+
+The switch to plain HTTP is not undone when the setting is turned off. When
+`guest_proxy` is set, `host doctor` fetches `guest_proxy_probe` (default: the
+Debian archive) through the proxy and reports the HTTP status.
+
+## 8. VM startup sequence
 
 Startup proceeds in this order:
 
 1. Confirm the VM is not already running and was created for this host's
-   hypervisor.
+   hypervisor. With `--generation N`, make that generation current.
 2. Create the runtime directory; on QEMU, create the private `qemu/`
    directory and the UEFI variable store.
-3. Prepare the guest offline (mount or seed).
-4. Create or reuse the private bridge and tap interface. A tap the lab creates
-   carries the owner `vmlab:<vm>`: an `ifconfig` description on FreeBSD or an
-   interface alias on Linux. The older `bhyve-lab:<vm>` owner is still
-   recognized. An existing tap is reused only if it carries that VM's owner,
-   or has no owner and is already a member of the lab bridge, as taps from
-   earlier releases are; otherwise the start is refused. Destroy removes a tap
-   only under the same rule.
-5. Add the tap to the bridge only if it is not already a member.
-6. Start the console broker and wait for its Unix socket.
-7. Record the hypervisor program and arguments, then start the detached
+3. For a TPM, create its directories and stop any swtpm a lost supervisor
+   left running.
+4. Prepare the guest offline (mount or seed).
+5. Create or reuse the private bridge and tap interface (see tap ownership
+   below).
+6. Add the tap to the bridge only if it is not already a member.
+7. Start the console broker and wait for its Unix socket.
+8. Record the hypervisor program and arguments, then start the detached
    supervisor.
-8. Wait for and validate the supervisor PID.
-9. Atomically record the running VM state.
+9. Wait for and validate the supervisor PID, and for a TPM, wait until swtpm
+   serves its socket.
+10. Atomically record the running VM state and the booted kernel.
+
+**Tap ownership.** A tap the lab creates carries the owner `vmlab:<vm>`: an
+`ifconfig` description on FreeBSD, or an interface alias on Linux. The older
+`bhyve-lab:<vm>` owner is still recognized. An existing tap is reused only if
+it carries that VM's owner, or has no owner and is already a member of the lab
+bridge, as taps from earlier releases are. Otherwise the start is refused.
+Destroy removes a tap only under the same rule.
 
 Detached helpers start in a new session with standard input from `/dev/null`,
 so inherited controller-client descriptors are closed. A helper cannot keep
 an RPC connection open accidentally. A failed start removes a tap and broker
 it created unless the hypervisor may already be running.
 
-## 8. Hybrid control flow
+## 9. Hybrid control flow
 
-### 8.1 Healthy guest
+### 9.1 Healthy guest
 
 Routine work uses SSH:
 
@@ -513,7 +727,7 @@ client -> ssh/scp -> guest virtio-net
 This is suitable for copying modules, loading a driver, gathering live state,
 and running tests. Deployment does not imply that a panic is expected.
 
-### 8.2 Panic and recovery
+### 9.2 Panic and recovery
 
 Serial remains independent of guest networking:
 
@@ -534,7 +748,7 @@ An example watcher polls durable state and bounded broker logs. It emits a
 terminal notification and debugging guidance without automatically collecting,
 rebooting, or otherwise resolving the operator's DDB/GDB-versus-dump choice.
 
-## 9. Crash collection and analysis
+## 10. Crash collection and analysis
 
 The dedicated dump disk (raw file or ZVOL) is always the guest's second
 virtio disk (`vtbd1` on FreeBSD). Seed and payload disks never displace it.
@@ -565,28 +779,34 @@ collected phase, while the pre-extraction snapshot or raw copy preserves
 evidence. The artifact metadata records the method and all three outcomes.
 
 Analysis locates the newest matching artifact directory, the extracted core,
-and the registered debug kernel, and refuses an incomplete collection. The
-analyzer receives a fixed command script over standard input:
+and the run's kernel (`kernel.json`), and refuses an incomplete collection.
+The analyzer receives a fixed command script over standard input:
 
-- kgdb (FreeBSD guests): `panicstr`, all threads, and full backtraces for all
-  threads, in `kgdb.txt`.
-- crash (Linux guests): `sys`, `bt`, module symbols, `log`, `ps` and `bt -a`,
-  in `crash.txt`. Without explicit modules, it loads the kernel's
-  `lib/modules/RELEASE` with `mod -S`.
+- kgdb (FreeBSD guests): `add-kld` for each module, then `panicstr`, all
+  threads, and full backtraces for all threads, in `kgdb.txt`.
+- crash (Linux guests): `sys` and `bt`, then module loading, then `bt`,
+  `log`, `ps` and `bt -a`, in `crash.txt`. Without explicit modules, it loads
+  the kernel's `lib/modules/RELEASE` with `mod -S`. For crash, the module tree
+  is linked under its real names in the VM's runtime directory, since the
+  store names files by hash.
+
+The kernel's out-of-tree modules are loaded automatically: kgdb needs their
+debug files, while a Linux module may carry its own. `--module` adds a module
+that is not part of the kernel, and takes precedence over one of the same
+name. The controller validates the `.ko` and its sibling `.ko.debug` (required
+for FreeBSD, optional for Linux) against the import allowlist, hashes and
+copies them into a content-addressed artifact subdirectory, and records their
+origins and hashes.
 
 The analysis manifest records the VM, guest OS, analyzer, kernel, core,
 report, modules, timestamp, and `conclusive`: kgdb must print a nonzero
-`panicstr`, and crash a `PANIC:` line. When `--module` is supplied, the
-controller validates the `.ko` and its sibling `.ko.debug` (required for
-FreeBSD, optional for Linux) against the import allowlist, hashes and copies
-them into a content-addressed artifact subdirectory, records origins and
-hashes, and loads them (`add-kld` or `mod -s`) before inspection commands.
+`panicstr`, and crash a `PANIC:` line.
 
 If the configured analyzer is not installed, analysis fails with a message
 naming the run directory, which already holds the core, kernel manifest and
 logs for offline analysis.
 
-## 10. Lifecycle and cleanup invariants
+## 11. Lifecycle and cleanup invariants
 
 - Running status requires a live, identity-verified supervisor.
 - A live supervisor PID file can repair stale durable phase state.
@@ -602,12 +822,67 @@ logs for offline analysis.
 - Destroy refuses a running VM.
 - Destroy stops the console broker, releases a remaining bhyve VMM object, and
   then removes the VM's validated storage directory or ZFS container, its
-  owned tap, runtime state, seed disks, UEFI variable store, and 9P share.
+  owned tap, TPM state, generations, runtime state, seed disks, UEFI variable
+  store, and 9P share. It then collects unused kernel files.
 - Non-disposable destruction requires explicit confirmation.
 - Run cleanup applies disposable ownership rules and should follow verified
   collection or explicit evidence-discard authorization.
 
-## 11. Extension points
+## 12. Go implementation contracts
+
+### 12.1 Protocol and records
+
+- Every socket request and response carries `version: 2`. Any other version
+  is rejected.
+- A connection carries one newline-terminated request of at most 1 MiB.
+- Durable JSON records are written with `schema_version: 3`. Version 3
+  replaced symbol sets with kernels; version 2 added guest operating systems,
+  hypervisors and provisioning.
+- Version 1 and 2 records are read with defaults and rewritten as version 3
+  when next saved. Version 1 records mean a FreeBSD guest on bhyve, mount
+  provisioning and the `dump-disk` method.
+- Missing or unsupported versions are rejected without modifying the stored
+  state.
+- `hypervisor-argv.json` is a versioned object with the `program` and an
+  `args` array.
+- CLI exit codes: a failed response exits 2, a local error exits 1, and
+  `vm ssh`, `vm push` and `vm pull` return the exit code of `ssh` or `scp`.
+  Supervisor setup failures exit 125.
+
+### 12.2 Configuration
+
+- Configuration is TOML. Unknown fields are rejected.
+- Default roots use `vmlab`: `/var/db/vmlab`, `/var/run/vmlab` and
+  `zroot/vmlab`.
+- `helper_root` selects the installed helper directory, for staged installs.
+  It defaults to `/usr/local/libexec`.
+- An omitted `artifact_root` is `state_root/artifacts`.
+- `hypervisor` defaults to the host's native hypervisor. `firmware`,
+  `firmware_vars`, `qemu_binary`, `kgdb` and `crash` default from it.
+  `qemu_binary` and `firmware_vars` are rejected for bhyve.
+- QEMU arguments escape commas in values.
+- `host init --confirm` initializes fresh namespaces. It creates only the
+  administrator-configured storage root.
+
+### 12.3 Concurrency
+
+- The controller handles one request at a time.
+- Native bhyve statistics use cgo and the host libvmmapi header. A
+  process-wide lock serializes access to its internal buffers, which are
+  copied inside C before returning to Go. Other builds use QMP statistics
+  only.
+- The console uses a bounded queue per client. Overflow or a write timeout
+  detaches a slow reader, while serial capture continues.
+
+### 12.4 Confinement
+
+- Guest filesystem writes and kdump copies use `os.Root`, so symlinks resolve
+  only inside the mounted guest filesystem.
+- Runtime directories keep lab-group console access. Temporary guest mount
+  directories, QEMU and TPM socket directories, seed directories and the UEFI
+  variable store stay private.
+
+## 13. Extension points
 
 An MCP server, if later required, should translate MCP tools into the same
 typed controller protocol. It must not reimplement privileged validation.
@@ -617,33 +892,3 @@ orchestration, qcow2 backing-file clones, a loader hook that boots a FreeBSD
 payload kernel without a provisioning reboot, richer artifact schemas, serial
 replay, and automated panic classification. Each must preserve the existing
 trust boundary and evidence retention rules.
-
-## Go implementation contracts
-
-All socket requests and responses require `version: 2`, which adds optional
-`guest_os`, `root_device`, `kernel_args` and `dump_method` request fields.
-Durable JSON objects are written with `schema_version: 2`; version 1 records
-are read with defaults (a FreeBSD guest on bhyve, mount provisioning,
-`dump-disk`). Missing or unsupported versions are rejected without modifying
-the stored state. `hypervisor-argv.json` is a versioned object containing the
-`program` and an `args` array.
-
-Configuration is TOML with unknown fields rejected. `helper_root` selects the
-installed helper directory and defaults to `/usr/local/libexec`. An omitted
-`artifact_root` is derived from `state_root`. `hypervisor` defaults to the
-build platform's native hypervisor, and `firmware`, `firmware_vars`,
-`qemu_binary`, `kgdb` and `crash` default from it; `qemu_binary` and
-`firmware_vars` are rejected for bhyve. QEMU arguments escape commas in
-values. Native bhyve statistics use cgo and the host libvmmapi header. A
-process-wide lock serializes access to its internal buffers, which are copied
-inside C before returning to Go. Other builds use QMP statistics only.
-
-The console uses a bounded per-client queue. Overflow or a write timeout detaches
-a slow reader while serial capture continues. Guest writes use `os.Root` to
-confine symlink resolution to the mounted guest filesystem.
-
-Fresh namespaces can be initialized with `host init --confirm`; only the
-administrator-configured storage root can be created. Runtime directories
-preserve lab-group console access while temporary guest mount directories,
-QEMU socket directories, seed directories and the UEFI variable store remain
-private.

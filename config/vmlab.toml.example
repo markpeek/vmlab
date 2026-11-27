@@ -1,58 +1,104 @@
+# vmlab daemon configuration. Restart vmlabd after changing it.
+# Settings left commented out use their default, which the comment gives.
+
+# --- Paths --------------------------------------------------------------
+
 helper_root = "/usr/local/libexec"
 socket_path = "/var/run/vmlab/control.sock"
 state_root = "/var/db/vmlab"
 artifact_root = "/var/db/vmlab/artifacts"
-# "bhyve" on FreeBSD or "qemu" (KVM) on Linux; defaults to the host's native
-# hypervisor.
+
+# Members of this group can use the socket, and so run test kernels and
+# destroy lab VMs. Add only trusted users.
+socket_group = "vmlab"
+
+# --- Hypervisor ---------------------------------------------------------
+
+# "bhyve" (FreeBSD) or "qemu" (Linux, with KVM). Defaults to the host's own.
 # hypervisor = "bhyve"
-# Select "file" for raw images without a ZFS pool (UFS, ext4, xfs).
-storage_backend = "zfs"
-# File storage defaults to state_root/storage. Full copies require disk space.
-# storage_root = "/var/db/vmlab/storage"
-zfs_root = "zroot/vmlab"
-bridge = "bridge99"
-lab_cidr = "192.0.2.0/24"
-# UEFI firmware. Defaults: bhyve uses
-# /usr/local/share/edk2-bhyve/BHYVE_UEFI_CODE.fd; qemu uses
-# /usr/share/OVMF/OVMF_CODE_4M.fd with variables copied per VM from
-# firmware_vars (/usr/share/OVMF/OVMF_VARS_4M.fd).
+
+# UEFI firmware.
+#   bhyve: /usr/local/share/edk2-bhyve/BHYVE_UEFI_CODE.fd
+#   qemu:  /usr/share/OVMF/OVMF_CODE_4M.fd, with variables copied per VM
+#          from firmware_vars
 # firmware = "/usr/share/OVMF/OVMF_CODE_4M.fd"
 # firmware_vars = "/usr/share/OVMF/OVMF_VARS_4M.fd"
 # qemu_binary = "/usr/bin/qemu-system-x86_64"
-# Postmortem analyzers: kgdb for FreeBSD guests, crash for Linux guests.
-# kgdb = "/usr/local/bin/kgdb"
-# crash = "/usr/bin/crash"
-# Software TPM for VMs created with --tpm swtpm: /usr/local/bin/swtpm (bhyve
-# default) or /usr/bin/swtpm (qemu default).
-# swtpm = "/usr/local/bin/swtpm"
-# Optional public key injected into root's authorized_keys for each clone.
-# ssh_authorized_key = "/home/USER/.ssh/vmlab.pub"
-dump_size = "4G"
+
+# --- Storage ------------------------------------------------------------
+
+# "zfs" uses clones under zfs_root. "file" uses full raw-image copies under
+# storage_root, for hosts without a ZFS pool (UFS, ext4, xfs).
+storage_backend = "zfs"
+zfs_root = "zroot/vmlab"
+# storage_root = "/var/db/vmlab/storage"
+
+# --- Network ------------------------------------------------------------
+
+# A host-only bridge; guests get addresses from lab_cidr. The host takes
+# the first address.
+bridge = "bridge99"
+lab_cidr = "192.0.2.0/24"
+
+# --- VM defaults --------------------------------------------------------
+
 default_memory = "2G"
 default_cpus = 2
-socket_group = "vmlab"
+dump_size = "4G"
+
+# Public key added to root's authorized_keys in every VM. Not set by default.
+# ssh_authorized_key = "/home/USER/.ssh/vmlab.pub"
+
+# --- What lab users may use ---------------------------------------------
+
+# Directories templates and kernels can be imported from.
 allowed_import_roots = ["/usr/obj", "/var/tmp/vmlab-imports"]
-# bhyve selectors (B/S/F) or, for qemu, vfio-pci addresses (0000:03:00.0).
+
+# PCI devices VMs may be given: bhyve selectors (B/S/F), or vfio-pci
+# addresses (0000:03:00.0) on qemu.
 allowed_passthrough = []
-# Optional package access for guests through an HTTP proxy the administrator
-# runs on the bridge address (the first address of lab_cidr). See "Guest
-# package access" in docs/03-user-guide.md and vmlabd --print-squid-config.
+
+# --- Kernels ------------------------------------------------------------
+
+# Old generations kept per VM, besides its current and last-booted ones.
+# A FreeBSD GENERIC generation stores about 100 MiB; a Linux one can be
+# several hundred, because vmlinux changes with every build.
+generations_retain = 5
+
+# Largest kernel, with its modules and debug files, that vmlab stores.
+build_max_bytes = "4G"
+
+# --- Crash analysis and devices -----------------------------------------
+
+# kgdb analyzes FreeBSD guests, crash analyzes Linux guests.
+# kgdb = "/usr/local/bin/kgdb"
+# crash = "/usr/bin/crash"
+
+# Software TPM for VMs created with --tpm swtpm.
+# Default: /usr/local/bin/swtpm on FreeBSD, /usr/bin/swtpm on Linux.
+# swtpm = "/usr/local/bin/swtpm"
+
+# --- Guest package access (optional) ------------------------------------
+
+# Off by default. An HTTP proxy you run on the bridge address. See "Guest
+# package access" in docs/03-user-guide.md, and vmlabd --print-squid-config.
 # guest_proxy = "http://192.0.2.1:3128"
 # URL host doctor fetches through the proxy (default: the Debian archive).
 # guest_proxy_probe = "http://deb.debian.org/debian/"
-# Switch Debian archives in Linux guests to http so the proxy can cache them.
+# Switch Debian guests' package sources to http, so the proxy can cache them.
 # guest_proxy_apt_http = true
-# Experimental: run guests of another architecture (FreeBSD/arm64) under QEMU's
-# software emulation. QEMU doesn't treat emulation as a security boundary, and
-# on FreeBSD hosts it runs as root without a sandbox: run only trusted kernels.
+
+# --- arm64 emulation (experimental) -------------------------------------
+
+# Off by default. Runs FreeBSD/arm64 guests under QEMU's software
+# emulation. QEMU doesn't treat emulation as a security boundary, and on
+# FreeBSD it runs as root without a sandbox: run only kernels you trust.
 # allow_emulation = true
 # arm64_qemu_binary = "/usr/local/bin/qemu-system-aarch64"
 # arm64_firmware = "/usr/local/share/qemu/edk2-aarch64-code.fd"
 # arm64_firmware_vars = "/usr/local/share/qemu/edk2-arm-vars.fd"
-# Generations of a VM's build kept besides its current and last-booted ones.
-# A FreeBSD GENERIC generation is about 100 MiB; a Linux one can be several
-# hundred, because vmlinux changes with every build.
-generations_retain = 5
-# Largest kernel, with its modules and debug files, that vmlab stores.
-build_max_bytes = "4G"
+
+# --- Testing ------------------------------------------------------------
+
+# Record host commands without running them.
 dry_run = false

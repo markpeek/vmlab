@@ -174,6 +174,17 @@ The setting is off by default and `host doctor` warns when it is on. Emulated
 VMs can't have a 9P share, passthrough or TPM; the refusal is repeated whenever
 their state is read.
 
+### i386 guests
+
+bhyveload runs as root and loads an i386 guest's kernel from its disk. Doing
+that, it parses the guest's UFS file system and runs the guest's Lua loader
+scripts. It enters Capsicum before it reads the disk.
+
+On hosts with `hw.splitlock_force=1`, which stable/15 sets by default, bhyve's
+vCPU threads take #AC on split locks, and vmm leaves that on inside the
+guest. i386 guests then panic. vmlab refuses to start them until it is 0. The
+setting applies to every process on the host, not just bhyve.
+
 ### TPM
 
 A VM's TPM is swtpm, a software TPM the supervisor runs as root for that VM

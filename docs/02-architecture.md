@@ -135,7 +135,8 @@ executes only `/usr/sbin/bhyve`, an allowlisted QEMU binary
 (`/usr/bin/qemu-system-x86_64`, `/usr/local/bin/qemu-system-x86_64`,
 `/usr/libexec/qemu-kvm`), or an allowlisted emulator
 (`/usr/local/bin/qemu-system-aarch64`, `/usr/bin/qemu-system-aarch64`). The
-only other program it runs is swtpm (section 3.8). The controller records and
+only other programs it runs are swtpm (section 3.8) and, for i386 guests,
+`/usr/sbin/bhyveload`. The controller records and
 verifies the supervisor PID rather than trusting an arbitrary PID. This lets
 it distinguish a live owned VM from stale state or PID reuse. Identity uses
 procstat on FreeBSD and `/proc/PID/exe` plus `/proc/PID/cmdline` on Linux.
@@ -162,6 +163,12 @@ other reboot ends the VM.
 A marker left by an earlier run is cleared when the supervisor starts. A
 reboot after the TPM ended is never repeated. QEMU restarts reconnect to the
 console broker, which keeps logging across them.
+
+An i386 guest can't boot from bhyve's 64-bit UEFI firmware. Before each run,
+the supervisor runs `bhyveload -m MEM -c /dev/nmdmNA -d DISK NAME`. This
+creates the VM and loads the kernel the guest's own loader chooses. bhyve
+then runs without `-l bootrom`. If bhyveload fails, the run records `error`,
+and the controller destroys any VM object it left.
 
 ### 3.4 `vmlab-console`
 
@@ -202,10 +209,11 @@ Host differences sit behind two interfaces in `internal/controller`. A
 **platform** is the host OS (FreeBSD or Linux). An **engine** is the
 hypervisor. Each VM picks its engine: the host's native one (bhyve on FreeBSD,
 QEMU on Linux), or QEMU emulation for another architecture when
-`allow_emulation` is set.
+`allow_emulation` is set. An amd64 host runs i386 guests natively, but only
+under bhyve.
 
 An engine's features decide what a VM may have. An emulated VM gets no 9P
-share, passthrough or TPM. A dry run models the amd64 host its hypervisor is
+share, passthrough or TPM. An i386 VM gets no TPM or GDB stub. A dry run models the amd64 host its hypervisor is
 native to.
 
 | Engine concern | `bhyveEngine` | `qemuEngine` |
@@ -216,6 +224,7 @@ native to.
 | Statistics | libvmmapi per-vCPU counters | QMP `query-stats` (vCPU) |
 | Memory dump | unsupported | QMP `dump-guest-memory` |
 | TPM device | `-l tpm,swtpm,SOCKET` (CRB) | `-tpmdev emulator`, `-device tpm-crb` |
+| Firmware | `-l bootrom` (UEFI), or bhyveload for i386 | OVMF pflash |
 | Doctor | bhyve tools, `vmm` and `nmdm` | `/dev/kvm`, QEMU version, OVMF variables |
 
 | Platform concern | `freebsdPlatform` | `linuxPlatform` |
@@ -629,7 +638,7 @@ Notes on e2fsprogs:
 
 | Pairing | Delivery |
 |---|---|
-| FreeBSD on bhyve | copied into `/boot/kernel` by mount provisioning |
+| FreeBSD on bhyve | copied into `/boot/kernel` by mount provisioning; for i386, bhyveload then loads it |
 | FreeBSD on QEMU | payload `boot/kernel/`; the rc.d hook installs it when `MANIFEST` differs and reboots once, which the supervisor allows (`--reboots 1`) |
 | Linux on QEMU | direct kernel boot: `-kernel bzImage [-initrd]` with `root=DEVICE ro console=ttyS0,115200 panic=10`, `crashkernel=256M` for kdump, and any `--kernel-args`; `lib/modules/RELEASE` is written into an ext2/3/4 root before boot (7.3), and the payload carries it for other roots |
 | Linux on bhyve | the guest script installs the payload's kernel and reboots once (steps below); modules as for Linux on QEMU |

@@ -24,7 +24,7 @@ the same on every host and guest.
    - `gdb_stub`: whether `--gdb-port` can expose a loopback GDB stub;
    - `tpm`: the TPM types VMs can have (`["swtpm"]`, or empty);
    - `architectures`: guest architectures and how they run, such as
-     `{"amd64": "hardware", "arm64": "emulated"}`. A template and kernel
+     `{"amd64": "hardware", "i386": "hardware", "arm64": "emulated"}`. A template and kernel
      must share one (`arch`, absent means `amd64`).
 
    Plan with them; do not discover limits by trial.

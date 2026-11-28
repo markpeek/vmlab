@@ -12,6 +12,7 @@ binary:/usr/local/libexec/vmlab-console
 binary:/usr/local/libexec/vmlab-supervise
 binary:/usr/sbin/bhyve
 binary:/usr/sbin/bhyvectl
+binary:/usr/sbin/bhyveload
 emulation:arm64
 emulation:arm64-firmware
 emulation:arm64-firmware-vars
@@ -25,4 +26,4 @@ kernel:vmm
 linux-modules
 tpm:swtpm
 zfs-root
-{"hypervisor":"bhyve","host_os":"freebsd","storage":"zfs","guest_os":["freebsd","linux"],"dump_methods":["dump-disk","kdump"],"analyzers":null,"gdb_stub":true,"tpm":null,"architectures":{"amd64":"hardware","arm64":"emulated"}}
+{"hypervisor":"bhyve","host_os":"freebsd","storage":"zfs","guest_os":["freebsd","linux"],"dump_methods":["dump-disk","kdump"],"analyzers":null,"gdb_stub":true,"tpm":null,"architectures":{"amd64":"hardware","arm64":"emulated","i386":"hardware"}}

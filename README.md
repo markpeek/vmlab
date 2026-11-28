@@ -21,8 +21,8 @@ host with QEMU/KVM.
   teaches Claude Code and Codex how to use it.
 
 Also available: serial console capture, SSH into guests, GDB stubs, TPM 2.0
-(swtpm), 9P shares, PCI passthrough, and FreeBSD/arm64 guests under
-emulation (experimental).
+(swtpm), 9P shares, PCI passthrough, FreeBSD/i386 guests on bhyve, and
+FreeBSD/arm64 guests under emulation (experimental).
 
 ## Getting started on FreeBSD
 
@@ -237,7 +237,7 @@ make install-skill SKILLS_DIR=$HOME/.claude/skills     # or ~/.codex/skills
 ```
 
 The [user guide](docs/03-user-guide.md) covers everything else: templates,
-named kernels, out-of-tree modules, TPMs, arm64 guests, package access for
+named kernels, out-of-tree modules, TPMs, arm64 and i386 guests, package access for
 guests, and troubleshooting. The [driver example](examples/device-driver/README.md)
 shows a complete build, load, panic and analyze loop.
 
@@ -281,7 +281,8 @@ make test-arm64         # boots FreeBSD/arm64 under emulation
 
 ## Scope
 
-Supported: amd64 UEFI guests (FreeBSD on GPT/UFS, Linux cloud images), on
+Supported: amd64 UEFI guests (FreeBSD on GPT/UFS, Linux cloud images) and
+FreeBSD/i386 guests on bhyve, on
 ZFS clones or file copies, with host-only networking. Not supported: guest
 internet access (other than through an optional package proxy), NAT, DHCP,
 OS installers, VM checkpoints, and ZFS-root guests.

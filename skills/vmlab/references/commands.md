@@ -42,8 +42,10 @@ vmlab --json kernel register NAME /usr/obj/.../sys/KERNEL --kind build
 vmlab --json kernel register NAME /approved/path/bundle --kind bundle
 ```
 
-Add `--arch arm64` to `template import` for a FreeBSD/arm64 image;
-`kernel register` reads the architecture from the kernel.
+Add `--arch arm64` or `--arch i386` to `template import` for a FreeBSD/arm64
+or FreeBSD/i386 image; `kernel register` reads the architecture from the
+kernel. i386 VMs need a FreeBSD host, have no TPM or `--gdb`, and won't start
+while the host has `hw.splitlock_force=1`; ask the user to change it.
 
 A FreeBSD kernel source must contain `kernel`, `kernel.debug`, and any
 required `*.ko`/`*.ko.debug` pairs. `--modules DIR` (repeatable) adds

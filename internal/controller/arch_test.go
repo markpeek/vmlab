@@ -67,29 +67,33 @@ func TestSymbolArchitectureComesFromKernel(t *testing.T) {
 	if s, e := registerKernel(c, t, dir, "arm", machineARM64, machineARM64); e != nil || s.ArchName != model.ARM64 {
 		t.Fatal(s, e)
 	}
-	if _, e := registerKernel(c, t, dir, "i386", machineI386, machineI386); e == nil || !strings.Contains(e.Error(), "unsupported architecture EM_386") {
-		t.Fatal(e)
+	if s, e := registerKernel(c, t, dir, "i386", machineI386, machineI386); e != nil || s.ArchName != model.I386 {
+		t.Fatal(s, e)
 	}
 	if _, e := registerKernel(c, t, dir, "mixed", machineARM64, machineARM64, machineAMD64); e == nil || !strings.Contains(e.Error(), "other files are for") {
 		t.Fatal(e)
 	}
-	for _, name := range []string{"i386", "mixed"} {
-		if exists(c.kernelPath(name)) {
-			t.Fatal("kept a refused kernel", name)
-		}
+	if exists(c.kernelPath("mixed")) {
+		t.Fatal("kept a refused kernel")
 	}
 }
 
 func TestTemplateArchitecture(t *testing.T) {
 	dir, _, c := testController(t)
 	writeTest(t, filepath.Join(dir, "x.raw"), "disk")
-	for arch, want := range map[string]string{"i386": "unsupported architecture", "sparc": "unsupported architecture"} {
+	for arch, want := range map[string]string{"sparc": "unsupported architecture"} {
 		if _, e := c.importTemplate(protocol.Request{Name: "x", Source: filepath.Join(dir, "x.raw"), Arch: arch}); e == nil || !strings.Contains(e.Error(), want) {
 			t.Fatal(arch, e)
 		}
 	}
 	if _, e := c.importTemplate(protocol.Request{Name: "x", Source: filepath.Join(dir, "x.raw"), Arch: model.ARM64, GuestOS: model.Linux, RootDevice: "/dev/vda1"}); e == nil || !strings.Contains(e.Error(), "must be FreeBSD") {
 		t.Fatal(e)
+	}
+	if _, e := c.importTemplate(protocol.Request{Name: "x", Source: filepath.Join(dir, "x.raw"), Arch: model.I386, GuestOS: model.Linux, RootDevice: "/dev/vda1"}); e == nil || !strings.Contains(e.Error(), "must be FreeBSD") {
+		t.Fatal(e)
+	}
+	if v, e := c.importTemplate(protocol.Request{Name: "x86", Source: filepath.Join(dir, "x.raw"), Arch: model.I386}); e != nil || v.ArchName != model.I386 {
+		t.Fatal(v, e)
 	}
 	if v, e := c.importTemplate(protocol.Request{Name: "x", Source: filepath.Join(dir, "x.raw"), Arch: model.AMD64}); e != nil || v.ArchName != "" {
 		t.Fatal(v, e)
@@ -103,7 +107,7 @@ func TestEmulationNeedsAdministrator(t *testing.T) {
 	if e == nil || !strings.Contains(e.Error(), "allow_emulation") {
 		t.Fatal(e)
 	}
-	if got := c.capabilities().Architectures; len(got) != 1 || got[model.AMD64] != "hardware" {
+	if got := c.capabilities().Architectures; len(got) != 2 || got[model.AMD64] != "hardware" || got[model.I386] != "hardware" {
 		t.Fatal(got)
 	}
 	c.Config.AllowEmulation = true

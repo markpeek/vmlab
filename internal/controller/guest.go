@@ -96,7 +96,7 @@ func validateGuest(v model.VM) error {
 	if !slices.Contains(model.Arches, v.Arch()) {
 		return fmt.Errorf("invalid architecture %q", v.Arch())
 	}
-	if v.Emulated && v.Hypervisor() != config.QEMU || v.Arch() != model.AMD64 && v.GuestOS() != model.FreeBSD {
+	if v.Emulated && v.Hypervisor() != config.QEMU || v.Arch() != model.AMD64 && v.GuestOS() != model.FreeBSD || v.Arch() == model.I386 && (v.Hypervisor() != config.Bhyve || v.Emulated) {
 		return fmt.Errorf("invalid emulated or %s guest", v.Arch())
 	}
 	switch v.Provisioning() {

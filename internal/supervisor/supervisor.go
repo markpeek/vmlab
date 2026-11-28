@@ -11,6 +11,7 @@ import (
 	"os/exec"
 	"os/signal"
 	"path/filepath"
+	"regexp"
 	"slices"
 	"strings"
 	"sync"
@@ -25,6 +26,42 @@ import (
 
 // BhyveProgram is the bhyve binary on FreeBSD.
 const BhyveProgram = "/usr/sbin/bhyve"
+
+// BhyveloadProgram loads a guest kernel for bhyve without firmware.
+const BhyveloadProgram = "/usr/sbin/bhyveload"
+
+// Loader runs bhyveload before each bhyve run, for a guest bhyve's UEFI
+// firmware can't boot. It loads the kernel the guest's own loader chooses
+// from Disk, printing to Console, into a VM named like bhyve's last argument.
+type Loader struct {
+	Memory, Console, Disk string
+}
+
+var (
+	loaderMemoryRE  = regexp.MustCompile(`^[1-9][0-9]{0,6}[KkMmGgTt]?$`)
+	loaderConsoleRE = regexp.MustCompile(`^/dev/nmdm[0-9]+A$`)
+)
+
+func (l Loader) validate() error {
+	if !loaderMemoryRE.MatchString(l.Memory) || !loaderConsoleRE.MatchString(l.Console) || !filepath.IsAbs(l.Disk) || filepath.Clean(l.Disk) != l.Disk {
+		return fmt.Errorf("the loader needs a memory size, an nmdm A console and an absolute disk path")
+	}
+	return nil
+}
+
+// loaderProgram is BhyveloadProgram; tests replace it.
+var loaderProgram = BhyveloadProgram
+
+// load runs bhyveload, which creates the VM and leaves it ready for bhyve.
+func (l Loader) load(ctx context.Context, name string) error {
+	cmd := exec.CommandContext(ctx, loaderProgram, "-m", l.Memory, "-c", l.Console, "-d", l.Disk, name)
+	cmd.Stdout = os.Stdout
+	cmd.Stderr = os.Stderr
+	if e := cmd.Run(); e != nil {
+		return fmt.Errorf("bhyveload: %w", e)
+	}
+	return nil
+}
 
 // Programs are the only commands the supervisor executes.
 func Programs() []string {
@@ -46,7 +83,9 @@ type Options struct {
 	RebootDisk string
 	// TPM, when set, is a software TPM started before each hypervisor run
 	// and stopped after it.
-	TPM     *TPM
+	TPM *TPM
+	// Loader, when set, runs bhyveload before each bhyve run.
+	Loader  *Loader
 	Command []string
 }
 
@@ -88,6 +127,14 @@ func Run(o Options) (int, error) {
 	}
 	if o.Reboots > 0 && o.Command[0] != BhyveProgram && o.QMPEvents == "" {
 		return 125, fmt.Errorf("QEMU reboots need QMP events to recognize a guest reboot")
+	}
+	if o.Loader != nil {
+		if o.Command[0] != BhyveProgram {
+			return 125, fmt.Errorf("the loader applies only to bhyve")
+		}
+		if e := o.Loader.validate(); e != nil {
+			return 125, e
+		}
 	}
 	if o.TPM != nil {
 		if !slices.Contains(config.SwtpmPrograms, o.TPM.Program) {
@@ -230,6 +277,11 @@ func allowReboot(o Options, cmd *exec.Cmd, r *reasons, used int) (bool, error) {
 func runOnce(ctx context.Context, o Options, signals <-chan os.Signal) (int, *exec.Cmd, *reasons, error) {
 	command := o.Command
 	r := &reasons{}
+	if o.Loader != nil {
+		if e := o.Loader.load(ctx, command[len(command)-1]); e != nil {
+			return 125, nil, nil, e
+		}
+	}
 	var tpm *tpmProcess
 	if o.TPM != nil {
 		var e error

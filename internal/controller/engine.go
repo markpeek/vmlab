@@ -71,6 +71,10 @@ func (c *Controller) native() engine {
 	return c.engineFor(model.VM{HypervisorName: c.Config.Hypervisor})
 }
 
+// nativeArches are the other architectures a host's hardware virtualization
+// runs: an amd64 CPU runs i386 guests in protected mode.
+var nativeArches = map[string][]string{model.AMD64: {model.I386}}
+
 // selectEngine chooses how this host runs guests of an architecture: hardware
 // virtualization for its own, QEMU's emulation for others if the
 // administrator allows it.
@@ -78,9 +82,12 @@ func (c *Controller) selectEngine(arch string) (hypervisor string, emulated bool
 	if !slices.Contains(model.Arches, arch) {
 		return "", false, fmt.Errorf("unsupported architecture %q; use one of %s", arch, strings.Join(model.Arches, ", "))
 	}
-	if arch == c.hostArch {
-		if arch != model.AMD64 {
-			return "", false, fmt.Errorf("%s hosts are not supported yet", arch)
+	if arch == c.hostArch || slices.Contains(nativeArches[c.hostArch], arch) {
+		switch {
+		case c.hostArch != model.AMD64:
+			return "", false, fmt.Errorf("%s hosts are not supported yet", c.hostArch)
+		case arch == model.I386 && c.Config.Hypervisor != config.Bhyve:
+			return "", false, fmt.Errorf("i386 guests need bhyve, which loads them with bhyveload; this host runs %s", c.Config.Hypervisor)
 		}
 		return c.Config.Hypervisor, false, nil
 	}
@@ -123,6 +130,10 @@ func (c *Controller) checkFeatures(v model.VM) error {
 		return fmt.Errorf("--passthrough is not available for %s VMs", kind)
 	case v.TPM != "" && !f.tpm:
 		return fmt.Errorf("a TPM is not available for %s VMs; use --tpm none", kind)
+	case v.GDBPort != nil && v.Arch() == model.I386:
+		// bhyve's stub always reports amd64 registers, which gdb can't
+		// match to an i386 kernel.
+		return fmt.Errorf("--gdb is not available for i386 VMs")
 	}
 	return nil
 }

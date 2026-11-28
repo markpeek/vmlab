@@ -49,10 +49,13 @@ const (
 const (
 	AMD64 = "amd64"
 	ARM64 = "arm64"
+	// I386 runs on amd64 hosts under bhyve, loaded by bhyveload: bhyve's
+	// UEFI firmware is 64-bit and an i386 kernel can't boot from UEFI.
+	I386 = "i386"
 )
 
 // Arches are the guest architectures vmlab knows.
-var Arches = []string{AMD64, ARM64}
+var Arches = []string{AMD64, ARM64, I386}
 
 func archOrDefault(s string) string {
 	if s == "" {

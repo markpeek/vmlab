@@ -464,7 +464,7 @@ func (c *Controller) create(r protocol.Request) (v model.VM, err error) {
 	if e != nil {
 		return v, e
 	}
-	if e := c.checkFeatures(model.VM{HypervisorName: guest.hypervisor, ArchName: guest.arch, Emulated: guest.emulated, Share9P: r.Share9P, Passthrough: r.Passthrough, TPM: tpm}); e != nil {
+	if e := c.checkFeatures(model.VM{HypervisorName: guest.hypervisor, ArchName: guest.arch, Emulated: guest.emulated, Share9P: r.Share9P, Passthrough: r.Passthrough, TPM: tpm, GDBPort: r.GDBPort}); e != nil {
 		return v, e
 	}
 	if e := c.validateDevices(r.Passthrough, r.Share9P, r.GDBPort); e != nil {

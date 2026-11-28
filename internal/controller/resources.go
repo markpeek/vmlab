@@ -276,6 +276,8 @@ func elfArch(path string) (string, error) {
 		return model.AMD64, nil
 	case elf.EM_AARCH64:
 		return model.ARM64, nil
+	case elf.EM_386:
+		return model.I386, nil
 	default:
 		return "", fmt.Errorf("unsupported architecture %s", machine)
 	}

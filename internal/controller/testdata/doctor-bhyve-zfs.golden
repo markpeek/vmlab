@@ -11,6 +11,7 @@ binary:/usr/local/libexec/vmlab-console
 binary:/usr/local/libexec/vmlab-supervise
 binary:/usr/sbin/bhyve
 binary:/usr/sbin/bhyvectl
+binary:/usr/sbin/bhyveload
 firmware
 kernel-store
 kernel:bridge
@@ -19,4 +20,4 @@ kernel:tuntap
 kernel:vmm
 tpm:swtpm
 zfs-root
-{"hypervisor":"bhyve","host_os":"freebsd","storage":"zfs","guest_os":["freebsd","linux"],"dump_methods":["dump-disk","kdump"],"analyzers":null,"gdb_stub":true,"tpm":null,"architectures":{"amd64":"hardware"}}
+{"hypervisor":"bhyve","host_os":"freebsd","storage":"zfs","guest_os":["freebsd","linux"],"dump_methods":["dump-disk","kdump"],"analyzers":null,"gdb_stub":true,"tpm":null,"architectures":{"amd64":"hardware","i386":"hardware"}}

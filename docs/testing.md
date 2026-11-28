@@ -48,6 +48,7 @@ separate gate; see [Verification status](#verification-status).
 | `vm wait`, default SSH identities and `--ssh-option` limits | client tests with fake VM states and SSH failures |
 | TPM (swtpm) | supervisor argument, exit-reason and control-channel tests; controller create, start, reset and destroy tests; real swtpm state, PCR and kill tests when swtpm is installed |
 | Guest package proxy | configuration validation, Linux guest script and FreeBSD hook settings, and doctor proxy probe tests |
+| i386 guests on bhyve (bhyveload instead of firmware, TPM and GDB refusal, `hw.splitlock_force` check) | controller, golden lifecycle and supervisor loader tests; booted, panicked and analyzed by hand on FreeBSD (no vmlab acceptance yet) |
 | Emulated guests (FreeBSD/arm64) | architecture matching, administrator opt-in and feature refusal tests; native `make test-arm64` on FreeBSD |
 | Per-vCPU counters | libvmmapi native build, JSON precision and invalid-input tests; QMP `query-stats` mapping; live sampling in test-lab |
 | File storage, isolation, allocation and confined cleanup | real file copies plus injected md/mount/extraction failures |

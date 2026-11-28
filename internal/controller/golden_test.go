@@ -75,6 +75,7 @@ func TestGoldenLifecycles(t *testing.T) {
 		{"qemu-file-linux-kdump", qemuFile, seedLinux, protocol.Request{Template: "debian", Kernel: "linux-debug", DumpMethod: model.DumpKdump, KernelArgs: "nokaslr"}},
 		{"emulated-zfs-arm64", emulatedController, seedARM64, protocol.Request{Template: "arm", Kernel: "arm-debug", GDBPort: &port}},
 		{"qemu-zfs-freebsd", qemuZFS, seed, protocol.Request{Template: "base", Kernel: "debug"}},
+		{"bhyve-zfs-i386", testController, seedI386, protocol.Request{Template: "x86", Kernel: "x86-debug"}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			dir, r, c := tc.setup(t)

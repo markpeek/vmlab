@@ -91,7 +91,7 @@ make the host unready.
 
 The controller must import raw disk images only from configured import roots.
 Each template records its guest OS and architecture. Supported guest formats
-are amd64 UEFI images (and FreeBSD/arm64, §4.10): FreeBSD with GPT and a UFS root filesystem, and Linux images with
+are amd64 UEFI images (and FreeBSD/arm64, §4.10, and FreeBSD/i386, §4.11): FreeBSD with GPT and a UFS root filesystem, and Linux images with
 cloud-init's NoCloud data source. A Linux template must record the `root=`
 device for direct kernel boot. A FreeBSD template used with seed provisioning
 must contain the `vmlab` rc.d hook.
@@ -269,7 +269,17 @@ a security boundary.
   host's architecture, emulation for others.
 - Emulated VMs must refuse 9P shares, passthrough and a TPM.
 
-### 4.11 Output formats
+### 4.11 i386 guests
+
+FreeBSD/i386 guests can run under bhyve on an amd64 FreeBSD host.
+
+- The controller must boot them with bhyveload, since bhyve's UEFI firmware
+  is 64-bit.
+- i386 VMs must refuse a TPM and a GDB stub.
+- Starting one must fail with the fix when the host traps split locks for
+  new processes (`hw.splitlock_force=1`).
+
+### 4.12 Output formats
 
 All controller operations must support JSON responses containing `ok`,
 `message`, and optional `data`. Human-oriented output must remain available;
@@ -348,7 +358,8 @@ The current release does not provide:
 - Durable bhyve or QEMU checkpoint compatibility guarantees.
 - libvirt or other hypervisor-manager integration.
 - Non-amd64 hosts.
-- Non-amd64 guests, except experimental FreeBSD/arm64 under emulation.
+- Non-amd64 guests, except experimental FreeBSD/arm64 under emulation and
+  FreeBSD/i386 on bhyve.
 - Guests other than FreeBSD and Linux.
 - Long-lived service VMs; every VM is a lab VM under these rules.
 - Unrestricted host administration.

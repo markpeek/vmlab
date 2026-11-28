@@ -129,7 +129,7 @@ func Command() *cobra.Command {
 			f.StringVar(&size, "size", "", "Template volume size")
 			f.StringVar(&r.GuestOS, "guest-os", "freebsd", "Guest operating system: freebsd or linux")
 			f.StringVar(&r.RootDevice, "root-device", "", "Linux root= argument for direct kernel boot, such as /dev/vda1")
-			f.StringVar(&r.Arch, "arch", "amd64", "Guest architecture: amd64 or arm64")
+			f.StringVar(&r.Arch, "arch", "amd64", "Guest architecture: amd64, arm64 or i386")
 			f.StringVar(&r.TPM, "tpm", "", "Default TPM for VMs created from this template: swtpm or none")
 		case "host_init", "template_remove", "vm_destroy":
 			f.BoolVar(&r.Confirm, "confirm", false, "Confirm destruction")

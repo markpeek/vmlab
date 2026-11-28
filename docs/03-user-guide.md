@@ -1067,6 +1067,58 @@ Building only `kernel` and its modules is enough: each `vm start` installs the
 kernel and modules in the guest. Copy or register the cross-built
 `sys/GENERIC` directory from an approved import root.
 
+### 12.4 i386 guests
+
+FreeBSD/i386 guests run under bhyve on a FreeBSD amd64 host, with hardware
+virtualization. FreeBSD 15 ships no i386 images, so build the image and
+kernel from source. i386 kernels are scheduled to leave stable/15 after the
+last 14.x release (September 2027).
+
+**1. Build world and kernel.** This takes about 45 minutes on 16 CPUs:
+
+```text
+make -C /usr/src -j$(sysctl -n hw.ncpu) TARGET=i386 TARGET_ARCH=i386 buildworld buildkernel
+```
+
+**2. Make the image.** This needs no root:
+
+```text
+make -C /usr/src/release TARGET=i386 TARGET_ARCH=i386 WITH_VMIMAGES=1 \
+    VMFORMATS=raw VMFSLIST=ufs NO_ROOT=1 NOPKGBASE=1 WITHOUT_QEMU=1 vm-image
+```
+
+`NOPKGBASE` installs the system you built instead of pkgbase packages. The
+image is `/usr/obj/usr/src/i386.i386/release/vm.ufs.raw`.
+
+**3. Turn off split-lock traps.** stable/15 makes every new host process,
+bhyve included, take an alignment fault on a locked access that crosses a
+cache line, and the guest inherits it. i386 kernels make such accesses, so
+the guest panics with `Fatal trap 14: alignment fault` while booting.
+`vm start` refuses i386 VMs until you run:
+
+```text
+sudo sysctl hw.splitlock_force=0
+```
+
+Add `hw.splitlock_force=0` to `/etc/sysctl.conf` to keep it.
+
+**4. Create the VM.**
+
+```text
+vmlab template import freebsd-15-i386 /var/tmp/vmlab-imports/vm.ufs.raw --arch i386
+vmlab vm create x86 --template freebsd-15-i386 --disposable \
+    --build /usr/obj/usr/src/i386.i386/sys/GENERIC
+```
+
+Builds, generations, crash collection and `run analyze` work as for amd64.
+
+- bhyve's UEFI firmware is 64-bit, and an i386 kernel can't boot from UEFI.
+  Instead, before each run the supervisor starts `bhyveload`, which runs the
+  guest's own loader from its disk. Loader output appears on the console.
+- i386 VMs can't have a TPM or `--gdb`. bhyve's GDB stub reports amd64
+  registers, which gdb can't use with an i386 kernel.
+- Linux hosts can't run i386 guests yet.
+
 ## 13. JSON automation
 
 Place `--json` before or after subcommands because it is a global option:

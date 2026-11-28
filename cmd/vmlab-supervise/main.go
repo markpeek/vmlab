@@ -31,6 +31,10 @@ func main() {
 	flags.StringVar(&tpm.Log, "tpm-log", "", "swtpm log file")
 	flags.StringVar(&tpm.PIDFile, "tpm-pidfile", "", "swtpm PID file")
 	flags.StringVar(&tpm.ExitedMarker, "tpm-exited", "", "File created if swtpm ends while the hypervisor runs")
+	var loader supervisor.Loader
+	flags.StringVar(&loader.Memory, "loader-memory", "", "Guest memory for bhyveload; enables loading the kernel before each bhyve run")
+	flags.StringVar(&loader.Console, "loader-console", "", "nmdm device bhyveload prints to")
+	flags.StringVar(&loader.Disk, "loader-disk", "", "Disk bhyveload reads the guest's loader and kernel from")
 	_ = flags.Parse(args)
 	if *status == "" {
 		_, _ = fmt.Fprintln(os.Stderr, "--status is required")
@@ -39,6 +43,9 @@ func main() {
 	o := supervisor.Options{Status: *status, QMPEvents: *events, Reboots: *reboots, RebootDisk: *rebootDisk, Command: flags.Args()}
 	if tpm.Program != "" {
 		o.TPM = &tpm
+	}
+	if loader != (supervisor.Loader{}) {
+		o.Loader = &loader
 	}
 	code, e := supervisor.Run(o)
 	if e != nil {

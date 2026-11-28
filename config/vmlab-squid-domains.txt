@@ -8,11 +8,15 @@
 #
 # Debian archive and security updates (deb.debian.org, security.debian.org).
 .debian.org
+# Ubuntu archive, its country mirrors, and security updates.
+.archive.ubuntu.com
+security.ubuntu.com
+# LLVM's Debian and Ubuntu packages (apt.llvm.org).
+apt.llvm.org
 # FreeBSD packages (pkg.FreeBSD.org).
 pkg.freebsd.org
 #
 # Uncomment as needed:
-# .ubuntu.com
 # .fedoraproject.org
 # pypi.org
 # files.pythonhosted.org

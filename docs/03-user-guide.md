@@ -975,8 +975,9 @@ On Linux, define the bridge with that address in systemd-networkd or netplan.
 configuration that matches `bridge`, `lab_cidr` and `guest_proxy` (port 3128
 when unset). It reads its allowlist from
 `/usr/local/etc/vmlab-squid-domains.txt`, which `make install` creates with
-the Debian archive and `pkg.freebsd.org`; other common sites are listed
-commented out.
+the Debian and Ubuntu archives, `apt.llvm.org` and `pkg.freebsd.org`; other
+common sites are listed commented out. `make install` doesn't replace an
+existing list; compare it with `vmlab-squid-domains.txt.example`.
 
 ```sh
 # FreeBSD

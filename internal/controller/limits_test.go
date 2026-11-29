@@ -28,3 +28,20 @@ func TestCommandLimits(t *testing.T) {
 		}
 	}
 }
+
+// host doctor says the host is ready "with warnings" while emulation is on,
+// as SECURITY.md promises.
+func TestEmulationDoctorWarns(t *testing.T) {
+	_, _, c := testController(t)
+	c.Config.AllowEmulation = true
+	c.Config.Normalize()
+	for _, check := range (&qemuEngine{c}).emulationDoctor() {
+		if check.Name == "emulation:isolation" {
+			if !check.OK || !check.Warn {
+				t.Fatal(check)
+			}
+			return
+		}
+	}
+	t.Fatal("no emulation:isolation check")
+}

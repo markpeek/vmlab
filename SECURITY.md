@@ -36,9 +36,17 @@ differences are listed in section 5.
   most 1 MiB. The protocol version must match exactly, and unknown operations,
   unknown fields and trailing data on the line are rejected, so a request
   from a client of another version is refused rather than partly
-  understood.
-- **No shell.** Every host command runs as a fixed absolute path with an
-  argument array through `internal/runner`.
+  understood. Anything after the newline is ignored.
+- **No peer identity or audit trail.** The daemon doesn't check which user
+  connected (no `getpeereid` or `SO_PEERCRED`) and records no uid with a VM.
+  It logs connection errors to syslog or the journal, but not requests, so
+  there is no per-request record of who did what.
+- **No shell.** Host commands run from fixed paths with argument arrays,
+  never through a shell. The controller's commands go through
+  `internal/runner`, where absolute paths are a convention the code keeps,
+  not a check. A few run outside it, also with argument arrays: the
+  supervisor starts the hypervisor, `bhyveload` and swtpm itself, the
+  detach step re-executes the helper, and the client runs `ssh` and `scp`.
 - **Bounded commands.** The controller handles one request at a time, so a
   host tool that hangs on crafted input would stall every lab user. Each
   command has a timeout by program, and is killed once its stdout or stderr
@@ -83,6 +91,11 @@ differences are listed in section 5.
     preparation, payload disks, analysis.
   - Analysis modules are hashed and copied through a single file handle, so
     the bytes analyzed are the bytes hashed.
+  - Each file is opened without blocking and must be regular by fstat, so a
+    FIFO swapped into an import root can't hang the daemon.
+  - Root still parses these files: `depmod` reads lab modules' metadata into
+    Linux guest roots, and `kgdb` or `crash` load lab `.ko` files during
+    analysis.
 - **State is not trusted for policy.** VM records are re-validated on every
   load: storage paths, devices against the current allowlist, guest settings,
   MAC and kernel arguments. Editing a state file cannot bypass policy. A
@@ -90,9 +103,11 @@ differences are listed in section 5.
   with the reason, and otherwise refused.
 - **Process identity.** Before signalling or trusting a PID read from a
   pidfile, the daemon checks all of:
-  - the executable is the expected helper (procstat on FreeBSD, `/proc` on
-    Linux), with a narrow fallback to command name and argv[0] when the
-    binary was replaced by an upgrade;
+  - the executable is the expected helper: by `procstat -b` on FreeBSD, or by
+    `/proc/PID/exe` on Linux, where a path ending in ` (deleted)` also
+    matches after an upgrade replaced the binary. On FreeBSD, when procstat
+    can't report the path (it prints `-`), the command name and argv[0]
+    are accepted instead; Linux has no such fallback;
   - the process arguments contain a path unique to that VM;
   - its real and effective user is the controller's user (root in production).
 
@@ -105,7 +120,9 @@ differences are listed in section 5.
     not create. It does this without following symlinks or crossing file
     systems.
   - Reports and records are written by atomic replacement, never through an
-    existing path.
+    existing path. A few files are written in place, all in root-only
+    directories: `fsck.log`, a VM's copy of the UEFI variable store, and
+    kdump copies.
 - **Destructive operations are explicit.** Destroying a non-disposable VM,
   removing a template, and `host init` all require `--confirm`.
 
@@ -131,10 +148,15 @@ Add only trusted users to the lab group.
 |---|---|---|
 | Hypervisor runs as | root | root |
 | Sandbox | bhyve's Capsicum sandbox | `-sandbox on,obsolete=deny,elevateprivileges=deny,spawn=deny,resourcecontrol=deny` (seccomp) |
-| Binaries the supervisor may run | `/usr/sbin/bhyve` | allowlisted `qemu-system-x86_64` and `qemu-kvm` paths |
-| Guest devices | virtio disks, net, 9p; LPC serial on nmdm; allowlisted passthru | q35, virtio disks, net, 9p, pvpanic; serial chardev; allowlisted vfio-pci |
+| Binaries the supervisor may run | `/usr/sbin/bhyve`; `/usr/sbin/bhyveload` for i386 guests; allowlisted swtpm; `qemu-system-aarch64` with `allow_emulation` | allowlisted `qemu-system-x86_64` and `qemu-kvm` paths; allowlisted swtpm; `qemu-system-aarch64` with `allow_emulation` |
+| Guest devices | UEFI bootrom (none for i386); virtio disks, net, 9p; LPC serial on nmdm; TPM (`-l tpm`); GDB stub; allowlisted passthru | UEFI pflash; q35, virtio disks, net, 9p, pvpanic; serial chardev; TPM (tpm-crb); GDB stub; allowlisted vfio-pci. Emulated arm64 guests use QEMU's `virt` machine |
 
 A hypervisor escape yields root on both platforms (see section 6).
+
+`--gdb PORT` listens on `127.0.0.1`, where every local user can reach it,
+not only the lab group. It reads and writes the guest's memory and
+registers, so on a shared host it gives any local user control of that
+guest.
 
 ### Control channels
 
@@ -145,21 +167,24 @@ A hypervisor escape yields root on both platforms (see section 6).
   directory stops lab users from using QMP (which can write files anywhere) or
   posing as the guest's serial port.
 - **Both platforms.** Lab users reach the console only through
-  `console.sock`, which allows one interactive client while logging every
-  byte.
+  `console.sock`, which allows one interactive client. Every byte of guest
+  output is logged; what the client types is not.
 
 ### Guest-controlled data the host parses
 
 | Data | Where | Protection |
 |------|-------|------------|
 | Template UFS root (mount provisioning, FreeBSD guests on bhyve) | host kernel UFS, read-write | Mounted `nosuid,noexec`: while it is mounted, the guest's root mode replaces the mount point's 0700, so a lab user may reach its files, but can't run a setuid binary planted there. Reads and writes go through `os.Root`, so symlinks cannot redirect them. Each file is opened without blocking and must be regular by fstat, since a guest can put a FIFO where a file is expected and an open would hang the daemon. Files read are capped at 1 MiB and directories at 4096 entries. `fsck_ffs -p` checks the file system first, and a damaged one is not mounted. The host kernel and `fsck_ffs`, as root, still parse the image. |
-| Linux guest ext2/3/4 root (Linux guests on QEMU) | `e2fsck` and `debugfs` (e2fsprogs, userspace), read-write, as root | Not mounted: e2fsprogs works on the partition device. vmlabd reads the GPT and superblock itself first and leaves other roots to the guest. `e2fsck -p` runs before anything is written, and a root it can't fix stops the start. Names read from the guest's module directory must match a conservative character set before they go back to debugfs; otherwise a name with spaces or quotes could become a second command, such as one copying a host file into the guest. Trees are bounded in depth and size. `e2fsck -fn` checks the result. e2fsprogs still parses the image as root. |
+| Linux guest ext2/3/4 root (Linux guests on QEMU) | `e2fsck` and `debugfs` (e2fsprogs, userspace), read-write, as root | Not mounted: e2fsprogs works on the partition device. vmlabd reads the GPT and superblock itself first and leaves other roots to the guest. `e2fsck -p` runs before anything is written, and a root it can't fix stops the start. Names read from the guest's module directory must match a conservative character set before they go back to debugfs; otherwise a name with spaces or quotes could become a second command, such as one copying a host file into the guest. debugfs output is capped at 64 MiB like every command's, and the trees it lists are then bounded in depth and size. `e2fsck -fn` checks the result. e2fsprogs still parses the image as root. |
+| Guest partition tables | host kernel: GEOM tastes md devices and zvols on FreeBSD, `losetup --partscan` on Linux; `gpart show`; vmlabd's own GPT reader | The host kernel parses a guest's partition table whenever its disk is attached. vmlabd's GPT reader for Linux roots skips the CRC checks and the backup GPT, so it can disagree with the kernel's view; it only chooses where e2fsprogs looks. |
 | Linux dump disk (kdump) | host kernel ext4/ext2fs, read-only | Mounted `ro,noload,nosuid,nodev,noexec` on Linux and `ro,nosuid,noexec` ext2fs on FreeBSD. Files are copied through `os.Root`, opened without blocking and regular by fstat, not by the guest's directory entry. Together they may not exceed the guest's memory plus 25% and 64 MiB, since a sparse file can claim more than the disk holds. Only the newest crash directory is copied, by its guest-set mtime, which picks a dump rather than protecting anything. |
-| FreeBSD kernel dump headers | `internal/kerneldump` (Go) | Bounds and parity checks, version and block-size checks, and identical leading and trailing headers. Fuzzed. |
+| FreeBSD dump device | `savecore`, as root | Parses the raw dump the guest wrote. Bounded by the 30-minute timeout; a dump it can't extract stays on the device. |
+| FreeBSD kernel dump headers | `internal/kerneldump` (Go) | Bounds and parity checks, version and block-size checks, and identical leading and trailing headers. Fuzzed (`FuzzLocate`). The header's hostname, version and panic string are copied into `info.N` as written, including terminal escapes. |
+| vmcores under analysis | `kgdb` or `crash`, as root | Parse guest memory and lab-supplied modules. Bounded by the 15-minute timeout and the 64 MiB output cap. |
 | Flattened kdump records | `internal/flatdump` (Go) | Per-record size cap of 1 GiB, and no record may end past the guest's memory plus 25% and 64 MiB, which bounds the sparse output and the disk it allocates. Truncated input is rejected. |
 | Serial output | console broker, `serial.log` | Rotated at 16 MiB to `serial.log.1`, so a guest printing in a loop uses at most 32 MiB of the runtime directory (tmpfs on Linux). `vm logs` and `run collect` read only the last 4 MiB of each log. `hypervisor.log` is written by the hypervisor directly and is not rotated; a guest has little control over it, but it can grow. |
-| Reboot marker (dump disk sector 0) | supervisor | Grants at most the configured number of restarts (normally 1) and is cleared before use. |
-| 9p share | host directory `state_root/shares/NAME` (0700) | Excluded from permission repair; the daemon only removes it, without following symlinks. |
+| Reboot marker (dump disk sector 0) | supervisor | Grants at most the configured number of restarts (normally 1) and is cleared before use. The supervisor doesn't record that a stop was requested, so on bhyve a guest can answer `vm stop`'s ACPI power button by rebooting with the marker set, and is started once more. |
+| 9p share | host directory `state_root/shares/NAME` (0700) | The barrier is the 0700 `shares/` parent: the guest owns what is inside each share. That mode is set when the directory is created and not rechecked, and permission repair skips the shares tree. The daemon only removes a share, without following symlinks. |
 
 Seed provisioning, used for every pairing except FreeBSD guests on bhyve,
 never mounts a guest root on the host. It writes FAT images built in Go from
@@ -213,7 +238,9 @@ guest isolation. On a FreeBSD host QEMU also runs as root with no sandbox:
 `-sandbox` is Linux-only and QEMU doesn't use Capsicum. A guest that escapes
 the emulator is root on the host, so run only trusted kernels in emulated VMs.
 
-The setting is off by default and `host doctor` warns when it is on. Emulated
+The setting is off by default, and `host doctor` warns when it is on: the
+`emulation:isolation` check shows WARN and the result reads "host is ready,
+with warnings". Emulated
 VMs can't have a 9P share, passthrough or TPM; the refusal is repeated whenever
 their state is read.
 
@@ -235,15 +262,18 @@ only. Its state, the VM's TPM identity, is in a root-only directory under
 `state_root/tpm`, and its socket and log are in a root-only directory under
 the VM's runtime directory. The host's own TPM is never passed to a guest:
 guests would read and change the host's PCRs, NV storage and lockout state.
-`run collect` copies swtpm's log, never its state.
+`run collect` copies swtpm's log, never its state. The log is root-only on the
+host because swtpm may write TPM data to it, but the copy in the run's
+artifacts is readable by the lab group, like every artifact.
 
 ## 5. Platform differences
 
 | Area | FreeBSD | Linux |
 |------|---------|-------|
-| Service | rc.d script using `daemon(8)`. The daemon keeps root's group, not the lab group. `vmlabd_socket_group` only sets the group of `/var/run/vmlab` | systemd unit with `NoNewPrivileges=yes` and `KillMode=process`, so guests outlive daemon restarts |
+| Service | rc.d script using `daemon(8)`, with stderr sent to syslog. The daemon keeps root's group, not the lab group. `vmlabd_socket_group` sets the group of `/var/run/vmlab` before the daemon starts, and the daemon then applies `socket_group` from `vmlab.toml`, so set both to the same group. `daemon(8)` runs without `-r`, so a vmlabd that crashes isn't restarted | systemd unit with `KillMode=process`, so guests outlive daemon restarts, and `Restart=on-failure`. Its `NoNewPrivileges=yes` adds little to a service that already runs as root |
 | Process identity | `procstat -b`, `-c`, `-s` | `/proc/PID/exe`, `cmdline`, `status` |
-| Tap ownership | interface description `vmlab:NAME` (legacy `bhyve-lab:NAME` accepted) | interface alias `vmlab:NAME`. Taps owned by other tools are skipped at allocation and never destroyed |
+| Tap ownership | interface description `vmlab:NAME` (legacy `bhyve-lab:NAME` accepted) | interface alias `vmlab:NAME`. Taps owned by other tools are skipped at allocation and never destroyed. A tap with no description that is already a member of the lab bridge is also treated as owned, for taps made by earlier releases |
+| VMM objects and consoles | matched by VM name only: `bhyvectl --destroy` runs whenever `/dev/vmm/NAME` exists, even if another bhyve tool, such as vm-bhyve, made it. nmdm units have no ownership check either | not applicable |
 | Image attachment | `mdconfig`, found by backing file | `losetup`, found by backing file |
 | Guest file systems mounted on the host | UFS read-write (mount provisioning), ext2fs read-only (kdump), both `nosuid,noexec` | ext4 read-only (kdump), `nosuid,nodev,noexec` |
 | Guest file systems written with e2fsprogs | Linux guest roots on QEMU (no `depmod`) | Linux guest roots on QEMU |
@@ -259,14 +289,26 @@ In priority order:
    or nftables so the host initiates SSH to guests and guests cannot reach
    host services. With `guest_proxy`, allow guests to reach only the proxy
    port on the bridge address.
-3. **Host parsing of guest file systems.** The host kernel parses them for
-   mount provisioning (UFS) and kdump collection (ext4). The check before a
-   UFS mount catches crash damage, not a crafted image, whose clean flag
-   skips it. For Linux guests on QEMU, e2fsprogs parses the ext4 root as
-   root, in userspace; a crafted image can still attack it. FreeBSD guests
-   prepared by seed, Linux guests on bhyve and guest-memory dumps avoid
-   both.
-4. **No per-user ownership or quotas** within the lab group.
+3. **Host parsing of guest data.** The host kernel parses guest file systems
+   for mount provisioning (UFS) and kdump collection (ext4), and the
+   partition table of every guest disk it attaches. The check before a UFS
+   mount catches crash damage, not a crafted image, whose clean flag skips
+   it. For Linux guests on QEMU, e2fsprogs parses the ext4 root as root, in
+   userspace; a crafted image can still attack it. Root tools also parse
+   guest dumps: `savecore` the raw dump device, `kgdb` and `crash` the
+   vmcore. Timeouts and output caps bound how long they can be held, not
+   what a crafted input can do to them. FreeBSD guests prepared by seed and
+   guest-memory dumps avoid the file-system parsing; Linux guests on bhyve
+   avoid their root, but capture crashes only by kdump, so the host mounts
+   their dump disk.
+4. **GDB stubs are open to every local user.** `--gdb` listens on
+   `127.0.0.1` with no authentication, so any local user, in the lab group or
+   not, can read and write that guest's memory and registers.
+5. **One request at a time.** The controller serializes requests, so a slow
+   one delays every lab user, for as long as its commands' timeouts allow.
+   `hypervisor.log` is not rotated.
+6. **No per-user ownership, quotas or audit trail** within the lab group. The
+   daemon doesn't know which user sent a request.
 
 ## 7. Reporting
 

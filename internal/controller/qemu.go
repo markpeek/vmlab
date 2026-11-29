@@ -112,7 +112,7 @@ func (h *qemuEngine) emulationDoctor() []protocol.DoctorCheck {
 	for name, p := range map[string]string{"emulation:arm64-firmware": c.ARM64Firmware, "emulation:arm64-firmware-vars": c.ARM64FirmwareVars} {
 		checks = append(checks, protocol.DoctorCheck{Name: name, OK: regularFile(p), Detail: p})
 	}
-	return append(checks, protocol.DoctorCheck{Name: "emulation:isolation", OK: true, Detail: "allow_emulation is set: QEMU does not treat emulation as a security boundary; run only trusted kernels in emulated VMs"})
+	return append(checks, protocol.DoctorCheck{Name: "emulation:isolation", OK: true, Warn: true, Detail: "allow_emulation is set: QEMU does not treat emulation as a security boundary; run only trusted kernels in emulated VMs"})
 }
 
 func qemuVersion(out string) (string, bool) {

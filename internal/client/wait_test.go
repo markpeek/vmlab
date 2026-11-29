@@ -154,7 +154,7 @@ func TestIdentityDefaults(t *testing.T) {
 	check("", "", "not a regular file")
 	t.Setenv(IdentityVariable, "")
 	write(settings, "identity = \"/k\"\nkey = 1\n")
-	check("", "", "client.toml")
+	check("", "", "client.toml: unknown setting: key (line 2)")
 }
 
 func TestPublicKeyDefaults(t *testing.T) {

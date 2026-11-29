@@ -1190,6 +1190,22 @@ for the host OS; it builds only when a binary is missing, so it doesn't need
 Go on root's `PATH`. Run `make` after changing the source, before
 `sudo make install`.
 
+### The daemon doesn't start or a request fails without a reason
+
+vmlabd writes errors, such as an invalid `vmlab.toml`, to stderr. On FreeBSD
+the rc script sends them to syslog as `daemon.notice` with the tag `vmlabd`,
+which the default `syslog.conf` writes to `/var/log/messages`. On Linux they
+are in the journal:
+
+```text
+grep vmlabd /var/log/messages
+journalctl -u vmlabd
+```
+
+`vmlabd --check --config /usr/local/etc/vmlab.toml` validates the
+configuration and prints the first problem, naming any unknown setting and
+its line.
+
 ### A kernel module does not appear loaded
 
 On FreeBSD, `host doctor` checks the module registry with `kldstat -v`, so

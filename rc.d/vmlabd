@@ -36,5 +36,7 @@ load_rc_config "$name"
 : ${vmlabd_config:="/usr/local/etc/vmlab.toml"}
 # Not vmlabd_group: rc.subr would run the daemon with that group.
 : ${vmlabd_socket_group:="vmlab"}
-command_args="-p ${pidfile} -f ${procname} --config ${vmlabd_config}"
+# Send vmlabd's stderr, including why it failed to start, to syslog
+# (daemon.notice, which the default syslog.conf writes to /var/log/messages).
+command_args="-p ${pidfile} -S -T ${name} -f ${procname} --config ${vmlabd_config}"
 run_rc_command "$1"

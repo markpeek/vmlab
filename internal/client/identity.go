@@ -12,6 +12,7 @@ import (
 
 	"github.com/pelletier/go-toml/v2"
 
+	"vmlab/internal/config"
 	"vmlab/internal/sshkey"
 )
 
@@ -146,7 +147,7 @@ func readSettings(path string) (settings, error) {
 	d := toml.NewDecoder(bytes.NewReader(b))
 	d.DisallowUnknownFields()
 	if e = d.Decode(&s); e != nil {
-		return s, fmt.Errorf("%s: %w", path, e)
+		return s, fmt.Errorf("%s: %w", path, config.UnknownSettings(e))
 	}
 	return s, nil
 }

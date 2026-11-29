@@ -229,7 +229,8 @@ func Load(path string) (Config, error) {
 // removedSettings are keys earlier releases accepted. A file that still has
 // one fails with a message naming the fix rather than a bare unknown field.
 var removedSettings = map[string]string{
-	"allowed_uplinks": "it was never used; delete the line",
+	"allowed_uplinks":    "it was never used; delete the line",
+	"ssh_authorized_key": "it is now ssh_authorized_keys, a file of one or more public keys; rename the line",
 }
 
 func removedSettingError(b []byte, cause error) error {
@@ -242,7 +243,23 @@ func removedSettingError(b []byte, cause error) error {
 			return fmt.Errorf("setting %s has been removed: %s", key, fix)
 		}
 	}
-	return cause
+	return UnknownSettings(cause)
+}
+
+// UnknownSettings names the settings and lines behind a strict decoding
+// error, which go-toml otherwise reports without them. Other errors are
+// returned unchanged.
+func UnknownSettings(e error) error {
+	var strict *toml.StrictMissingError
+	if !errors.As(e, &strict) {
+		return e
+	}
+	unknown := []string{}
+	for _, d := range strict.Errors {
+		line, _ := d.Position()
+		unknown = append(unknown, fmt.Sprintf("%s (line %d)", strings.Join(d.Key(), "."), line))
+	}
+	return fmt.Errorf("unknown setting: %s", strings.Join(unknown, ", "))
 }
 
 // Normalize fills settings whose defaults depend on other settings, such as

@@ -126,7 +126,7 @@ The root daemon:
 
 Durable state files are written atomically so daemon restarts do not expose
 partially written manifests. On FreeBSD, `rc.d/vmlabd` starts the daemon
-through daemon(8). On Linux, `systemd/vmlabd.service` runs it with
+through daemon(8), which sends its stderr to syslog. On Linux, `systemd/vmlabd.service` runs it with
 `KillMode=process`, so guests and their sockets survive a controller restart
 as they do with the rc script. The daemon creates its runtime directory
 itself: a systemd `RuntimeDirectory` would be reset to root:root at every

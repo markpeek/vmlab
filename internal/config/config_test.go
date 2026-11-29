@@ -77,11 +77,17 @@ func TestLoadDefaultsAndUnknownFields(t *testing.T) {
 	if c.ArtifactRoot != "/tmp/custom/artifacts" {
 		t.Fatal(c.ArtifactRoot)
 	}
-	if e = os.WriteFile(p, []byte("typo = true\n"), 0600); e != nil {
+	if e = os.WriteFile(p, []byte("bridge = \"bridge99\"\ntypo = true\n\n[extra]\nmore = 1\n"), 0600); e != nil {
 		t.Fatal(e)
 	}
-	if _, e = Load(p); e == nil || strings.Contains(e.Error(), "removed") {
+	if _, e = Load(p); e == nil || strings.Contains(e.Error(), "removed") || !strings.Contains(e.Error(), "unknown setting: typo (line 2), extra (line 4)") {
 		t.Fatal("accepted unknown setting", e)
+	}
+	if e = os.WriteFile(p, []byte("ssh_authorized_key = \"/k.pub\"\n"), 0600); e != nil {
+		t.Fatal(e)
+	}
+	if _, e = Load(p); e == nil || !strings.Contains(e.Error(), "it is now ssh_authorized_keys") {
+		t.Fatal(e)
 	}
 	if e = os.WriteFile(p, []byte("allowed_uplinks = []\n"), 0600); e != nil {
 		t.Fatal(e)

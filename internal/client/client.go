@@ -538,7 +538,7 @@ func renderVMs(w io.Writer, data json.RawMessage) error {
 		phase := string(v.Phase)
 		if v.GuestState != "" {
 			phase += " (" + v.GuestState + ")"
-		} else if label := exitLabel(v); v.Phase == model.Stopped && label != "" {
+		} else if label := exitLabel(v); (v.Phase == model.Stopped || v.Phase == model.Collected) && label != "" {
 			phase += " (" + label + ")"
 		}
 		hypervisor := v.Hypervisor()

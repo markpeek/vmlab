@@ -19,6 +19,8 @@ import (
 	"strconv"
 	"strings"
 	"time"
+	"unicode"
+	"unicode/utf8"
 )
 
 const (
@@ -271,14 +273,43 @@ func Extract(device, dir string) (core, info string, err error) {
 	return core, info, nil
 }
 
-// Info renders the header like savecore's info file.
+// Info renders the header like savecore's info file. The guest wrote every
+// string in the header, so each is filtered: it can't drive a terminal, and
+// can't add a line that passes for one of the real ones, such as a second
+// "Dump Status".
 func (d Dump) Info(device string) string {
 	h := d.Header
 	compression := map[uint8]string{compressNone: "none", compressGzip: "gzip", compressZstd: "zstd"}[h.Compression]
 	return fmt.Sprintf("Dump header from device %s\n  Architecture: %s\n  Architecture Version: %d\n  Dump Length: %d\n  Blocksize: %d\n  Compression: %s\n  Dumptime: %s\n  Hostname: %s\n  Magic: %s\n  Version String: %s  Panic String: %s\n  Dump Parity: %d\n  Bounds: 0\n  Dump Status: good\n",
-		device, h.Architecture, h.ArchVersion, h.DumpLength, h.BlockSize, compression,
-		time.Unix(int64(h.DumpTime), 0).UTC().Format(time.RFC1123), h.Hostname, h.Magic,
-		h.VersionString, h.PanicString, h.Parity)
+		device, printable(h.Architecture), h.ArchVersion, h.DumpLength, h.BlockSize, compression,
+		time.Unix(int64(h.DumpTime), 0).UTC().Format(time.RFC1123), printable(h.Hostname), printable(h.Magic),
+		versionText(h.VersionString), printable(h.PanicString), h.Parity)
+}
+
+// printable replaces anything but printable UTF-8 with '?', newlines
+// included.
+func printable(s string) string {
+	return strings.Map(func(r rune) rune {
+		if r == utf8.RuneError || r != ' ' && !unicode.IsPrint(r) {
+			return '?'
+		}
+		return r
+	}, strings.ToValidUTF8(s, "?"))
+}
+
+// versionText keeps the version string's lines, as savecore does, but indents
+// every line after the first by four spaces, as the kernel's own second line
+// is, so none can pass for a field of the info file. It ends with a newline.
+func versionText(s string) string {
+	lines := strings.Split(strings.TrimSuffix(s, "\n"), "\n")
+	for i, line := range lines {
+		line = printable(line)
+		if i > 0 && !strings.HasPrefix(line, "    ") {
+			line = "    " + line
+		}
+		lines[i] = line
+	}
+	return strings.Join(lines, "\n") + "\n"
 }
 
 // Clear marks the dump on device as collected, as savecore -c does, by

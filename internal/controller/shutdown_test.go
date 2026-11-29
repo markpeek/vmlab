@@ -8,6 +8,7 @@ import (
 	"sync"
 	"testing"
 
+	"vmlab/internal/model"
 	"vmlab/internal/protocol"
 	"vmlab/internal/runner"
 	"vmlab/internal/store"
@@ -97,5 +98,46 @@ func TestListReportsUnloadableVMs(t *testing.T) {
 	}
 	if vms[0].Name != "bad" || vms[0].Problem == "" || vms[0].Template != "" || vms[1].Name != "good" || vms[1].Problem != "" {
 		t.Fatalf("%+v", vms)
+	}
+}
+
+// GC keeps every stored file when a run can't be read, rather than dropping
+// files that run might need; a run that recorded no kernel needs none.
+func TestGarbageCollectionStopsAtUnreadableRuns(t *testing.T) {
+	dir, _, c := testController(t)
+	seed(t, c, dir)
+	writeTest(t, filepath.Join(c.Config.ArtifactRoot, "early-failure", "collection.json"), "{}")
+	if e := c.collectGarbage(); e != nil {
+		t.Fatal(e)
+	}
+	writeTest(t, filepath.Join(c.Config.ArtifactRoot, "newer", "kernel.json"), `{"schema_version": 999}`)
+	if e := c.collectGarbage(); e == nil || !strings.Contains(e.Error(), "run newer") {
+		t.Fatal(e)
+	}
+}
+
+// A kernel a VM booted stays until that VM's dump is collected, or it boots
+// another kernel.
+func TestKernelRemoveKeepsAnUncollectedBoot(t *testing.T) {
+	dir, _, c := testController(t)
+	seed(t, c, dir)
+	if _, e := c.registerKernel(protocol.Request{Name: "other", Source: filepath.Join(dir, "symbols"), Kind: "bundle"}); e != nil {
+		t.Fatal(e)
+	}
+	v := createTest(t, c, "crashed", false, true)
+	v.Kernel, v.Phase = "other", model.Stopped
+	v.Booted = &model.Boot{Kernel: "debug", Manifest: "x"}
+	if e := c.save(v); e != nil {
+		t.Fatal(e)
+	}
+	if e := c.removeKernel("debug"); e == nil || !strings.Contains(e.Error(), "last booted by crashed") {
+		t.Fatal(e)
+	}
+	v.Phase = model.Collected
+	if e := c.save(v); e != nil {
+		t.Fatal(e)
+	}
+	if e := c.removeKernel("debug"); e != nil {
+		t.Fatal(e)
 	}
 }

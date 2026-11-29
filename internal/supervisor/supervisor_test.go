@@ -3,6 +3,7 @@ package supervisor
 import (
 	"context"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"syscall"
 	"testing"
@@ -108,5 +109,36 @@ func TestRebootNeedsMarker(t *testing.T) {
 	}
 	if _, e := Run(Options{Status: filepath.Join(t.TempDir(), "s"), Reboots: 1, Command: []string{BhyveProgram}}); e == nil {
 		t.Fatal("accepted reboots without a marker disk")
+	}
+}
+
+// A guest can answer vm stop's ACPI power button by rebooting, with the
+// reboot marker set. A run that was told to stop is never started again,
+// and the marker is left for a later start.
+func TestStoppedRunIsNotRestarted(t *testing.T) {
+	disk := filepath.Join(t.TempDir(), "dump.raw")
+	mark := func() {
+		t.Helper()
+		b := make([]byte, 4096)
+		copy(b, RebootMarker+" abc\n")
+		if e := os.WriteFile(disk, b, 0600); e != nil {
+			t.Fatal(e)
+		}
+	}
+	rebooted := exec.Command("/usr/bin/true")
+	if e := rebooted.Run(); e != nil {
+		t.Fatal(e)
+	}
+	o := Options{Reboots: 1, RebootDisk: disk, Command: []string{BhyveProgram}}
+	mark()
+	if ok, e := allowReboot(o, rebooted, &reasons{}, 0); !ok || e != nil {
+		t.Fatal("a marked reboot was refused", ok, e)
+	}
+	mark()
+	if ok, e := allowReboot(o, rebooted, &reasons{stopRequested: true}, 0); ok || e != nil {
+		t.Fatal("a stopped run was restarted", ok, e)
+	}
+	if ok, _ := takeRebootMarker(disk); !ok {
+		t.Fatal("a refused reboot used up the marker")
 	}
 }

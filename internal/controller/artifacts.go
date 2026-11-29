@@ -141,6 +141,13 @@ func (c *Controller) collect(name string) (string, error) {
 	if e = c.chmodTree(output, "g+rX,o-rwx"); e != nil {
 		return "", e
 	}
+	// swtpm may write TPM data to its log, which is root-only on the host;
+	// its copy stays root-only too, unlike the rest of the run.
+	if p := filepath.Join(output, "swtpm.log"); exists(p) {
+		if e = os.Chmod(p, 0600); e != nil {
+			return "", e
+		}
+	}
 	for _, e = range []error{extractErr, verifyErr, clearErr} {
 		if e != nil {
 			return "", e

@@ -192,6 +192,10 @@ type reasons struct {
 	panicked bool
 	// tpmExited is set when the TPM process ended before the hypervisor.
 	tpmExited bool
+	// stopRequested is set once vm stop has signalled the run. bhyve turns
+	// the signal into an ACPI power button press, which a guest may answer
+	// by rebooting, so a stopped run is never restarted.
+	stopRequested bool
 }
 
 func (r *reasons) get() (string, bool) {
@@ -276,7 +280,10 @@ func runChild(ctx context.Context, o Options, signals <-chan os.Signal) (int, er
 		}
 		rerun, e := allowReboot(o, cmd, r, reboots)
 		if e != nil {
-			return 125, e
+			// The hypervisor did exit: record how, so the VM's status says
+			// why it stopped, as well as why it wasn't restarted.
+			code, recordErr := finish(o, cmd, r, reboots)
+			return code, errors.Join(fmt.Errorf("reading the reboot marker: %w", e), recordErr)
 		}
 		if rerun {
 			reboots++
@@ -300,7 +307,10 @@ func guestRebooted(program string, code int, shutdown string) bool {
 // rebooted, an allowed reboot remains, and the guest marked the reboot.
 func allowReboot(o Options, cmd *exec.Cmd, r *reasons, used int) (bool, error) {
 	shutdown, _ := r.get()
-	if used >= o.Reboots || r.tpmExited || cmd.ProcessState.ExitCode() < 0 || !guestRebooted(o.Command[0], cmd.ProcessState.ExitCode(), shutdown) {
+	r.mu.Lock()
+	stopped := r.stopRequested
+	r.mu.Unlock()
+	if used >= o.Reboots || r.tpmExited || stopped || cmd.ProcessState.ExitCode() < 0 || !guestRebooted(o.Command[0], cmd.ProcessState.ExitCode(), shutdown) {
 		return false, nil
 	}
 	return takeRebootMarker(o.RebootDisk)
@@ -352,6 +362,9 @@ func runOnce(ctx context.Context, o Options, signals <-chan os.Signal) (int, *ex
 				if !ok {
 					return
 				}
+				r.mu.Lock()
+				r.stopRequested = true
+				r.mu.Unlock()
 				_ = cmd.Process.Signal(s)
 			}
 		}

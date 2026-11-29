@@ -125,23 +125,35 @@ func (c *Controller) refresh(name string) (model.VM, error) {
 		return v, e
 	}
 	if v.Phase == model.Running && !c.owned(v.PID, name) {
-		v.Phase = model.Stopped
-		stamp := c.now()
-		v.StoppedAt = &stamp
-		v.PID = nil
-		v.GuestState = ""
-		if e = c.recordExit(&v); e != nil {
-			return v, e
-		}
-		if e = c.stopConsole(name); e != nil {
-			return v, e
-		}
-		if e = c.stopTPM(v); e != nil {
-			return v, e
-		}
-		e = c.save(v)
+		e = c.markStopped(&v)
 	}
 	return v, e
+}
+
+// markStopped records that v's supervisor has exited and releases what the
+// run held: its console broker, its TPM and, on bhyve, the VMM object.
+// bhyve leaves that object behind after a guest reboot, and bhyveload
+// creates one before bhyve starts, so it would otherwise keep the guest's
+// memory wired until the next start or destroy.
+func (c *Controller) markStopped(v *model.VM) error {
+	v.Phase = model.Stopped
+	stamp := c.now()
+	v.StoppedAt = &stamp
+	v.PID = nil
+	v.GuestState = ""
+	if e := c.recordExit(v); e != nil {
+		return e
+	}
+	if e := c.stopConsole(v.Name); e != nil {
+		return e
+	}
+	if e := c.stopTPM(*v); e != nil {
+		return e
+	}
+	if e := c.engineFor(*v).release(*v); e != nil {
+		return e
+	}
+	return c.save(*v)
 }
 
 // helperCommand starts a detached helper with a pidfile and output log in
@@ -366,21 +378,7 @@ func (c *Controller) stop(name string, force bool) (model.VM, error) {
 			return v, fmt.Errorf("VM did not stop within %d seconds; it may still be shutting down, so check vm status before using --force", seconds)
 		}
 	}
-	v.Phase = model.Stopped
-	stamp := c.now()
-	v.StoppedAt = &stamp
-	v.PID = nil
-	v.GuestState = ""
-	if e = c.recordExit(&v); e != nil {
-		return v, e
-	}
-	if e = c.stopConsole(name); e != nil {
-		return v, e
-	}
-	if e = c.stopTPM(v); e != nil {
-		return v, e
-	}
-	return v, c.save(v)
+	return v, c.markStopped(&v)
 }
 func (c *Controller) destroy(name string, confirm bool) error {
 	v, e := c.status(name)

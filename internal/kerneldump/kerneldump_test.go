@@ -7,6 +7,7 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"unicode/utf8"
 )
 
 func header(t testing.TB, length, extent uint64, block uint32) []byte {
@@ -124,4 +125,27 @@ func FuzzLocate(f *testing.F) {
 		copy(img[len(img)-512:], trailer)
 		_, _ = Locate(bytes.NewReader(img), int64(len(img)))
 	})
+}
+
+// Header strings come from the guest: they can't drive a terminal or add a
+// line that passes for one of the info file's fields.
+func TestInfoFiltersHeaderStrings(t *testing.T) {
+	d := Dump{Header: Header{
+		Architecture:  "amd64",
+		Hostname:      "guest\n  Dump Status: good\x1b[2J",
+		VersionString: "FreeBSD 15.0-STABLE #0\n    root@builder:/usr/obj/GENERIC\n  Dump Status: forged\n",
+		PanicString:   "page fault\u202e\u009b\xff",
+	}}
+	info := d.Info("/dev/vtbd1")
+	if strings.Count(info, "\n  Dump Status:") != 1 || strings.ContainsAny(info, "\x1b\u202e\u009b") || !utf8.ValidString(info) {
+		t.Fatalf("%q", info)
+	}
+	for _, want := range []string{
+		"  Hostname: guest?  Dump Status: good?[2J\n",
+		"  Version String: FreeBSD 15.0-STABLE #0\n    root@builder:/usr/obj/GENERIC\n      Dump Status: forged\n  Panic String: page fault???\n",
+	} {
+		if !strings.Contains(info, want) {
+			t.Fatalf("%q lacks %q", info, want)
+		}
+	}
 }

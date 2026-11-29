@@ -179,11 +179,11 @@ guest.
 | Guest partition tables | host kernel: GEOM tastes md devices and zvols on FreeBSD, `losetup --partscan` on Linux; `gpart show`; vmlabd's own GPT reader | The host kernel parses a guest's partition table whenever its disk is attached. vmlabd's GPT reader for Linux roots skips the CRC checks and the backup GPT, so it can disagree with the kernel's view; it only chooses where e2fsprogs looks. |
 | Linux dump disk (kdump) | host kernel ext4/ext2fs, read-only | Mounted `ro,noload,nosuid,nodev,noexec` on Linux and `ro,nosuid,noexec` ext2fs on FreeBSD. Files are copied through `os.Root`, opened without blocking and regular by fstat, not by the guest's directory entry. Together they may not exceed the guest's memory plus 25% and 64 MiB, since a sparse file can claim more than the disk holds. Only the newest crash directory is copied, by its guest-set mtime, which picks a dump rather than protecting anything. |
 | FreeBSD dump device | `savecore`, as root | Parses the raw dump the guest wrote. Bounded by the 30-minute timeout; a dump it can't extract stays on the device. |
-| FreeBSD kernel dump headers | `internal/kerneldump` (Go) | Bounds and parity checks, version and block-size checks, and identical leading and trailing headers. Fuzzed (`FuzzLocate`). The header's hostname, version and panic string are copied into `info.N` as written, including terminal escapes. |
+| FreeBSD kernel dump headers | `internal/kerneldump` (Go) | Bounds and parity checks, version and block-size checks, and identical leading and trailing headers. Fuzzed (`FuzzLocate`). The header's strings go into `info.N` filtered to printable text, with the version string's later lines indented, so they can't drive a terminal or add a line that passes for one of the file's fields. |
 | vmcores under analysis | `kgdb` or `crash`, as root | Parse guest memory and lab-supplied modules. Bounded by the 15-minute timeout and the 64 MiB output cap. |
 | Flattened kdump records | `internal/flatdump` (Go) | Per-record size cap of 1 GiB, and no record may end past the guest's memory plus 25% and 64 MiB, which bounds the sparse output and the disk it allocates. Truncated input is rejected. |
 | Serial output | console broker, `serial.log` | Rotated at 16 MiB to `serial.log.1`, so a guest printing in a loop uses at most 32 MiB of the runtime directory (tmpfs on Linux). `vm logs` and `run collect` read only the last 4 MiB of each log. `hypervisor.log` is written by the hypervisor directly and is not rotated; a guest has little control over it, but it can grow. |
-| Reboot marker (dump disk sector 0) | supervisor | Grants at most the configured number of restarts (normally 1) and is cleared before use. The supervisor doesn't record that a stop was requested, so on bhyve a guest can answer `vm stop`'s ACPI power button by rebooting with the marker set, and is started once more. |
+| Reboot marker (dump disk sector 0) | supervisor | Grants at most the configured number of restarts (normally 1) and is cleared before use. A run that `vm stop` has signalled is never restarted, so a guest can't answer bhyve's ACPI power button by rebooting with the marker set. |
 | 9p share | host directory `state_root/shares/NAME` (0700) | The barrier is the 0700 `shares/` parent: the guest owns what is inside each share. That mode is set when the directory is created and not rechecked, and permission repair skips the shares tree. The daemon only removes a share, without following symlinks. |
 
 Seed provisioning, used for every pairing except FreeBSD guests on bhyve,
@@ -262,15 +262,15 @@ only. Its state, the VM's TPM identity, is in a root-only directory under
 `state_root/tpm`, and its socket and log are in a root-only directory under
 the VM's runtime directory. The host's own TPM is never passed to a guest:
 guests would read and change the host's PCRs, NV storage and lockout state.
-`run collect` copies swtpm's log, never its state. The log is root-only on the
-host because swtpm may write TPM data to it, but the copy in the run's
-artifacts is readable by the lab group, like every artifact.
+`run collect` copies swtpm's log, never its state. swtpm may write TPM data
+to the log, so the copy in the run's artifacts stays root-only, like the
+original, while the rest of the run is readable by the lab group.
 
 ## 5. Platform differences
 
 | Area | FreeBSD | Linux |
 |------|---------|-------|
-| Service | rc.d script using `daemon(8)`, with stderr sent to syslog. The daemon keeps root's group, not the lab group. `vmlabd_socket_group` sets the group of `/var/run/vmlab` before the daemon starts, and the daemon then applies `socket_group` from `vmlab.toml`, so set both to the same group. `daemon(8)` runs without `-r`, so a vmlabd that crashes isn't restarted | systemd unit with `KillMode=process`, so guests outlive daemon restarts, and `Restart=on-failure`. Its `NoNewPrivileges=yes` adds little to a service that already runs as root |
+| Service | rc.d script using `daemon(8)`, with stderr sent to syslog. The daemon keeps root's group, not the lab group. `vmlabd_socket_group` sets the group of `/var/run/vmlab` before the daemon starts, and the daemon then applies `socket_group` from `vmlab.toml`, so set both to the same group. rc.d tracks `daemon(8)`, which restarts a vmlabd that exits on its own after five seconds (`-R 5`) | systemd unit with `KillMode=process`, so guests outlive daemon restarts, and `Restart=on-failure`. Its `NoNewPrivileges=yes` adds little to a service that already runs as root |
 | Process identity | `procstat -b`, `-c`, `-s` | `/proc/PID/exe`, `cmdline`, `status` |
 | Tap ownership | interface description `vmlab:NAME` (legacy `bhyve-lab:NAME` accepted) | interface alias `vmlab:NAME`. Taps owned by other tools are skipped at allocation and never destroyed. A tap with no description that is already a member of the lab bridge is also treated as owned, for taps made by earlier releases |
 | VMM objects and consoles | matched by VM name only: `bhyvectl --destroy` runs whenever `/dev/vmm/NAME` exists, even if another bhyve tool, such as vm-bhyve, made it. nmdm units have no ownership check either | not applicable |

@@ -113,7 +113,14 @@ func (h *bhyveEngine) beforeStart(v model.VM) error {
 	if !loaderBoot(v) {
 		return nil
 	}
-	if out, e := h.c.run(sysctl, "-n", "hw.splitlock_force"); e == nil && strings.TrimSpace(out) == "1" {
+	out, e := h.c.run(sysctl, "-n", "hw.splitlock_force")
+	switch {
+	case e != nil && strings.Contains(e.Error(), "unknown oid"):
+		// The host has no split-lock trap to turn on.
+		return nil
+	case e != nil:
+		return fmt.Errorf("checking hw.splitlock_force before starting an i386 guest: %w", e)
+	case strings.TrimSpace(out) == "1":
 		return fmt.Errorf("i386 guests panic on split locks while hw.splitlock_force=1; run sysctl hw.splitlock_force=0 and start the VM again")
 	}
 	return nil

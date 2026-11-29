@@ -144,6 +144,7 @@ func TestVMListTable(t *testing.T) {
 		{Name: "delta", Phase: model.Stopped, ExitStatus: &exit, ExitReason: model.ExitPoweroff, Address: "192.0.2.13", Template: "base", Kernel: "debug"},
 		{Name: "old", Phase: model.Stopped, ExitStatus: &reboot, Address: "192.0.2.14", Template: "base", Kernel: "debug"},
 		{Name: "broken", Phase: model.Stopped, ExitStatus: &failed, ExitReason: model.ExitError, Address: "192.0.2.15", Template: "base", Kernel: "debug"},
+		{Name: "panicked", Phase: model.Collected, ExitStatus: &reboot, ExitReason: model.ExitReboot, Address: "192.0.2.16", Template: "base", Kernel: "debug"},
 		{Name: "gamma", Phase: model.Created, Address: "192.0.2.12", Template: "arm", Kernel: "arm-debug", HypervisorName: "qemu", ArchName: model.ARM64, Emulated: true},
 	})
 	if e != nil {
@@ -153,13 +154,14 @@ func TestVMListTable(t *testing.T) {
 	if e = render(&out, false, "vm_list", protocol.Success("VMs", json.RawMessage(data))); e != nil {
 		t.Fatal(e)
 	}
-	want := "NAME    PHASE                    PID  ADDRESS     GUEST    ARCH   HYPERVISOR       TEMPLATE  KERNEL\n" +
-		"alpha   running                  42   192.0.2.10  freebsd  amd64  bhyve            base      debug\n" +
-		"beta    stopped (exit 1)         -    192.0.2.11  linux    amd64  qemu             base      debug\n" +
-		"delta   stopped (poweroff)       -    192.0.2.13  freebsd  amd64  bhyve            base      debug\n" +
-		"old     stopped (reboot)         -    192.0.2.14  freebsd  amd64  bhyve            base      debug\n" +
-		"broken  stopped (error, exit 4)  -    192.0.2.15  freebsd  amd64  bhyve            base      debug\n" +
-		"gamma   created                  -    192.0.2.12  freebsd  arm64  qemu (emulated)  arm       arm-debug\n"
+	want := "NAME      PHASE                    PID  ADDRESS     GUEST    ARCH   HYPERVISOR       TEMPLATE  KERNEL\n" +
+		"alpha     running                  42   192.0.2.10  freebsd  amd64  bhyve            base      debug\n" +
+		"beta      stopped (exit 1)         -    192.0.2.11  linux    amd64  qemu             base      debug\n" +
+		"delta     stopped (poweroff)       -    192.0.2.13  freebsd  amd64  bhyve            base      debug\n" +
+		"old       stopped (reboot)         -    192.0.2.14  freebsd  amd64  bhyve            base      debug\n" +
+		"broken    stopped (error, exit 4)  -    192.0.2.15  freebsd  amd64  bhyve            base      debug\n" +
+		"panicked  collected (reboot)       -    192.0.2.16  freebsd  amd64  bhyve            base      debug\n" +
+		"gamma     created                  -    192.0.2.12  freebsd  arm64  qemu (emulated)  arm       arm-debug\n"
 	if out.String() != want {
 		t.Fatalf("got\n%s", out.String())
 	}

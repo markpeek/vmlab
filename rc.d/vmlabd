@@ -8,9 +8,16 @@
 
 name="vmlabd"
 rcvar="vmlabd_enable"
+# rc.subr starts, stops and checks the service through daemon(8) and its
+# pidfile, never vmlabd itself: daemon(8) restarts vmlabd if it exits, so
+# stopping vmlabd directly would only start it again. `service vmlabd stop`
+# sends SIGTERM to daemon(8), which passes it on and exits once vmlabd has.
 command="/usr/sbin/daemon"
-procname="/usr/local/sbin/vmlabd"
+procname="/usr/sbin/daemon"
 pidfile="/var/run/vmlab/daemon.pid"
+child_pidfile="/var/run/vmlab/vmlabd.pid"
+# Not vmlabd_program: rc.subr would run that instead of command.
+vmlabd_binary="/usr/local/sbin/vmlabd"
 start_precmd="vmlabd_precmd"
 stop_postcmd="vmlabd_poststop"
 
@@ -38,5 +45,7 @@ load_rc_config "$name"
 : ${vmlabd_socket_group:="vmlab"}
 # Send vmlabd's stderr, including why it failed to start, to syslog
 # (daemon.notice, which the default syslog.conf writes to /var/log/messages).
-command_args="-p ${pidfile} -S -T ${name} -f ${procname} --config ${vmlabd_config}"
+# -R 5 restarts a vmlabd that exits on its own after five seconds, so a bad
+# configuration is retried, and logged, at that pace rather than in a loop.
+command_args="-R 5 -P ${pidfile} -p ${child_pidfile} -S -T ${name} -f ${vmlabd_binary} --config ${vmlabd_config}"
 run_rc_command "$1"

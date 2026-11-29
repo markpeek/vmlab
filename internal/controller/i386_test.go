@@ -2,6 +2,7 @@ package controller
 
 import (
 	"context"
+	"errors"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -89,12 +90,17 @@ func TestI386GuestsNeedBhyve(t *testing.T) {
 	}
 }
 
-// splitlockRunner reports hw.splitlock_force as set.
-type splitlockRunner struct{ *runner.Real }
+// splitlockRunner answers sysctl hw.splitlock_force with out, or fails
+// with err.
+type splitlockRunner struct {
+	*runner.Real
+	out string
+	err error
+}
 
 func (r splitlockRunner) Run(ctx context.Context, p string, args []string, in []byte) (runner.Output, error) {
 	if p == sysctl && strings.Join(args, " ") == "-n hw.splitlock_force" {
-		return runner.Output{Stdout: []byte("1\n")}, nil
+		return runner.Output{Stdout: []byte(r.out)}, r.err
 	}
 	return r.Real.Run(ctx, p, args, in)
 }
@@ -106,12 +112,23 @@ func TestI386GuestsRefuseSplitlockForce(t *testing.T) {
 		t.Fatal(e)
 	}
 	createTest(t, c, "amd", false, false)
-	c.Runner = splitlockRunner{r}
+	c.Runner = splitlockRunner{Real: r, out: "1\n"}
 	if _, e := c.start("x86"); e == nil || !strings.Contains(e.Error(), "hw.splitlock_force=0") {
+		t.Fatal(e)
+	}
+	// If the setting can't be read, the start is refused rather than
+	// risking the panic.
+	c.Runner = splitlockRunner{Real: r, err: errors.New("/sbin/sysctl: signal: killed")}
+	if _, e := c.start("x86"); e == nil || !strings.Contains(e.Error(), "checking hw.splitlock_force") {
 		t.Fatal(e)
 	}
 	// An amd64 guest aligns its atomics and starts as before.
 	if _, e := c.start("amd"); e != nil {
+		t.Fatal(e)
+	}
+	// A host without split-lock detection has no such sysctl.
+	c.Runner = splitlockRunner{Real: r, err: errors.New("/sbin/sysctl: exit status 1: sysctl: unknown oid 'hw.splitlock_force'")}
+	if _, e := c.start("x86"); e != nil {
 		t.Fatal(e)
 	}
 }

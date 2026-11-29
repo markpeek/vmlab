@@ -59,6 +59,16 @@ configure, and start the service.
 - the guest template hooks under `/usr/local/share/vmlab/guest`;
 - the service for the host OS.
 
+Every installed file belongs to root, because vmlabd runs the helpers as
+root. Run it with `sudo`; an unprivileged `make install` refuses, unless
+`DESTDIR` is set to stage a package.
+
+On FreeBSD, rc.d supervises vmlabd through `daemon(8)`, which restarts it
+five seconds after it exits on its own. When upgrading from a release whose
+rc script tracked vmlabd directly, stop the service before `make install`
+and start it after: the new script doesn't recognize a vmlabd the old one
+started.
+
 Group membership is fixed when the login session starts. After adding
 yourself to `vmlab`, log out completely and log in again. Another shell in
 the same session is not enough. Check with `id -Gn`.
@@ -466,7 +476,8 @@ include `CONFIG_PVPANIC=y` and `CONFIG_PVPANIC_MMIO=y`.
 
 `kernel list` shows each named kernel's size, the space only it uses, and
 the VMs and runs that use it. `kernel remove NAME` deletes one that no VM
-uses.
+uses, and that no VM booted without being collected since: that VM's crash
+dump would need the kernel to be analyzed.
 
 A VM's template and kernel must have the same guest OS and architecture.
 Keep the manifest hash from JSON output with test results: it identifies the

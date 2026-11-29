@@ -844,7 +844,20 @@ func (c *Controller) allManifests() (manifests, error) {
 		return m, e
 	}
 	for _, d := range runs {
-		if k, e := runKernel(filepath.Join(c.Config.ArtifactRoot, d.Name())); e == nil {
+		if !d.IsDir() {
+			continue
+		}
+		k, e := runKernel(filepath.Join(c.Config.ArtifactRoot, d.Name()))
+		switch {
+		case errors.Is(e, fs.ErrNotExist):
+			// A collection that failed before recording its kernel refers
+			// to no stored files.
+		case e != nil:
+			// A run that can't be read, corrupt or from a newer vmlab,
+			// might still need its files: keep everything rather than
+			// break its analysis.
+			return m, fmt.Errorf("run %s: %w", d.Name(), e)
+		default:
 			m.runs = append(m.runs, k)
 		}
 	}
@@ -1023,14 +1036,23 @@ func (c *Controller) removeKernel(name string) error {
 	if e != nil {
 		return e
 	}
-	users := []string{}
+	users, booted := []string{}, []string{}
 	for _, v := range vms {
-		if v.Build == nil && v.Kernel == name {
+		switch {
+		case v.Build == nil && v.Kernel == name:
 			users = append(users, v.Name)
+		// A VM that booted this kernel and hasn't been collected since may
+		// hold a dump that needs it: collection records the kernel with the
+		// run, which keeps its files.
+		case v.Booted != nil && v.Booted.Kernel == name && v.Phase != model.Collected:
+			booted = append(booted, v.Name)
 		}
 	}
 	if len(users) > 0 {
 		return fmt.Errorf("kernel %s is used by %s; destroy them or vm set-kernel them first", name, strings.Join(users, ", "))
+	}
+	if len(booted) > 0 {
+		return fmt.Errorf("kernel %s was last booted by %s, whose crash dump would need it; run collect, start them on another kernel, or destroy them first", name, strings.Join(booted, ", "))
 	}
 	if e = os.Remove(c.kernelPath(name)); e != nil {
 		return e

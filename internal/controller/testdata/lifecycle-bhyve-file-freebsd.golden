@@ -178,9 +178,11 @@ null
 /usr/local/libexec/vmlab-console --detach --pidfile $DIR/run/vms/case/console.pid --output $DIR/run/vms/case/console-broker.log --device /dev/nmdm0B --socket $DIR/run/vms/case/console.sock --log $DIR/run/vms/case/serial.log
 /usr/local/libexec/vmlab-supervise --detach --pidfile $DIR/run/vms/case/hypervisor.pid --output $DIR/run/vms/case/hypervisor.log --status $DIR/run/vms/case/exit.json -- /usr/sbin/bhyve -c 2 -m 2G -u -H -P -D -s 0,hostbridge -s 2,virtio-blk,$DIR/state/storage/vms/case/disk.raw -s 3,virtio-blk,$DIR/state/storage/vms/case/dump.raw -s 4,virtio-net,tap0,mac=02:76:6d:00:00:00 -s 31,lpc -l com1,/dev/nmdm0A -l bootrom,$DIR/firmware case
 /usr/sbin/bhyvectl --vm=case --force-reset
+/usr/sbin/bhyvectl --vm=case --destroy
 /sbin/ifconfig bridge99 addm tap0 up
 /sbin/ifconfig tap0 up
 /usr/local/libexec/vmlab-console --detach --pidfile $DIR/run/vms/case/console.pid --output $DIR/run/vms/case/console-broker.log --device /dev/nmdm0B --socket $DIR/run/vms/case/console.sock --log $DIR/run/vms/case/serial.log
 /usr/local/libexec/vmlab-supervise --detach --pidfile $DIR/run/vms/case/hypervisor.pid --output $DIR/run/vms/case/hypervisor.log --status $DIR/run/vms/case/exit.json -- /usr/sbin/bhyve -c 2 -m 2G -u -H -P -D -s 0,hostbridge -s 2,virtio-blk,$DIR/state/storage/vms/case/disk.raw -s 3,virtio-blk,$DIR/state/storage/vms/case/dump.raw -s 4,virtio-net,tap0,mac=02:76:6d:00:00:00 -s 31,lpc -l com1,/dev/nmdm0A -l bootrom,$DIR/firmware case
 /usr/sbin/bhyvectl --vm=case --force-poweroff
+/usr/sbin/bhyvectl --vm=case --destroy
 /usr/sbin/bhyvectl --vm=case --destroy

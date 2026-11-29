@@ -492,6 +492,25 @@ func renderKernels(w io.Writer, data json.RawMessage, generations bool) error {
 	return tw.Flush()
 }
 
+// exitLabel describes why a VM stopped: its exit reason, and the raw status
+// only when the reason doesn't explain it. Records written before reasons
+// were kept fall back to bhyve's documented statuses.
+func exitLabel(v model.VM) string {
+	reason := v.ExitReason
+	if reason == "" && v.ExitStatus != nil && v.Hypervisor() == config.Bhyve {
+		reason = model.BhyveExitReason(*v.ExitStatus)
+	}
+	switch {
+	case v.ExitStatus == nil:
+		return reason
+	case reason == "":
+		return fmt.Sprintf("exit %d", *v.ExitStatus)
+	case reason == model.ExitError:
+		return fmt.Sprintf("%s, exit %d", reason, *v.ExitStatus)
+	}
+	return reason
+}
+
 // renderVMs prints one line per VM; --json gives the complete records.
 func renderVMs(w io.Writer, data json.RawMessage) error {
 	var vms []model.VM
@@ -510,8 +529,8 @@ func renderVMs(w io.Writer, data json.RawMessage) error {
 		phase := string(v.Phase)
 		if v.GuestState != "" {
 			phase += " (" + v.GuestState + ")"
-		} else if v.Phase == model.Stopped && v.ExitStatus != nil {
-			phase += fmt.Sprintf(" (exit %d)", *v.ExitStatus)
+		} else if label := exitLabel(v); v.Phase == model.Stopped && label != "" {
+			phase += " (" + label + ")"
 		}
 		hypervisor := v.Hypervisor()
 		if v.Emulated {

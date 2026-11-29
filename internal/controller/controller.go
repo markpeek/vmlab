@@ -79,6 +79,9 @@ func New(cfg config.Config, r runner.Runner) (*Controller, error) {
 	hostOS, hostArch := hostSystem(cfg)
 	c.hostArch, c.platform = hostArch, newPlatform(c, hostOS)
 	c.Processes = c.platform.processes(r)
+	if real, ok := r.(*runner.Real); ok && real.Limits == nil {
+		real.Limits = c.commandLimits
+	}
 	if e := c.migrateSymbolSets(); e != nil {
 		return nil, fmt.Errorf("moving symbol sets into the kernel store: %w", e)
 	}

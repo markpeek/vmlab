@@ -39,6 +39,20 @@ differences are listed in section 5.
   understood.
 - **No shell.** Every host command runs as a fixed absolute path with an
   argument array through `internal/runner`.
+- **Bounded commands.** The controller handles one request at a time, so a
+  host tool that hangs on crafted input would stall every lab user. Each
+  command has a timeout by program, and is killed once its stdout or stderr
+  passes 64 MiB:
+  - 30 minutes for the tools that parse guest disks and dumps (`savecore`,
+    `fsck_ffs`, `e2fsck`);
+  - 15 minutes for each `kgdb` or `crash` run;
+  - 10 minutes for `zfs`, `debugfs` and `depmod`;
+  - 5 minutes for mounting and attaching images;
+  - 2 minutes for everything else.
+
+  A killed command fails its step, and nothing after it treats the step as
+  done: a dump that wasn't extracted stays on its device. A guest memory
+  dump over QMP is bounded separately, at 30 minutes.
 - **Input validation.**
   - VM, template and kernel names: `^[a-z0-9](?:[a-z0-9-]*[a-z0-9])?$`, at
     most 48 characters.

@@ -81,8 +81,8 @@ func Run(ctx context.Context, device, socket, logPath string) error {
 	return Serve(ctx, listener, f, f, log)
 }
 
-func openClient(socket, logPath string) (*os.File, *net.UnixListener, error) {
-	log, e := os.OpenFile(logPath, os.O_CREATE|os.O_WRONLY|os.O_APPEND|unix.O_NOFOLLOW, 0640)
+func openClient(socket, logPath string) (*rotatingLog, *net.UnixListener, error) {
+	log, e := openRotatingLog(logPath, MaxLog)
 	if e != nil {
 		return nil, nil, e
 	}

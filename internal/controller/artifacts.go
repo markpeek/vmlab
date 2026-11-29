@@ -105,17 +105,18 @@ func (c *Controller) collect(name string) (string, error) {
 	if extractErr != nil {
 		verifyErr = fmt.Errorf("extraction failed before verification")
 	}
-	for _, file := range []string{"serial.log", "hypervisor.log", "hypervisor-argv.json", "fsck.log"} {
+	// Logs hold guest output, so only their ends are kept.
+	for _, file := range []string{"serial.log.1", "serial.log", "hypervisor.log", "hypervisor-argv.json", "fsck.log"} {
 		src := filepath.Join(c.runtime(name), file)
 		if exists(src) {
-			if e = copyFile(src, filepath.Join(output, file)); e != nil {
+			if e = copyLog(src, filepath.Join(output, file)); e != nil {
 				return "", e
 			}
 		}
 	}
 	// The TPM's log, not its state: the state holds the VM's keys.
 	if v.TPM != "" && exists(c.tpmLog(name)) {
-		if e = copyFile(c.tpmLog(name), filepath.Join(output, "swtpm.log")); e != nil {
+		if e = copyLog(c.tpmLog(name), filepath.Join(output, "swtpm.log")); e != nil {
 			return "", e
 		}
 	}
@@ -342,7 +343,7 @@ func (c *Controller) snapshotModule(dir, path string, requireDebug bool) (model.
 	}
 	hashes := []string{}
 	for _, name := range names {
-		f, e := root.Open(name)
+		f, e := openRegular(root, name)
 		if e != nil {
 			return m, e
 		}

@@ -3,7 +3,6 @@ package controller
 import (
 	"errors"
 	"fmt"
-	"io/fs"
 	"os"
 	"path"
 	"path/filepath"
@@ -289,7 +288,7 @@ func (c *Controller) configureGuest(v model.VM, kern model.Kernel, path string) 
 		}
 	}
 	readOptional := func(p string) (string, error) {
-		b, e := root.ReadFile(p)
+		b, e := readGuestFile(root, p, maxGuestFile)
 		if os.IsNotExist(e) {
 			return "", nil
 		}
@@ -300,7 +299,7 @@ func (c *Controller) configureGuest(v model.VM, kern model.Kernel, path string) 
 		return e
 	}
 	body := c.freebsdRCConf(v)
-	if e = root.WriteFile("etc/rc.conf", []byte(managedBlock(existing, body, false)), 0644); e != nil {
+	if e = writeGuestFile(root, "etc/rc.conf", []byte(managedBlock(existing, body, false)), 0644); e != nil {
 		return e
 	}
 	if e = c.installKernel(v, kern, root); e != nil {
@@ -325,7 +324,7 @@ func (c *Controller) configureGuest(v model.VM, kern model.Kernel, path string) 
 		if _, e = root.Stat("etc/ssh/sshd_config"); e != nil {
 			return fmt.Errorf("guest has no etc/ssh/sshd_config: %w", e)
 		}
-		if e = root.WriteFile("etc/ssh/sshd_config", []byte(managedBlock(sshdConfig, c.sshdManagedSettings(), true)), fs.FileMode(0644)); e != nil {
+		if e = writeGuestFile(root, "etc/ssh/sshd_config", []byte(managedBlock(sshdConfig, c.sshdManagedSettings(), true)), 0644); e != nil {
 			return e
 		}
 	}
@@ -336,7 +335,7 @@ func (c *Controller) configureGuest(v model.VM, kern model.Kernel, path string) 
 		if e = root.Chmod("root/.ssh", 0700); e != nil {
 			return e
 		}
-		if e = root.WriteFile("root/.ssh/authorized_keys", authorizedKeysFile(keys), 0600); e != nil {
+		if e = writeGuestFile(root, "root/.ssh/authorized_keys", authorizedKeysFile(keys), 0600); e != nil {
 			return e
 		}
 		if e = root.Chmod("root/.ssh/authorized_keys", 0600); e != nil {
@@ -353,7 +352,7 @@ func (c *Controller) configurePkgProxy(root *os.Root) error {
 	if c.Config.GuestProxy != "" {
 		files := []string{}
 		for _, dir := range []string{"etc/pkg", "usr/local/etc/pkg/repos"} {
-			entries, e := fs.ReadDir(root.FS(), dir)
+			entries, e := readGuestDir(root, dir)
 			if os.IsNotExist(e) {
 				continue
 			}
@@ -365,7 +364,11 @@ func (c *Controller) configurePkgProxy(root *os.Root) error {
 				if !entry.Type().IsRegular() || !strings.HasSuffix(p, ".conf") || p == pkgProxyFile {
 					continue
 				}
-				b, e := root.ReadFile(p)
+				// The entry's type is only a hint; fstat decides.
+				b, e := readGuestFile(root, p, maxGuestFile)
+				if errors.Is(e, errNotRegular) {
+					continue
+				}
 				if e != nil {
 					return e
 				}
@@ -383,7 +386,7 @@ func (c *Controller) configurePkgProxy(root *os.Root) error {
 	if e := root.MkdirAll(filepath.Dir(pkgProxyFile), 0755); e != nil {
 		return e
 	}
-	return root.WriteFile(pkgProxyFile, []byte(override), 0644)
+	return writeGuestFile(root, pkgProxyFile, []byte(override), 0644)
 }
 
 // extrasList names the out-of-tree modules vmlab installed in /boot/modules,
@@ -421,14 +424,14 @@ func (c *Controller) installKernel(v model.VM, k model.Kernel, root *os.Root) er
 		if e != nil {
 			return e
 		}
-		if e = root.WriteFile(target, b, 0644); e != nil {
+		if e = writeGuestFile(root, target, b, 0644); e != nil {
 			return e
 		}
 		if f.role != "" {
 			installed = append(installed, path.Base(f.rel))
 		}
 	}
-	previous, e := root.ReadFile(extrasList)
+	previous, e := readGuestFile(root, extrasList, maxGuestFile)
 	if e != nil && !os.IsNotExist(e) {
 		return e
 	}
@@ -447,5 +450,5 @@ func (c *Controller) installKernel(v model.VM, k model.Kernel, root *os.Root) er
 		}
 		return nil
 	}
-	return root.WriteFile(extrasList, []byte(strings.Join(installed, "\n")+"\n"), 0644)
+	return writeGuestFile(root, extrasList, []byte(strings.Join(installed, "\n")+"\n"), 0644)
 }

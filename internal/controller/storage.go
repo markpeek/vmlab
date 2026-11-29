@@ -565,6 +565,10 @@ func (c *Controller) clearDump(v model.VM, method string) error {
 // extractKdump copies the newest vmcore directory from a Linux guest's
 // ext4 dump disk, mounted read-only, into output/kdump.
 func (c *Controller) extractKdump(v model.VM, output, backup string) error {
+	limit, err := dumpLimit(v)
+	if err != nil {
+		return err
+	}
 	mountpoint := filepath.Join(c.runtime(v.Name), "mount-dump")
 	if err := os.MkdirAll(mountpoint, 0700); err != nil {
 		return err
@@ -581,10 +585,10 @@ func (c *Controller) extractKdump(v model.VM, output, backup string) error {
 		if v.StartedAt != nil {
 			since = *v.StartedAt
 		}
-		return copyKdump(mountpoint, filepath.Join(output, "kdump"), since)
+		return copyKdump(mountpoint, filepath.Join(output, "kdump"), since, limit)
 	}
 	if c.Config.DryRun {
-		return copyKdump(mountpoint, filepath.Join(output, "kdump"), 0)
+		return copyKdump(mountpoint, filepath.Join(output, "kdump"), 0, limit)
 	}
 	if v.StorageBackend == "file" {
 		return c.withImageMode(backup, mountpoint, true, copyNewest)
@@ -594,19 +598,16 @@ func (c *Controller) extractKdump(v model.VM, output, backup string) error {
 
 // copyKdump copies the vmcore and dmesg of the newest crash directory that
 // was written since the VM started, through os.Root so a guest-controlled
-// file system cannot redirect the copy with symlinks.
-func copyKdump(mountpoint, dest string, since uint64) error {
+// file system cannot redirect the copy with symlinks. The guest wrote every
+// file, so each is checked to be regular by fstat, and together they may not
+// exceed limit: a sparse file can claim far more than the dump disk holds.
+func copyKdump(mountpoint, dest string, since uint64, limit int64) error {
 	root, err := os.OpenRoot(mountpoint)
 	if err != nil {
 		return err
 	}
 	defer func() { _ = root.Close() }()
-	dir, err := root.Open(".")
-	if err != nil {
-		return err
-	}
-	entries, err := dir.ReadDir(-1)
-	_ = dir.Close()
+	entries, err := readGuestDir(root, ".")
 	if err != nil {
 		return err
 	}
@@ -628,26 +629,38 @@ func copyKdump(mountpoint, dest string, since uint64) error {
 		return err
 	}
 	defer func() { _ = crash.Close() }()
-	d, err := crash.Open(".")
-	if err != nil {
-		return err
-	}
-	files, err := d.ReadDir(-1)
-	_ = d.Close()
+	files, err := readGuestDir(crash, ".")
 	if err != nil {
 		return err
 	}
 	if err = os.MkdirAll(dest, 0750); err != nil {
 		return err
 	}
-	copied := 0
+	copied, total := 0, int64(0)
 	for _, f := range files {
 		n := f.Name()
 		crashFile := n == "vmcore" || strings.HasPrefix(n, "dump.") || strings.HasPrefix(n, "dmesg.") || strings.HasPrefix(n, "vmcore-dmesg")
-		if !f.Type().IsRegular() || !crashFile {
+		if !crashFile {
 			continue
 		}
-		if _, _, err = copyFromRoot(crash, n, filepath.Join(dest, n)); err != nil {
+		in, err := openRegular(crash, n)
+		if errors.Is(err, errNotRegular) {
+			continue
+		}
+		if err != nil {
+			return err
+		}
+		info, err := in.Stat()
+		if err == nil {
+			if total += info.Size(); total > limit {
+				err = fmt.Errorf("crash files in %s exceed %d bytes, more than the guest's memory", newest, limit)
+			}
+		}
+		if err == nil {
+			_, _, err = copyFrom(in, filepath.Join(dest, n))
+		}
+		_ = in.Close()
+		if err != nil {
 			return err
 		}
 		copied++
@@ -655,13 +668,13 @@ func copyKdump(mountpoint, dest string, since uint64) error {
 	if copied == 0 {
 		return fmt.Errorf("crash directory %s has no vmcore", newest)
 	}
-	return reassembleFlattened(dest)
+	return reassembleFlattened(dest, limit)
 }
 
 // reassembleFlattened converts vmcores that kdump-tools wrote in
 // makedumpfile's flattened format into NAME.kdump, which crash reads; the
 // original is kept.
-func reassembleFlattened(dir string) error {
+func reassembleFlattened(dir string, limit int64) error {
 	entries, err := os.ReadDir(dir)
 	if err != nil {
 		return err
@@ -677,7 +690,7 @@ func reassembleFlattened(dir string) error {
 			return err
 		}
 		if flat {
-			if err = flatdump.Reassemble(p, p+".kdump"); err != nil {
+			if err = flatdump.Reassemble(p, p+".kdump", limit); err != nil {
 				return err
 			}
 		}

@@ -710,6 +710,11 @@ Read bounded serial, broker, and hypervisor logs:
 vmlab vm logs test-1 --lines 200
 ```
 
+`serial.log` moves to `serial.log.1` when it reaches 16 MiB, replacing the
+previous one, so a VM keeps its last 16 to 32 MiB of serial output. `vm logs`
+reads across both, from the last 4 MiB of each log, and `run collect` copies
+those ends into the run.
+
 Attach interactively only when boot recovery or DDB input is needed:
 
 ```text

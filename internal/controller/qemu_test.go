@@ -704,7 +704,7 @@ func TestKdumpCollectionReassemblesFlattenedCores(t *testing.T) {
 	flat = append(flat, bytes.Repeat([]byte{0xff}, 8)...)
 	writeTest(t, filepath.Join(crash, "dump.202611172131"), string(flat))
 	writeTest(t, filepath.Join(crash, "dmesg.202611172131"), "Kernel panic")
-	if e := copyKdump(mount, filepath.Join(dest, "kdump"), 0); e != nil {
+	if e := copyKdump(mount, filepath.Join(dest, "kdump"), 0, 1<<30); e != nil {
 		t.Fatal(e)
 	}
 	core, e := linuxCore(dest)

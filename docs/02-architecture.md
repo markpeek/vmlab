@@ -187,7 +187,8 @@ The console broker owns the host side of the guest serial port:
 
 It performs two functions concurrently:
 
-- Every guest byte is appended to `serial.log`.
+- Every guest byte is appended to `serial.log`, which is rotated to
+  `serial.log.1` at 16 MiB so a guest can't fill the runtime directory.
 - At most one interactive client receives output and may submit input through
   `console.sock`.
 

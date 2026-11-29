@@ -1,14 +1,17 @@
 package controller
 
 import (
+	"bytes"
 	"encoding/binary"
 	"fmt"
+	"io"
 	"net/netip"
 	"os"
 	"path/filepath"
 	"slices"
 	"strconv"
 	"strings"
+	"syscall"
 
 	"vmlab/internal/config"
 )
@@ -52,13 +55,37 @@ func readPID(path string) (uint32, error) {
 	}
 	return uint32(n), nil
 }
+
+// maxTail bounds how much of a log tail reads. Logs hold guest output, so
+// they are read from the end, never whole.
+const maxTail = 4 << 20
+
+// tail returns the last n lines of a log, including its rotated path.1, from
+// at most its last maxTail bytes.
 func tail(path string, n uint64) ([]string, error) {
-	b, e := os.ReadFile(path)
-	if os.IsNotExist(e) {
-		return []string{}, nil
+	var b []byte
+	cut := false
+	for _, p := range []string{path + ".1", path} {
+		end, truncated, e := readEnd(p, maxTail)
+		if os.IsNotExist(e) {
+			continue
+		}
+		if e != nil {
+			return nil, e
+		}
+		if truncated {
+			b, cut = nil, true
+		}
+		b = append(b, end...)
 	}
-	if e != nil {
-		return nil, e
+	if len(b) > maxTail {
+		b, cut = b[len(b)-maxTail:], true
+	}
+	if cut {
+		// Drop the partial line the cut began in.
+		if i := bytes.IndexByte(b, '\n'); i >= 0 {
+			b = b[i+1:]
+		}
 	}
 	s := strings.TrimSuffix(string(b), "\n")
 	if s == "" {
@@ -69,6 +96,43 @@ func tail(path string, n uint64) ([]string, error) {
 		return all, nil
 	}
 	return all[len(all)-int(n):], nil
+}
+
+// readEnd reads at most the last max bytes of a file, and reports whether
+// it left out the start.
+func readEnd(path string, limit int64) ([]byte, bool, error) {
+	f, e := os.OpenFile(path, os.O_RDONLY|syscall.O_NOFOLLOW|syscall.O_NONBLOCK, 0)
+	if e != nil {
+		return nil, false, e
+	}
+	defer func() { _ = f.Close() }()
+	if e = checkRegular(f, path); e != nil {
+		return nil, false, e
+	}
+	info, e := f.Stat()
+	if e != nil {
+		return nil, false, e
+	}
+	start := max(info.Size()-limit, 0)
+	b, e := io.ReadAll(io.NewSectionReader(f, start, limit))
+	return b, start > 0, e
+}
+
+// copyLog copies at most the last maxTail bytes of a log into artifacts.
+func copyLog(from, to string) error {
+	b, _, e := readEnd(from, maxTail)
+	if e != nil {
+		return e
+	}
+	if e = os.MkdirAll(filepath.Dir(to), 0750); e != nil {
+		return e
+	}
+	out, e := os.OpenFile(to, os.O_WRONLY|os.O_CREATE|os.O_TRUNC|syscall.O_NOFOLLOW, 0640)
+	if e != nil {
+		return e
+	}
+	_, e = out.Write(b)
+	return joinClose(e, out.Close())
 }
 
 // logTail is ": LINE" for the last line of a helper's log, or "" when it is

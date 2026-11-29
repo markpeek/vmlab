@@ -360,6 +360,10 @@ func (h *qemuEngine) dumpMemory(v model.VM, path string) error {
 			return e
 		}
 		defer func() { _ = os.Remove(flat) }()
-		return flatdump.Reassemble(flat, path)
+		limit, e := dumpLimit(v)
+		if e != nil {
+			return e
+		}
+		return flatdump.Reassemble(flat, path, limit)
 	})
 }

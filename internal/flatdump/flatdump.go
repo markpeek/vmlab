@@ -31,8 +31,11 @@ func Is(path string) (bool, error) {
 	return string(b) == signature, nil
 }
 
-// Reassemble writes the flattened dump in src as a regular file at dest.
-func Reassemble(src, dest string) (err error) {
+// Reassemble writes the flattened dump in src as a regular file at dest. Each
+// record chooses its own offset, so the output may not extend past limit:
+// otherwise a few scattered records could claim a huge sparse file, or
+// allocate a block on disk for every byte of input.
+func Reassemble(src, dest string, limit int64) (err error) {
 	in, err := os.Open(src)
 	if err != nil {
 		return err
@@ -69,6 +72,9 @@ func Reassemble(src, dest string) (err error) {
 		}
 		if offset < 0 || size < 0 || size > maxRecord {
 			return fmt.Errorf("invalid flattened dump record at offset %d size %d", offset, size)
+		}
+		if offset > limit-size {
+			return fmt.Errorf("flattened dump record at offset %d size %d ends past the %d-byte limit", offset, size, limit)
 		}
 		if _, err = io.Copy(io.NewOffsetWriter(out, offset), io.LimitReader(in, size)); err != nil {
 			return err

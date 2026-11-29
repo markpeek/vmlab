@@ -300,14 +300,14 @@ func (c *Controller) takeKernel(src kernelSource, cache statCache) (model.Kernel
 	var total uint64
 	seen := map[string]bool{}
 	for _, f := range files {
-		in, e := f.root.Open(f.from)
+		in, e := openRegular(f.root, f.from)
 		if e != nil {
 			return k, e
 		}
 		info, e := in.Stat()
-		if e != nil || !info.Mode().IsRegular() {
+		if e != nil {
 			_ = in.Close()
-			return k, cmp.Or(e, fmt.Errorf("not a regular file: %s", f.from))
+			return k, e
 		}
 		if total += uint64(info.Size()); total > limit {
 			_ = in.Close()

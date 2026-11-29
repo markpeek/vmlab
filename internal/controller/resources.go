@@ -307,14 +307,6 @@ func copyFile(from, to string) error {
 	_, _, e = copyFrom(in, to)
 	return e
 }
-func copyFromRoot(root *os.Root, name, to string) (string, uint64, error) {
-	in, e := root.Open(name)
-	if e != nil {
-		return "", 0, e
-	}
-	defer func() { _ = in.Close() }()
-	return copyFrom(in, to)
-}
 
 // copyFrom copies an open regular file and returns the SHA-256 and size of
 // exactly the bytes written.

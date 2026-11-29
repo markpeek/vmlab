@@ -136,11 +136,12 @@ A hypervisor escape yields root on both platforms (see section 6).
 
 | Data | Where | Protection |
 |------|-------|------------|
-| Template UFS root (mount provisioning, FreeBSD guests on bhyve) | host kernel UFS, read-write | Writes go through `os.Root`, so symlinks cannot redirect them. `fsck_ffs -p` checks the file system first, and a damaged one is not mounted. The host kernel and `fsck_ffs`, as root, still parse the image. |
+| Template UFS root (mount provisioning, FreeBSD guests on bhyve) | host kernel UFS, read-write | Mounted `nosuid,noexec`: while it is mounted, the guest's root mode replaces the mount point's 0700, so a lab user may reach its files, but can't run a setuid binary planted there. Reads and writes go through `os.Root`, so symlinks cannot redirect them. Each file is opened without blocking and must be regular by fstat, since a guest can put a FIFO where a file is expected and an open would hang the daemon. Files read are capped at 1 MiB and directories at 4096 entries. `fsck_ffs -p` checks the file system first, and a damaged one is not mounted. The host kernel and `fsck_ffs`, as root, still parse the image. |
 | Linux guest ext2/3/4 root (Linux guests on QEMU) | `e2fsck` and `debugfs` (e2fsprogs, userspace), read-write, as root | Not mounted: e2fsprogs works on the partition device. vmlabd reads the GPT and superblock itself first and leaves other roots to the guest. `e2fsck -p` runs before anything is written, and a root it can't fix stops the start. Names read from the guest's module directory must match a conservative character set before they go back to debugfs; otherwise a name with spaces or quotes could become a second command, such as one copying a host file into the guest. Trees are bounded in depth and size. `e2fsck -fn` checks the result. e2fsprogs still parses the image as root. |
-| Linux dump disk (kdump) | host kernel ext4/ext2fs, read-only | Mounted `ro,noload,nosuid,nodev,noexec` on Linux and `ro` ext2fs on FreeBSD. Files are copied through `os.Root`, regular files only, and only from a crash directory newer than the VM's start. |
+| Linux dump disk (kdump) | host kernel ext4/ext2fs, read-only | Mounted `ro,noload,nosuid,nodev,noexec` on Linux and `ro,nosuid,noexec` ext2fs on FreeBSD. Files are copied through `os.Root`, opened without blocking and regular by fstat, not by the guest's directory entry. Together they may not exceed the guest's memory plus 25% and 64 MiB, since a sparse file can claim more than the disk holds. Only the newest crash directory is copied, by its guest-set mtime, which picks a dump rather than protecting anything. |
 | FreeBSD kernel dump headers | `internal/kerneldump` (Go) | Bounds and parity checks, version and block-size checks, and identical leading and trailing headers. Fuzzed. |
-| Flattened kdump records | `internal/flatdump` (Go) | Per-record size cap of 1 GiB; truncated input is rejected. |
+| Flattened kdump records | `internal/flatdump` (Go) | Per-record size cap of 1 GiB, and no record may end past the guest's memory plus 25% and 64 MiB, which bounds the sparse output and the disk it allocates. Truncated input is rejected. |
+| Serial output | console broker, `serial.log` | Rotated at 16 MiB to `serial.log.1`, so a guest printing in a loop uses at most 32 MiB of the runtime directory (tmpfs on Linux). `vm logs` and `run collect` read only the last 4 MiB of each log. `hypervisor.log` is written by the hypervisor directly and is not rotated; a guest has little control over it, but it can grow. |
 | Reboot marker (dump disk sector 0) | supervisor | Grants at most the configured number of restarts (normally 1) and is cleared before use. |
 | 9p share | host directory `state_root/shares/NAME` (0700) | Excluded from permission repair; the daemon only removes it, without following symlinks. |
 
@@ -225,7 +226,7 @@ guests would read and change the host's PCRs, NV storage and lockout state.
 | Process identity | `procstat -b`, `-c`, `-s` | `/proc/PID/exe`, `cmdline`, `status` |
 | Tap ownership | interface description `vmlab:NAME` (legacy `bhyve-lab:NAME` accepted) | interface alias `vmlab:NAME`. Taps owned by other tools are skipped at allocation and never destroyed |
 | Image attachment | `mdconfig`, found by backing file | `losetup`, found by backing file |
-| Guest file systems mounted on the host | UFS read-write (mount provisioning), ext2fs read-only (kdump) | ext4 read-only (kdump) |
+| Guest file systems mounted on the host | UFS read-write (mount provisioning), ext2fs read-only (kdump), both `nosuid,noexec` | ext4 read-only (kdump), `nosuid,nodev,noexec` |
 | Guest file systems written with e2fsprogs | Linux guest roots on QEMU (no `depmod`) | Linux guest roots on QEMU |
 | Hypervisor sandbox | Capsicum | seccomp |
 
@@ -239,17 +240,14 @@ In priority order:
    or nftables so the host initiates SSH to guests and guests cannot reach
    host services. With `guest_proxy`, allow guests to reach only the proxy
    port on the bridge address.
-3. **Unbounded reassembly output.** A hostile flattened kdump can request large
-   offsets and create a large sparse file. Cap the output at the dump disk or
-   guest memory size.
-4. **Host parsing of guest file systems.** The host kernel parses them for
+3. **Host parsing of guest file systems.** The host kernel parses them for
    mount provisioning (UFS) and kdump collection (ext4). The check before a
    UFS mount catches crash damage, not a crafted image, whose clean flag
    skips it. For Linux guests on QEMU, e2fsprogs parses the ext4 root as
    root, in userspace; a crafted image can still attack it. FreeBSD guests
    prepared by seed, Linux guests on bhyve and guest-memory dumps avoid
    both.
-5. **No per-user ownership or quotas** within the lab group.
+4. **No per-user ownership or quotas** within the lab group.
 
 ## 7. Reporting
 

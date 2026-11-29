@@ -457,7 +457,7 @@ func TestFilePreparationUsesMDPartitionAndDetaches(t *testing.T) {
 			return runner.Output{Stdout: []byte("40 100 md7p2 freebsd-ufs\n")}, nil
 		}
 		if p == "/sbin/mount" && len(args) > 1 && args[0] == "-t" {
-			if !slices.Equal(args, []string{"-t", "ufs", "/dev/md7p2", mountpoint}) {
+			if !slices.Equal(args, []string{"-t", "ufs", "-o", "nosuid,noexec", "/dev/md7p2", mountpoint}) {
 				t.Fatal(args)
 			}
 			r.mounts["/dev/md7p2"] = mountpoint

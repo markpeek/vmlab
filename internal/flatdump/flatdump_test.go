@@ -39,7 +39,7 @@ func TestReassemble(t *testing.T) {
 		t.Fatal(ok, e)
 	}
 	dest := filepath.Join(dir, "out")
-	if e := Reassemble(src, dest); e != nil {
+	if e := Reassemble(src, dest, 1<<30); e != nil {
 		t.Fatal(e)
 	}
 	b, _ := os.ReadFile(dest)
@@ -49,10 +49,39 @@ func TestReassemble(t *testing.T) {
 	if e := os.WriteFile(src, flattened([][2]any{{int64(0), []byte("x")}}, false), 0600); e != nil {
 		t.Fatal(e)
 	}
-	if e := Reassemble(src, filepath.Join(dir, "truncated")); e == nil {
+	if e := Reassemble(src, filepath.Join(dir, "truncated"), 1<<30); e == nil {
 		t.Fatal("accepted a truncated dump")
 	}
 	if _, e := os.Stat(filepath.Join(dir, "truncated")); !os.IsNotExist(e) {
 		t.Fatal("left a partial output")
+	}
+}
+
+// A record may not reach past the limit, however small it is, so scattered
+// records can't claim a huge sparse output.
+func TestReassembleLimit(t *testing.T) {
+	dir := t.TempDir()
+	src := filepath.Join(dir, "flat")
+	for name, records := range map[string][][2]any{
+		"far":      {{int64(1) << 40, []byte("x")}},
+		"straddle": {{int64(10), []byte("0123456789")}},
+		"overflow": {{int64(9223372036854775807), []byte("x")}},
+	} {
+		if e := os.WriteFile(src, flattened(records, true), 0600); e != nil {
+			t.Fatal(e)
+		}
+		dest := filepath.Join(dir, name)
+		if e := Reassemble(src, dest, 16); e == nil {
+			t.Error(name, "accepted a record past the limit")
+		}
+		if _, e := os.Stat(dest); !os.IsNotExist(e) {
+			t.Error(name, "left a partial output")
+		}
+	}
+	if e := os.WriteFile(src, flattened([][2]any{{int64(6), []byte("0123456789")}}, true), 0600); e != nil {
+		t.Fatal(e)
+	}
+	if e := Reassemble(src, filepath.Join(dir, "fits"), 16); e != nil {
+		t.Fatal(e)
 	}
 }

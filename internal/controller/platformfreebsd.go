@@ -213,11 +213,16 @@ func (h *freebsdPlatform) detachImage(device string) error {
 	return e
 }
 
+// mount mounts a guest file system. While it is mounted, its own root mode
+// replaces the mount point's 0700, so lab users may be able to reach it:
+// nosuid and noexec keep a binary planted in the guest from running as
+// root on the host.
 func (h *freebsdPlatform) mount(fstype, device, mountpoint string, readOnly bool) error {
-	args := []string{"-t", fstype}
+	options := "nosuid,noexec"
 	if readOnly {
-		args = append(args, "-o", "ro")
+		options = "ro," + options
 	}
+	args := []string{"-t", fstype, "-o", options}
 	_, e := h.c.run(bsdMount, append(args, device, mountpoint)...)
 	return e
 }

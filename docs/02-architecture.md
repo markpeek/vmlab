@@ -125,7 +125,11 @@ The root daemon:
 - returns one structured JSON response.
 
 Durable state files are written atomically so daemon restarts do not expose
-partially written manifests. On FreeBSD, `rc.d/vmlabd` starts the daemon
+partially written manifests. Stopping the daemon never cancels the request in
+progress: its host commands, and any cleanup after a failure, run to the end,
+and the daemon exits after it. Requests still waiting for the controller are
+refused with a message to retry, so a restart can take as long as the current
+operation. On FreeBSD, `rc.d/vmlabd` starts the daemon
 through daemon(8), which sends its stderr to syslog. On Linux, `systemd/vmlabd.service` runs it with
 `KillMode=process`, so guests and their sockets survive a controller restart
 as they do with the rc script. The daemon creates its runtime directory

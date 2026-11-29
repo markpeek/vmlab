@@ -88,10 +88,19 @@ func New(cfg config.Config, r runner.Runner) (*Controller, error) {
 // unnamedOperations act on the whole lab rather than one named resource.
 var unnamedOperations = []string{"host_init", "host_doctor", "template_list", "kernel_list", "vm_list"}
 
+// Handle runs one request. Once a request holds the lock, its host commands
+// are never cancelled, even when the daemon is stopping: killing a zfs, fsck
+// or mount midway, and then failing the cleanup that follows, would leak
+// datasets and devices or leave a guest file system mounted. The daemon
+// waits for it instead. A request still waiting for the lock when ctx ends
+// is refused rather than started.
 func (c *Controller) Handle(ctx context.Context, r protocol.Request) protocol.Response {
 	c.mu.Lock()
 	defer c.mu.Unlock()
-	c.ctx = ctx
+	if ctx.Err() != nil {
+		return protocol.Failure(fmt.Errorf("vmlabd is stopping; retry when it is back"))
+	}
+	c.ctx = context.WithoutCancel(ctx)
 	if e := r.Validate(); e != nil {
 		return protocol.Failure(e)
 	}

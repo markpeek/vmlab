@@ -77,7 +77,7 @@ type Config struct {
 	FirmwareVars       string   `toml:"firmware_vars"`
 	KGDB               string   `toml:"kgdb"`
 	Crash              string   `toml:"crash"`
-	SSHAuthorizedKey   string   `toml:"ssh_authorized_key,omitempty"`
+	SSHAuthorizedKeys  string   `toml:"ssh_authorized_keys,omitempty"`
 	DumpSize           string   `toml:"dump_size"`
 	DefaultMemory      string   `toml:"default_memory"`
 	DefaultCPUs        uint16   `toml:"default_cpus"`
@@ -496,8 +496,8 @@ func (c Config) Validate() error {
 			return fmt.Errorf("import root must be absolute")
 		}
 	}
-	if c.SSHAuthorizedKey != "" && !filepath.IsAbs(c.SSHAuthorizedKey) {
-		return fmt.Errorf("ssh_authorized_key must be absolute")
+	if c.SSHAuthorizedKeys != "" && !filepath.IsAbs(c.SSHAuthorizedKeys) {
+		return fmt.Errorf("ssh_authorized_keys must be absolute")
 	}
 	if e := Size(c.DumpSize); e != nil {
 		return e

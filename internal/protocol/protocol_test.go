@@ -3,13 +3,14 @@ package protocol
 import (
 	"encoding/json"
 	"fmt"
+	"strings"
 	"testing"
 )
 
 func TestOperations(t *testing.T) {
 	for _, op := range Operations {
 		t.Run(op, func(t *testing.T) {
-			fixture := fmt.Sprintf(`{"version":2,"operation":%q,"name":"test","source":"/imports/input","template":"base","symbols":"debug","kind":"bundle","cpus":2,"passthrough":[],"lines":200}`, op)
+			fixture := fmt.Sprintf(`{"version":3,"operation":%q,"name":"test","source":"/imports/input","template":"base","kernel":"debug","kind":"bundle","cpus":2,"passthrough":[],"lines":200}`, op)
 			r, e := Decode([]byte(fixture))
 			if e != nil {
 				t.Fatal(e)
@@ -25,14 +26,24 @@ func TestOperations(t *testing.T) {
 	}
 }
 func TestMalformedAndVersions(t *testing.T) {
-	for _, s := range []string{`{}`, `null`, `{"version":1,"operation":"host_doctor"}`, `{"operation":"host_doctor"}`, `{"version":2,"operation":"unknown"}`, `{"version":2,"operation":"vm_create","cpus":65536}`, `{"version":2,"operation":"vm_logs","lines":-1}`, `{} {}`, `{`} {
+	for _, s := range []string{`{}`, `null`, `{"version":1,"operation":"host_doctor"}`, `{"operation":"host_doctor"}`, `{"version":3,"operation":"unknown"}`, `{"version":3,"operation":"vm_create","cpus":65536}`, `{"version":3,"operation":"vm_logs","lines":-1}`, `{} {}`, `{`} {
 		if _, e := Decode([]byte(s)); e == nil {
 			t.Errorf("accepted %s", s)
 		}
 	}
 }
+func TestUnknownFieldsAndVersionSkew(t *testing.T) {
+	// A field this daemon doesn't know is refused, never silently dropped.
+	if _, e := Decode([]byte(`{"version":3,"operation":"vm_create","name":"x","sneaky":true}`)); e == nil || !strings.Contains(e.Error(), "sneaky") {
+		t.Fatal(e)
+	}
+	// Another version's client is told about the version, not its fields.
+	if _, e := Decode([]byte(`{"version":2,"operation":"vm_create","symbols":"debug"}`)); e == nil || !strings.Contains(e.Error(), "unsupported protocol version 2; require 3") {
+		t.Fatal(e)
+	}
+}
 func TestOptionalModules(t *testing.T) {
-	r, e := Decode([]byte(`{"version":2,"operation":"run_analyze","name":"test"}`))
+	r, e := Decode([]byte(`{"version":3,"operation":"run_analyze","name":"test"}`))
 	if e != nil || len(r.Modules) != 0 {
 		t.Fatalf("%+v %v", r, e)
 	}
@@ -58,7 +69,7 @@ func TestResponse(t *testing.T) {
 	}
 }
 func FuzzDecode(f *testing.F) {
-	for _, s := range []string{`{"version":2,"operation":"host_doctor"}`, `null`, `{`} {
+	for _, s := range []string{`{"version":3,"operation":"host_doctor"}`, `null`, `{`} {
 		f.Add(s)
 	}
 	f.Fuzz(func(t *testing.T, s string) {

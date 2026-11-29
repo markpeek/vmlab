@@ -445,10 +445,8 @@ func TestFilePreparationUsesMDPartitionAndDetaches(t *testing.T) {
 	v := createTest(t, c, "prepared", false, true)
 	c.Config.DryRun = false
 	mountpoint := filepath.Join(c.runtime(v.Name), "mount")
-	for _, p := range []string{"etc", "boot"} {
-		if err := os.MkdirAll(filepath.Join(mountpoint, p), 0700); err != nil {
-			t.Fatal(err)
-		}
+	if err := makeGuestRoot(mountpoint); err != nil {
+		t.Fatal(err)
 	}
 	r := &imageRunner{mounts: map[string]string{}}
 	c.Runner = functionRunner(func(ctx context.Context, p string, args []string, input []byte) (runner.Output, error) {

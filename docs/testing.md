@@ -138,7 +138,7 @@ create the root the daemon is configured with.
 
 **Also:** the guest's analyzer (kgdb or crash) when testing panics, a guest
 image with matching kernel, debug files and modules, and a dedicated SSH key
-pair. Only the public key enters the daemon configuration. No passthrough is
+pair. Only the public key enters the daemon configuration (`ssh_authorized_keys`). No passthrough is
 used.
 
 `VMLAB_TEST_GUEST_OS` selects the guest: `freebsd` (the default) needs a

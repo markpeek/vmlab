@@ -46,8 +46,11 @@ default_memory = "2G"
 default_cpus = 2
 dump_size = "4G"
 
-# Public key added to root's authorized_keys in every VM. Not set by default.
-# ssh_authorized_key = "/home/USER/.ssh/vmlab.pub"
+# Public keys added to root's authorized_keys in every VM, one per line, as in
+# an authorized_keys file but without options. Each VM also gets the key of
+# the user who created it, from their client. vm create fails when neither
+# gives a key. Not set by default.
+# ssh_authorized_keys = "/usr/local/etc/vmlab-authorized-keys"
 
 # --- What lab users may use ---------------------------------------------
 

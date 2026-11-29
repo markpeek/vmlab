@@ -66,11 +66,9 @@ func (c *Controller) writeSeedsWith(v model.VM, kern model.Kernel, files []kerne
 	if e = os.Chmod(dir, 0700); e != nil {
 		return v, e
 	}
-	key := ""
-	if c.Config.SSHAuthorizedKey != "" {
-		if key, e = c.authorizedKey(); e != nil {
-			return v, e
-		}
+	keys, e := c.authorizedKeys(v)
+	if e != nil {
+		return v, e
 	}
 	payload, e := c.payloadFiles(v, kern, files)
 	if e != nil {
@@ -87,7 +85,7 @@ func (c *Controller) writeSeedsWith(v model.VM, kern model.Kernel, files []kerne
 	} else if e = os.Remove(filepath.Join(dir, "payload.img")); e != nil && !os.IsNotExist(e) {
 		return v, e
 	}
-	seed, e := c.seedFiles(v, kern, key)
+	seed, e := c.seedFiles(v, kern, keys)
 	if e != nil {
 		return v, e
 	}
@@ -178,7 +176,7 @@ func writeModuleArchive(dest, prefix string, files []kernelFile) (err error) {
 	return os.Rename(dest+".new", dest)
 }
 
-func (c *Controller) seedFiles(v model.VM, s model.Kernel, key string) ([]fat.File, error) {
+func (c *Controller) seedFiles(v model.VM, s model.Kernel, keys []string) ([]fat.File, error) {
 	_, prefix, _ := strings.Cut(c.Config.LabCIDR, "/")
 	instance := v.Name + "-" + fmt.Sprint(v.CreatedAt)
 	if s.ManifestSHA256 != "" {
@@ -195,15 +193,17 @@ func (c *Controller) seedFiles(v model.VM, s model.Kernel, key string) ([]fat.Fi
 			// Tells the template's vmlab rc.d hook to write the pkg override.
 			files = append(files, fat.File{Path: "vmlab/pkg-proxy", Data: []byte(c.Config.ProxyURL() + "\n")})
 		}
-		if key != "" {
-			files = append(files, fat.File{Path: "vmlab/authorized_keys", Data: []byte(key + "\n")})
+		// The guest installs authorized_keys whenever the seed has one, even
+		// an empty one.
+		if managesKeys(v, keys) {
+			files = append(files, fat.File{Path: "vmlab/authorized_keys", Data: authorizedKeysFile(keys)})
 		}
 		return append(files, fat.File{Path: "user-data", Data: []byte("#cloud-config\n")}), nil
 	}
 	script := linuxGuestScript(v, s, c.linuxProxyScript(""))
 	files = append(files, fat.File{Path: "vmlab/linux-guest.sh", Data: []byte(script)}, fat.File{Path: "vmlab/sshd_config", Data: []byte(sshdSettings + "\n")})
-	if key != "" {
-		files = append(files, fat.File{Path: "vmlab/authorized_keys", Data: []byte(key + "\n")})
+	if managesKeys(v, keys) {
+		files = append(files, fat.File{Path: "vmlab/authorized_keys", Data: authorizedKeysFile(keys)})
 	}
 	aptHTTP := c.Config.GuestProxy != "" && c.Config.GuestProxyAptHTTP
 	if aptHTTP {

@@ -222,10 +222,19 @@ vmlab vm push NAME LOCAL_PATH REMOTE_PATH [-i PRIVATE_KEY] [-r]
 vmlab vm pull NAME REMOTE_PATH LOCAL_PATH [-i PRIVATE_KEY] [-r]
 ```
 
-These commands require `ssh_authorized_key` in the daemon configuration. They
-run `ssh` or `scp` as the unprivileged client and never give the private key to
-the controller. Without `-i`, the key is `VMLAB_IDENTITY`, then `identity` in
+These commands need a key the guest accepts: the public key the VM was created
+with, or one in the host's `ssh_authorized_keys`. They run `ssh` or `scp` as
+the unprivileged client and never give the private key to the controller.
+Without `-i`, the key is `VMLAB_IDENTITY`, then `identity` in
 `~/.config/vmlab/client.toml`.
+
+`vm create` and `run start` send the user's public key: `--public-key`, then
+`VMLAB_PUBLIC_KEY`, then `public_key` in `client.toml`, then the identity's
+`.pub` file. They fail when no key would reach the guest, unless
+`--no-ssh-key` is given; a warning on stderr says no public key was found.
+Each start rewrites the guest's `authorized_keys` with the current keys, so a
+removed key is revoked; a `--no-ssh-key` VM keeps its template's keys while no
+key reaches it.
 
 Use `vm wait NAME --ssh` after a start instead of a polling loop. It succeeds
 when the guest runs a command (on the kernel's kernel release, if it records

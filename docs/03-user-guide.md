@@ -174,7 +174,7 @@ These are the settings you are most likely to change:
 
 | Setting | Installed value | Change it when |
 |---|---|---|
-| `ssh_authorized_key` | unset | Before the first VM: the public key injected into guests (section 4.1). |
+| `ssh_authorized_keys` | unset | You want keys in every guest, such as a team's or an agent's (section 4.1). |
 | `storage_backend` | `"zfs"` | The host has no ZFS pool: use `"file"` (section 4.2). |
 | `zfs_root` | `"zroot/vmlab"` | Your pool or dataset has another name. |
 | `bridge`, `lab_cidr` | `"bridge99"`, `"192.0.2.0/24"` | They clash with the host's networks. |
@@ -205,22 +205,45 @@ to `bhyve` on FreeBSD and `qemu` on Linux:
 `swtpm` defaults to `/usr/local/bin/swtpm` on FreeBSD and `/usr/bin/swtpm` on
 Linux. It must be one of those two paths.
 
-### 4.1 SSH key
+### 4.1 SSH keys
 
-Create a dedicated key rather than reusing a personal login key:
+A guest's root `authorized_keys` holds the keys from two places:
+
+- **The user who created the VM.** `vm create` and `run start` send that
+  user's public key (section 9.1). Each lab user brings their own key.
+- **The host.** `ssh_authorized_keys` in `vmlab.toml` names a file of keys
+  for every guest, such as a team's or an automation account's.
+
+vmlab owns root's `authorized_keys` in the guest. Every start rewrites it with
+the current keys, so a key removed from the host file is revoked when the VM
+next starts. If no key is left, the file is emptied.
+
+`vm create` fails when neither gives a key, since nothing could log in over
+SSH. `--no-ssh-key` creates the VM anyway, for console-only work or a
+template with its own keys. While no key reaches such a VM, vmlab leaves its
+`authorized_keys` as the template has it. Once the host file has keys, they
+replace the template's.
+
+Each user creates a dedicated key rather than reusing a personal login key:
 
 ```text
-ssh-keygen -t ed25519 -f /home/USER/.ssh/vmlab -N ''
+ssh-keygen -t ed25519 -f ~/.ssh/vmlab -N ''
 ```
 
-Add the public-key path to `vmlab.toml`:
+For host keys, write them one per line, as in an `authorized_keys` file:
 
 ```toml
-ssh_authorized_key = "/home/USER/.ssh/vmlab.pub"
+ssh_authorized_keys = "/usr/local/etc/vmlab-authorized-keys"
 ```
 
-The daemon injects only this public key. The client uses the private key
-directly and does not send it through the privileged controller.
+Blank lines and `#` comments are allowed. Each key must be a plain
+`TYPE KEY [COMMENT]` line: `authorized_keys` options such as `command=` or
+`from=` are refused, in the file and from clients. The file is read at each
+start, so a change reaches a guest when it next starts.
+
+Private keys stay with the client and never pass through the daemon. The
+daemon never reads a user's files either: the client reads the user's
+public key and sends the key itself, which the daemon validates.
 
 ### 4.2 Storage on an existing filesystem
 
@@ -614,17 +637,29 @@ vmlab vm destroy test-1
 
 ### 9.1 SSH for normal work
 
-Set the private key once, in the environment or in
-`~/.config/vmlab/client.toml` (or under `XDG_CONFIG_HOME`). `-i` overrides both,
-and the environment overrides the file. The key stays with the client:
-
-```text
-export VMLAB_IDENTITY=$HOME/.ssh/vmlab
-```
+Set your key once in `~/.config/vmlab/client.toml` (or under
+`XDG_CONFIG_HOME`):
 
 ```toml
 identity = "~/.ssh/vmlab"
 ```
+
+The client takes the private key from `-i`, then `VMLAB_IDENTITY`, then
+`identity`. Without one, ssh uses its own default keys.
+
+`vm create` and `run start` send a public key from `--public-key`, then
+`VMLAB_PUBLIC_KEY`, then `public_key` in `client.toml`, then the identity's
+`.pub` file, so setting `identity` usually covers both. Set `public_key`
+only when the public key lives elsewhere:
+
+```toml
+identity = "~/.ssh/vmlab"
+public_key = "~/keys/vmlab.pub"
+```
+
+When the client finds no public key, it warns that the guest gets only the
+host's keys. `vm status --json` shows the key a VM was created with as
+`public_key`.
 
 Wait until the guest accepts commands, then run one:
 
@@ -1182,9 +1217,13 @@ source (Linux) or the `vmlab` rc.d hook enabled (FreeBSD).
 
 ### SSH says permission denied
 
-Confirm the daemon configuration points to the expected public key, restart
-the daemon, and restart the VM so preparation can inject the key and
-key-only root SSH policy. Pass the matching private key with `-i`.
+Check that your private key matches a key the guest has: the VM's
+`public_key` in `vm status NAME --json`, or a key in the host's
+`ssh_authorized_keys`. A VM keeps the public key it was created with, so
+after changing your key, create the VM again. After changing the host file,
+restart the VM so preparation writes the keys and key-only root SSH policy
+again. Pass the matching private key with `-i` or set `identity`
+(section 9.1).
 
 ### The control socket says permission denied
 

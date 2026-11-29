@@ -16,7 +16,7 @@ kernel:bridge
 linux-modules
 passthrough:0000:03:00.0
 qemu-version
-ssh-authorized-key
+ssh-authorized-keys
 sysctl:bridge-nf-call-iptables
 sysctl:ip_forward
 tpm:swtpm

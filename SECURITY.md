@@ -33,8 +33,10 @@ differences are listed in section 5.
 
 - **Single entry point.** `control.sock` is mode 0660, owned by root and the
   lab group. Each connection carries one newline-terminated JSON request of at
-  most 1 MiB. The protocol version must match exactly, and unknown operations
-  and trailing data are rejected.
+  most 1 MiB. The protocol version must match exactly, and unknown operations,
+  unknown fields and trailing data on the line are rejected, so a request
+  from a client of another version is refused rather than partly
+  understood.
 - **No shell.** Every host command runs as a fixed absolute path with an
   argument array through `internal/runner`.
 - **Input validation.**
@@ -48,6 +50,15 @@ differences are listed in section 5.
   - Passthrough devices: must be in `allowed_passthrough`, using bhyve `B/S/F`
     or Linux `DDDD:BB:SS.F` syntax for the host's hypervisor.
   - GDB ports: unprivileged, bound to `127.0.0.1`, and unique across VMs.
+  - SSH public keys from clients: the key text, never a path. One line of a
+    known type (`ssh-ed25519`, `ssh-rsa`, ECDSA or security-key types)
+    whose data names the same type, an optional comment of printable UTF-8
+    (no C0 or C1 controls and no bidi or other format characters), at most
+    8 KiB, and no `authorized_keys` options, so a lab user can't add
+    `command=`, `from=` or `environment=` to a guest. The host's
+    `ssh_authorized_keys` file is held to the same rule. The daemon never
+    opens a key path a lab user names, so it can't be made to copy a
+    root-only file into a guest the user can read.
 - **Confined imports.**
   - Templates, kernel build trees and module directories, and analysis
     modules are read only from
@@ -155,6 +166,18 @@ kernel's module tree into an ext2/3/4 root with e2fsprogs, as above.
   `bridge-nf-call-iptables` is on, but changes neither.
 - `vm ssh`, `vm push` and `vm pull` disable host-key checking for disposable
   guests. Use them only on the private lab network.
+- They also override the user's `~/.ssh/config` wherever it could reach back
+  from a hostile guest: no agent or X11 forwarding, no port forwards, no
+  shared master connection, no proxy, and no local or remote command.
+- A guest authorizes the host's `ssh_authorized_keys` and the key of the
+  user who created it. Each start rewrites root's `authorized_keys`, so a
+  removed key is revoked at the next start. A VM created with `--no-ssh-key`
+  keeps its template's keys while no key reaches it.
+  "Creator" means whichever key the client sent: the daemon doesn't check who
+  is connecting, and every lab user can see each VM's key and its comment in
+  `vm status --json`. Other lab users can't SSH in with their own keys, but
+  this is not isolation: any lab user can still use its console, stop it or
+  destroy it (see "What lab users can do").
 
 ### Passthrough
 

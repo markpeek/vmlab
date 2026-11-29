@@ -15,6 +15,7 @@ import (
 	"vmlab/internal/model"
 	"vmlab/internal/protocol"
 	"vmlab/internal/runner"
+	"vmlab/internal/sshkey"
 	"vmlab/internal/stats"
 	"vmlab/internal/store"
 
@@ -120,8 +121,11 @@ func (c *Controller) dispatch(r protocol.Request) (any, string, error) {
 		checks := c.doctor()
 		message := "host is ready"
 		for _, v := range checks {
-			if !v.OK {
+			switch {
+			case !v.OK:
 				message = "host has failed checks"
+			case v.Warn && message == "host is ready":
+				message = "host is ready, with warnings"
 			}
 		}
 		capabilities := c.capabilities()
@@ -215,7 +219,7 @@ func (c *Controller) dispatch(r protocol.Request) (any, string, error) {
 		v, e := c.resetTPM(r.Name, r.Confirm)
 		return v, "TPM reset to its manufactured state", e
 	case "run_start":
-		r = protocol.Request{Name: r.Name, Template: r.Template, Kernel: r.Kernel, Build: r.Build, ModuleDirs: r.ModuleDirs, Kind: r.Kind, KernelArgs: r.KernelArgs, DumpMethod: r.DumpMethod, GuestDebug: r.GuestDebug, TPM: r.TPM, Disposable: true}
+		r = protocol.Request{Name: r.Name, Template: r.Template, Kernel: r.Kernel, Build: r.Build, ModuleDirs: r.ModuleDirs, Kind: r.Kind, KernelArgs: r.KernelArgs, DumpMethod: r.DumpMethod, GuestDebug: r.GuestDebug, TPM: r.TPM, PublicKey: r.PublicKey, NoSSHKey: r.NoSSHKey, Disposable: true}
 		if _, e := c.create(r); e != nil {
 			return nil, "", e
 		}
@@ -382,13 +386,11 @@ func (c *Controller) doctor() []protocol.DoctorCheck {
 	}
 	checks = append(checks, binaryChecks(c.helper(supervisorProgram), c.helper(consoleProgram))...)
 	checks = append(checks, optionalBinary("analyzer:kgdb", c.Config.KGDB), optionalBinary("analyzer:crash", c.Config.Crash))
-	for name, p := range map[string]string{"firmware": c.Config.Firmware, "ssh-authorized-key": c.Config.SSHAuthorizedKey} {
-		if p == "" {
-			continue
-		}
-		s, e := os.Stat(p)
-		checks = append(checks, protocol.DoctorCheck{Name: name, OK: e == nil && s.Mode().IsRegular(), Detail: p})
+	if c.Config.Firmware != "" {
+		s, e := os.Stat(c.Config.Firmware)
+		checks = append(checks, protocol.DoctorCheck{Name: "firmware", OK: e == nil && s.Mode().IsRegular(), Detail: c.Config.Firmware})
 	}
+	checks = append(checks, c.sshKeysCheck())
 	checks = append(checks, c.tpmCheck(), c.kernelStoreCheck())
 	if c.Config.Hypervisor == config.QEMU || c.Config.AllowEmulation {
 		checks = append(checks, c.linuxModulesCheck())
@@ -470,6 +472,10 @@ func (c *Controller) create(r protocol.Request) (v model.VM, err error) {
 	if e := c.validateDevices(r.Passthrough, r.Share9P, r.GDBPort); e != nil {
 		return v, e
 	}
+	publicKey, e := c.checkSSHKeys(r)
+	if e != nil {
+		return v, e
+	}
 	mem := c.Config.DefaultMemory
 	if r.Memory != nil {
 		mem = *r.Memory
@@ -542,7 +548,7 @@ func (c *Controller) create(r protocol.Request) (v model.VM, err error) {
 		}
 	}()
 	v = model.VM{Record: model.NewRecord(), Name: r.Name, Template: r.Template, Kernel: pending.Kernel, Build: pending.Build, Generation: pending.Generation, StorageBackend: v.StorageBackend, Dataset: v.Dataset, Disk: v.Disk, DumpDataset: v.DumpDataset, DumpDevice: v.DumpDevice, Memory: mem, CPUs: cpus, ConsoleUnit: unit, Tap: fmt.Sprintf("tap%d", tap), Address: address, Disposable: r.Disposable, Passthrough: append([]string{}, r.Passthrough...), Share9P: r.Share9P, GDBPort: r.GDBPort, Phase: model.Created, CreatedAt: c.now(),
-		GuestOSName: guest.os, HypervisorName: guest.hypervisor, ProvisionMode: guest.provisioning, MAC: macFor(tap), KernelArgs: r.KernelArgs, DumpMethod: guest.dumpMethod, RootDevice: t.RootDevice, GuestDebug: r.GuestDebug, TPM: tpm, Emulated: guest.emulated}
+		GuestOSName: guest.os, HypervisorName: guest.hypervisor, ProvisionMode: guest.provisioning, MAC: macFor(tap), KernelArgs: r.KernelArgs, DumpMethod: guest.dumpMethod, RootDevice: t.RootDevice, GuestDebug: r.GuestDebug, TPM: tpm, Emulated: guest.emulated, PublicKey: publicKey, NoSSHKey: r.NoSSHKey}
 	if guest.arch != model.AMD64 {
 		v.ArchName = guest.arch
 	}
@@ -555,6 +561,50 @@ func (c *Controller) create(r protocol.Request) (v model.VM, err error) {
 		}
 	}
 	return v, c.save(v)
+}
+
+// checkSSHKeys validates the creating user's public key and refuses a VM no
+// SSH key would reach, unless the request accepts that. It returns the key's
+// authorized_keys line.
+func (c *Controller) checkSSHKeys(r protocol.Request) (string, error) {
+	line := ""
+	if r.PublicKey != "" {
+		k, e := sshkey.Parse(r.PublicKey)
+		if e != nil {
+			return "", e
+		}
+		line = k.String()
+	}
+	keys, e := c.authorizedKeys(model.VM{Name: r.Name, PublicKey: line})
+	if e != nil {
+		return "", e
+	}
+	if len(keys) == 0 && !r.NoSSHKey {
+		return "", fmt.Errorf("no SSH key would reach the guest, so SSH can't log in: set identity or public_key in the client's vmlab/client.toml, or ssh_authorized_keys in vmlab.toml; --no-ssh-key creates the VM anyway")
+	}
+	return line, nil
+}
+
+// sshKeysCheck reports the host's ssh_authorized_keys. Without it a guest
+// gets only its creator's key, so it warns rather than fails.
+func (c *Controller) sshKeysCheck() protocol.DoctorCheck {
+	check := protocol.DoctorCheck{Name: "ssh-authorized-keys", OK: true}
+	if c.Config.SSHAuthorizedKeys == "" {
+		check.Warn = true
+		check.Detail = "ssh_authorized_keys is unset: guests get only their creator's public key, and vm create fails without one"
+		return check
+	}
+	keys, e := c.hostKeys()
+	switch {
+	case e != nil:
+		check.OK, check.Detail = false, e.Error()
+	case len(keys) == 0:
+		check.Warn = true
+		check.Detail = c.Config.SSHAuthorizedKeys + " has no keys"
+	default:
+		check.Detail = fmt.Sprintf("%s: %d key(s)", c.Config.SSHAuthorizedKeys, len(keys))
+	}
+	return check
 }
 
 func (c *Controller) helper(program string) string {

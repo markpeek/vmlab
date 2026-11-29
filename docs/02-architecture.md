@@ -80,9 +80,13 @@ group cannot issue QMP commands or bypass the console broker.
 
 ### 2.4 Client credential boundary
 
-The daemon reads and injects an SSH public key. The corresponding private key
-is used only by the unprivileged `vmlab` client when it starts `ssh` or
-`scp`. Private key material never crosses the controller socket.
+The daemon injects SSH public keys: the host's `ssh_authorized_keys` file and
+the creating user's key, which `vm create` sends as key text and the VM record
+keeps. The client reads that key from the user's files; the daemon validates
+the line (a known key type, no `authorized_keys` options) and never opens a
+path a lab user names. The private key is used only by the unprivileged
+`vmlab` client when it starts `ssh` or `scp`. Private key material never
+crosses the controller socket.
 
 ## 3. Components
 

@@ -38,11 +38,11 @@ func qemuController(t *testing.T, backend string) (string, *runner.Real, *Contro
 	cfg.DryRun = true
 	cfg.Firmware = filepath.Join(dir, "OVMF_CODE.fd")
 	cfg.FirmwareVars = filepath.Join(dir, "OVMF_VARS.fd")
-	cfg.SSHAuthorizedKey = filepath.Join(dir, "key.pub")
+	cfg.SSHAuthorizedKeys = filepath.Join(dir, "key.pub")
 	cfg.AllowedImportRoots = []string{dir}
 	writeTest(t, cfg.Firmware, "code")
 	writeTest(t, cfg.FirmwareVars, "vars")
-	writeTest(t, cfg.SSHAuthorizedKey, "ssh-ed25519 AAAAC3Nza lab@test\n")
+	writeTest(t, cfg.SSHAuthorizedKeys, testPublicKey+"\n")
 	r := &runner.Real{DryRun: true}
 	c, e := New(cfg, r)
 	if e != nil {
@@ -253,7 +253,7 @@ func TestLinuxSeedAndPayload(t *testing.T) {
 	if strings.Contains(user, "ssh_authorized_keys") || strings.Contains(user, "write_files") {
 		t.Fatal("user-data still has per-instance SSH writes", user)
 	}
-	if readFAT(t, v.Seed, "vmlab/authorized_keys") != "ssh-ed25519 AAAAC3Nza lab@test\n" || readFAT(t, v.Seed, "vmlab/sshd_config") != sshdSettings+"\n" {
+	if readFAT(t, v.Seed, "vmlab/authorized_keys") != testPublicKey+"\n" || readFAT(t, v.Seed, "vmlab/sshd_config") != sshdSettings+"\n" {
 		t.Fatal("seed SSH files")
 	}
 	script := readFAT(t, v.Seed, "vmlab/linux-guest.sh")

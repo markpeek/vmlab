@@ -56,18 +56,18 @@ sudo install -d -o root -g vmlab -m 2770 /var/tmp/vmlab-imports
 This installs the binaries, the rc script and `/usr/local/etc/vmlab.toml`.
 `/var/tmp/vmlab-imports` is where you put disk images to import.
 
-**4. Configure.** Create an SSH key for the lab VMs:
+**4. Configure.** Create an SSH key for the lab VMs and tell the client to
+use it. `vm create` puts its `.pub` file in each guest you create:
 
 ```sh
 ssh-keygen -t ed25519 -f ~/.ssh/vmlab -N ''
+mkdir -p ~/.config/vmlab
+echo 'identity = "~/.ssh/vmlab"' > ~/.config/vmlab/client.toml
 ```
 
-Then edit `/usr/local/etc/vmlab.toml`:
+Without a ZFS pool, edit `/usr/local/etc/vmlab.toml`:
 
 ```toml
-ssh_authorized_key = "/home/YOU/.ssh/vmlab.pub"
-
-# Without a ZFS pool:
 storage_backend = "file"
 ```
 
@@ -86,7 +86,8 @@ vmlab host doctor
 ```
 
 Every `host doctor` check should pass. A missing analyzer is reported but
-isn't a failure.
+isn't a failure, and `ssh-authorized-keys` warns until the host has keys of
+its own (section 4.1 of the user guide); your client's key is enough.
 
 **6. Boot a VM.** Download a FreeBSD amd64 UFS raw image (for example
 `FreeBSD-15.1-RELEASE-amd64-ufs.raw` from download.freebsd.org), unpack it
@@ -99,7 +100,6 @@ make -C /usr/src -j$(sysctl -n hw.ncpu) buildkernel KERNCONF=GENERIC
 Then:
 
 ```sh
-export VMLAB_IDENTITY=~/.ssh/vmlab
 vmlab template import freebsd-15 /var/tmp/vmlab-imports/FreeBSD-15.1-RELEASE-amd64-ufs.raw
 vmlab vm create dev --template freebsd-15 --disposable \
     --build /usr/obj/usr/src/amd64.amd64/sys/GENERIC
@@ -143,17 +143,19 @@ sudo install -d -o root -g vmlab -m 2770 /var/tmp/vmlab-imports
 This installs the binaries, a systemd unit and `/usr/local/etc/vmlab.toml`.
 `/var/tmp/vmlab-imports` is where you put disk images to import.
 
-**4. Configure.** Create an SSH key for the lab VMs:
+**4. Configure.** Create an SSH key for the lab VMs and tell the client to
+use it. `vm create` puts its `.pub` file in each guest you create:
 
 ```sh
 ssh-keygen -t ed25519 -f ~/.ssh/vmlab -N ''
+mkdir -p ~/.config/vmlab
+echo 'identity = "~/.ssh/vmlab"' > ~/.config/vmlab/client.toml
 ```
 
 Then edit `/usr/local/etc/vmlab.toml`. Most Linux hosts have no ZFS pool,
 so use file storage:
 
 ```toml
-ssh_authorized_key = "/home/YOU/.ssh/vmlab.pub"
 storage_backend = "file"
 ```
 
@@ -171,7 +173,8 @@ vmlab host doctor
 ```
 
 Every `host doctor` check should pass. A missing analyzer is reported but
-isn't a failure.
+isn't a failure, and `ssh-authorized-keys` warns until the host has keys of
+its own (section 4.1 of the user guide); your client's key is enough.
 
 **6. Boot a VM.** Download a Debian "generic cloud" image
 (`debian-13-generic-amd64.raw` from cloud.debian.org) into
@@ -189,7 +192,6 @@ make modules_install INSTALL_MOD_PATH="$PWD"
 Then:
 
 ```sh
-export VMLAB_IDENTITY=~/.ssh/vmlab
 vmlab template import debian-13 /var/tmp/vmlab-imports/debian-13-generic-amd64.raw \
     --guest-os linux --root-device /dev/vda1
 vmlab vm create dev --template debian-13 --disposable --build ~/src/linux

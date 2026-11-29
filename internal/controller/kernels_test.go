@@ -338,6 +338,7 @@ func TestOutOfTreeModules(t *testing.T) {
 			t.Fatal(e)
 		}
 	}
+	writeTest(t, filepath.Join(root, "etc/ssh/sshd_config"), "")
 	writeTest(t, filepath.Join(root, "boot/modules/theirs.ko"), "theirs")
 	if e = c.configureGuest(v, k, root); e != nil {
 		t.Fatal(e)

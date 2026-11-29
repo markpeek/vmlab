@@ -24,6 +24,17 @@ var sshOptions = []string{"ConnectTimeout", "ConnectionAttempts", "LogLevel", "S
 
 var sshValueRE = regexp.MustCompile(`^[A-Za-z0-9]{1,16}$`)
 
+// guestIsolation keeps a guest, which may be hostile, from reaching the
+// user's machine through settings in ~/.ssh/config: no agent or X11
+// forwarding, no port forwards, no shared master connection, no proxy and
+// no local or remote commands from the config. Command-line options take
+// precedence over the config file.
+var guestIsolation = []string{
+	"ForwardAgent=no", "ForwardX11=no", "ClearAllForwardings=yes",
+	"ControlMaster=no", "ControlPath=none", "ProxyCommand=none", "ProxyJump=none",
+	"PermitLocalCommand=no", "RemoteCommand=none",
+}
+
 func validateSSHOption(option string) error {
 	key, value, ok := strings.Cut(option, "=")
 	if !ok || !slices.Contains(sshOptions, key) {
@@ -44,6 +55,9 @@ func RemoteArgs(verb string, vm model.VM, remote Remote, operands []string) (str
 		return "", nil, fmt.Errorf("invalid VM address")
 	}
 	args := []string{"-o", "BatchMode=yes", "-o", "StrictHostKeyChecking=no", "-o", "UserKnownHostsFile=/dev/null"}
+	for _, option := range guestIsolation {
+		args = append(args, "-o", option)
+	}
 	// ssh uses the first value it sees for an option.
 	for _, option := range remote.Options {
 		if e := validateSSHOption(option); e != nil {

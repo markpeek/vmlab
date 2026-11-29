@@ -14,6 +14,7 @@ import (
 	"vmlab/internal/config"
 	"vmlab/internal/model"
 	"vmlab/internal/protocol"
+	"vmlab/internal/sshkey"
 )
 
 const sshdSettings = "PermitRootLogin prohibit-password\nPubkeyAuthentication yes"
@@ -24,18 +25,55 @@ func (c *Controller) freebsdRCConf(v model.VM) string {
 	return fmt.Sprintf("hostname=\"%s\"\nifconfig_vtnet0=\"inet %s/%s\"\nsshd_enable=\"YES\"\ndumpdev=\"/dev/vtbd1\"", v.Name, v.Address, prefix)
 }
 
-// authorizedKey reads the configured public key, refusing anything that is
-// not exactly one public key line.
-func (c *Controller) authorizedKey() (string, error) {
-	b, e := os.ReadFile(c.Config.SSHAuthorizedKey)
+// hostKeys reads the administrator's ssh_authorized_keys file, if one is
+// configured.
+func (c *Controller) hostKeys() ([]sshkey.Key, error) {
+	if c.Config.SSHAuthorizedKeys == "" {
+		return nil, nil
+	}
+	b, e := os.ReadFile(c.Config.SSHAuthorizedKeys)
 	if e != nil {
-		return "", e
+		return nil, e
 	}
-	key := strings.TrimSpace(string(b))
-	if key == "" || strings.ContainsAny(key, "\x00\r\n") || strings.Contains(string(b), "PRIVATE KEY") {
-		return "", fmt.Errorf("ssh_authorized_key must contain exactly one public key")
+	keys, e := sshkey.ParseFile(b)
+	if e != nil {
+		return nil, fmt.Errorf("ssh_authorized_keys %s: %w", c.Config.SSHAuthorizedKeys, e)
 	}
-	return key, nil
+	return keys, nil
+}
+
+// authorizedKeys are the guest's authorized_keys lines: the host's keys, then
+// the key of the user who created the VM. The host file is read each time,
+// so a changed file reaches guests at their next start.
+func (c *Controller) authorizedKeys(v model.VM) ([]string, error) {
+	keys, e := c.hostKeys()
+	if e != nil {
+		return nil, e
+	}
+	user := []sshkey.Key{}
+	if v.PublicKey != "" {
+		k, e := sshkey.Parse(v.PublicKey)
+		if e != nil {
+			return nil, fmt.Errorf("VM %s public key: %w", v.Name, e)
+		}
+		user = append(user, k)
+	}
+	return sshkey.Merge(keys, user), nil
+}
+
+// managesKeys reports whether vmlab writes the guest's authorized_keys: always,
+// even with no keys, which revokes the ones it wrote before, unless the VM
+// was created with --no-ssh-key and no key reaches it.
+func managesKeys(v model.VM, keys []string) bool {
+	return len(keys) > 0 || !v.NoSSHKey
+}
+
+// authorizedKeysFile is the guest's authorized_keys contents.
+func authorizedKeysFile(keys []string) []byte {
+	if len(keys) == 0 {
+		return []byte{}
+	}
+	return []byte(strings.Join(keys, "\n") + "\n")
 }
 
 // guest holds the guest decisions made when a VM is created.
@@ -278,7 +316,12 @@ func (c *Controller) configureGuest(v model.VM, kern model.Kernel, path string) 
 	// The managed sshd block carries the proxy variables as well as the key
 	// policy, so it is rewritten whenever either is configured or an earlier
 	// start wrote one.
-	if c.Config.SSHAuthorizedKey != "" || c.Config.GuestProxy != "" || strings.Contains(sshdConfig, managedStart) {
+	keys, e := c.authorizedKeys(v)
+	if e != nil {
+		return e
+	}
+	manage := managesKeys(v, keys)
+	if manage || c.Config.GuestProxy != "" || strings.Contains(sshdConfig, managedStart) {
 		if _, e = root.Stat("etc/ssh/sshd_config"); e != nil {
 			return fmt.Errorf("guest has no etc/ssh/sshd_config: %w", e)
 		}
@@ -286,18 +329,14 @@ func (c *Controller) configureGuest(v model.VM, kern model.Kernel, path string) 
 			return e
 		}
 	}
-	if c.Config.SSHAuthorizedKey != "" {
-		key, e := c.authorizedKey()
-		if e != nil {
-			return e
-		}
+	if manage {
 		if e = root.MkdirAll("root/.ssh", 0700); e != nil {
 			return e
 		}
 		if e = root.Chmod("root/.ssh", 0700); e != nil {
 			return e
 		}
-		if e = root.WriteFile("root/.ssh/authorized_keys", []byte(key+"\n"), 0600); e != nil {
+		if e = root.WriteFile("root/.ssh/authorized_keys", authorizedKeysFile(keys), 0600); e != nil {
 			return e
 		}
 		if e = root.Chmod("root/.ssh/authorized_keys", 0600); e != nil {

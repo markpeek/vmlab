@@ -130,7 +130,7 @@ func TestNativeLab(t *testing.T) {
 	cfg.HelperRoot = helperRoot
 	cfg.Bridge = "bridge98"
 	cfg.LabCIDR = "192.0.3.0/24"
-	cfg.SSHAuthorizedKey = pub
+	cfg.SSHAuthorizedKeys = pub
 	cfg.AllowedImportRoots = []string{filepath.Dir(image), symbols}
 	b, e := toml.Marshal(cfg)
 	if e != nil {

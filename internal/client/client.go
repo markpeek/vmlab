@@ -77,7 +77,7 @@ func Command() *cobra.Command {
 	groups["vm"].AddCommand(groups["vm generation"])
 	add := func(group, use, operation string, n int) *cobra.Command {
 		r := protocol.Request{Version: protocol.Version, Operation: operation}
-		var size, memory string
+		var size, memory, publicKey string
 		var cpus, gdb uint16
 		var generation uint32
 		cmd := &cobra.Command{Use: use, Args: cobra.ExactArgs(n)}
@@ -102,6 +102,15 @@ func Command() *cobra.Command {
 			}
 			if cmd.Flags().Changed("generation") {
 				r.Generation = &generation
+			}
+			if (operation == "vm_create" || operation == "run_start") && !r.NoSSHKey {
+				key, _, e := resolvePublicKey(publicKey)
+				if e != nil {
+					return e
+				}
+				if r.PublicKey = key; key == "" {
+					_, _ = fmt.Fprintf(cmd.ErrOrStderr(), "vmlab: warning: no SSH public key found, so the guest gets only the host's ssh_authorized_keys; set identity or public_key in vmlab/client.toml, %s, or --public-key\n", PublicKeyVariable)
+				}
 			}
 			if operation == "vm_generation_pin" {
 				n, e := strconv.ParseUint(args[1], 10, 32)
@@ -157,6 +166,9 @@ func Command() *cobra.Command {
 			f.StringVar(&r.DumpMethod, "dump-method", "", "Crash capture: dump-disk, guest-memory or kdump (default for the guest and host)")
 			f.StringVar(&r.TPM, "tpm", "", "TPM 2.0 device: swtpm (a software TPM per VM) or none (default: the template's)")
 			f.BoolVar(&r.GuestDebug, "guest-debug", false, "Also install the kernel's .debug files in the guest's /boot/kernel (FreeBSD), for debugging inside the guest")
+			f.StringVar(&publicKey, "public-key", "", "SSH public key file to authorize in the guest (default: "+PublicKeyVariable+", then public_key in vmlab/client.toml, then the identity's .pub file)")
+			f.BoolVar(&r.NoSSHKey, "no-ssh-key", false, "Send no public key, create the VM even if no SSH key reaches the guest, and then leave the guest's authorized_keys as the template has it")
+			cmd.MarkFlagsMutuallyExclusive("public-key", "no-ssh-key")
 			if operation == "vm_create" {
 				f.StringVar(&memory, "memory", "", "Guest memory")
 				f.Uint16Var(&cpus, "cpus", 0, "vCPU count")
@@ -353,7 +365,9 @@ func render(w io.Writer, jsonOutput bool, operation string, r protocol.Response)
 		}
 		for _, c := range checks {
 			status := "FAIL"
-			if c.OK {
+			if c.OK && c.Warn {
+				status = "WARN"
+			} else if c.OK {
 				status = "PASS"
 			}
 			if _, e := fmt.Fprintf(w, "%-48s %-6s %s\n", c.Name, status, c.Detail); e != nil {

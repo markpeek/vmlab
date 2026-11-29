@@ -9,7 +9,7 @@ import (
 )
 
 // Version 2 adds guest operating systems, Linux boot settings and dump methods.
-const Version = 2
+const Version = 3
 const MaxRequest = 1024 * 1024
 
 type Request struct {
@@ -53,6 +53,12 @@ type Request struct {
 	Repair bool `json:"repair,omitempty"`
 	// Arch is an imported template's architecture; empty means amd64.
 	Arch string `json:"arch,omitempty"`
+	// PublicKey is the creating user's SSH public key line, added to the
+	// guest's authorized_keys beside ssh_authorized_keys. The client reads
+	// it; the daemon only validates the line.
+	PublicKey string `json:"public_key,omitempty"`
+	// NoSSHKey creates a VM even when no SSH key would reach the guest.
+	NoSSHKey bool `json:"no_ssh_key,omitempty"`
 }
 
 var Operations = []string{"host_init", "host_doctor", "template_import", "template_list", "template_remove", "kernel_register", "kernel_list", "kernel_remove", "vm_create", "vm_list", "vm_set_kernel", "vm_build", "vm_generations", "vm_generation_pin", "vm_start", "vm_status", "vm_stats", "vm_stop", "vm_reset", "vm_destroy", "vm_console", "vm_logs", "vm_tpm_reset", "run_start", "run_status", "run_collect", "run_analyze", "run_export", "run_clean"}
@@ -68,9 +74,20 @@ func (r Request) Validate() error {
 	}
 	return fmt.Errorf("unknown operation %q", r.Operation)
 }
+
+// Decode reads one request. The version is checked before the fields, so a
+// client of another version gets a version error, not an unknown field.
+// Unknown fields are refused, so a request is never half understood.
 func Decode(b []byte) (Request, error) {
 	var r Request
+	var version struct {
+		Version int `json:"version"`
+	}
+	if e := json.Unmarshal(b, &version); e == nil && version.Version != Version {
+		return r, fmt.Errorf("unsupported protocol version %d; require %d", version.Version, Version)
+	}
 	d := json.NewDecoder(bytes.NewReader(b))
+	d.DisallowUnknownFields()
 	if e := d.Decode(&r); e != nil {
 		return r, e
 	}
@@ -105,6 +122,8 @@ type DoctorCheck struct {
 	Name   string `json:"name"`
 	OK     bool   `json:"ok"`
 	Detail string `json:"detail"`
+	// Warn marks a passing check that needs attention.
+	Warn bool `json:"warn,omitempty"`
 }
 
 // Capabilities describes what this host supports, so clients and agents can

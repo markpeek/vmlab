@@ -225,6 +225,13 @@ type VM struct {
 	// set when the VM runs without hardware virtualization.
 	ArchName string `json:"arch,omitempty"`
 	Emulated bool   `json:"emulated,omitempty"`
+	// PublicKey is the SSH public key of the user who created the VM, which
+	// every start writes to the guest with the host's ssh_authorized_keys.
+	PublicKey string `json:"public_key,omitempty"`
+	// NoSSHKey, from vm create --no-ssh-key, leaves the guest's
+	// authorized_keys alone while no key reaches it. Otherwise vmlab owns the
+	// file and every start rewrites it, so a removed key is revoked.
+	NoSSHKey bool `json:"no_ssh_key,omitempty"`
 }
 
 // TPM types. A swtpm TPM is a software TPM process per VM run.

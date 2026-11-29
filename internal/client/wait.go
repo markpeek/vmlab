@@ -84,7 +84,7 @@ func (w waiter) wait(ctx context.Context, ssh bool, timeout time.Duration) (prot
 				} else if deniedSince.IsZero() {
 					deniedSince = w.now()
 				} else if w.now().Sub(deniedSince) >= denialLimit {
-					return response, fmt.Errorf("the guest keeps refusing the SSH key: %w; check -i, %s or client.toml", last, IdentityVariable)
+					return response, fmt.Errorf("the guest keeps refusing the SSH key: %w; check -i, %s or client.toml, and that the VM was created with the matching public key (vm status shows it)", last, IdentityVariable)
 				}
 			}
 		}

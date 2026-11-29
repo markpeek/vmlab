@@ -66,10 +66,7 @@ func TestNativeFileStorage(t *testing.T) {
 				return err
 			}
 		}
-		var writeErr error
-		for _, name := range []string{"etc", "boot"} {
-			writeErr = errors.Join(writeErr, os.MkdirAll(filepath.Join(fixtureMount, name), 0755))
-		}
+		writeErr := makeGuestRoot(fixtureMount)
 		_, unmountErr := c.run("/sbin/umount", fixtureMount)
 		return errors.Join(writeErr, unmountErr)
 	})

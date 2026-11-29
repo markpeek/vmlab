@@ -51,7 +51,7 @@ passthrough constraints independently of the model.
 ### 3.3 Lab administrator
 
 An administrator configures the hypervisor, storage backend and root, trusted
-group, import roots, SSH public key, private network, firmware, analyzers,
+group, import roots, host SSH public keys, private network, firmware, analyzers,
 kernel retention, and optional PCI passthrough allowlist, software TPM, guest
 package proxy and arm64 emulation.
 The administrator can audit durable VM, template, kernel, and artifact state.
@@ -181,8 +181,12 @@ SSH must be the normal guest-control channel. The client must support:
 - Copying local files or directories into the guest.
 - Copying guest files or directories to the host.
 
-The root daemon must inject only a configured public key. The private key must
-remain with the unprivileged client. Root SSH access must be key-only.
+The root daemon must inject only public keys: the host's configured keys and
+the key of the user who created the VM, which that user's client sends. It
+must refuse `authorized_keys` options in either, and refuse to create a VM no
+key would reach unless the request accepts that. The private key must remain
+with the unprivileged client, and the daemon must not read a path a lab user
+names to find a key. Root SSH access must be key-only.
 
 Serial must be the out-of-band channel. A single broker must exclusively own
 the host side of each nmdm pair or QEMU serial socket, log all guest output

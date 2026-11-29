@@ -18,8 +18,8 @@ open with a unique build ID.
   vmlab kernel register linux-debug "$PWD" --guest-os linux --kind build
   ```
 
-- `ssh_authorized_key` configured in `vmlab.toml`, and the matching private
-  key in `IDENTITY`.
+- An SSH key the guest accepts: the private key in `IDENTITY`, with its
+  `.pub` file beside it (or a matching key in `ssh_authorized_keys`).
 - `STAGE_ROOT` inside `allowed_import_roots`, writable by lab users.
 
 ## Deploy, test, recover

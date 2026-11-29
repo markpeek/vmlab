@@ -26,6 +26,16 @@ func TestRemoteArguments(t *testing.T) {
 			t.Fatal(p, args, e)
 		}
 	}
+	// Nothing in the user's ssh config can forward their agent, ports or
+	// connections to a guest.
+	for _, verb := range []string{"ssh", "push"} {
+		_, args, _ = RemoteArgs(verb, vm, Remote{}, []string{"a", "b"})
+		for _, want := range []string{"ForwardAgent=no", "ClearAllForwardings=yes", "ControlMaster=no", "ProxyJump=none"} {
+			if i := slices.Index(args, want); i < 1 || args[i-1] != "-o" || i > slices.Index(args, "--") {
+				t.Fatal(verb, want, args)
+			}
+		}
+	}
 	vm.Address = "-oProxyCommand=bad"
 	if _, _, e = RemoteArgs("ssh", vm, Remote{}, nil); e == nil {
 		t.Fatal("accepted invalid address")
@@ -37,6 +47,18 @@ func TestCLIMapsEveryOperation(t *testing.T) {
 		t.Fatal(e)
 	}
 	defer func() { _ = os.RemoveAll(dir) }()
+	// vm create sends the identity's public key; nothing comes from the
+	// user's own settings.
+	t.Setenv("HOME", dir)
+	t.Setenv("XDG_CONFIG_HOME", filepath.Join(dir, "config"))
+	t.Setenv(PublicKeyVariable, "")
+	identity := filepath.Join(dir, "id")
+	t.Setenv(IdentityVariable, identity)
+	for p, body := range map[string]string{identity: "private", identity + ".pub": testPublicKey + "\n"} {
+		if e = os.WriteFile(p, []byte(body), 0600); e != nil {
+			t.Fatal(e)
+		}
+	}
 	socket := filepath.Join(dir, "s")
 	l, e := net.Listen("unix", socket)
 	if e != nil {
@@ -72,8 +94,10 @@ func TestCLIMapsEveryOperation(t *testing.T) {
 			switch op {
 			case "template_import", "kernel_register":
 				args = append(args, "/input")
-			case "vm_create", "run_start":
+			case "vm_create":
 				args = append(args, "--template", "base", "--kernel", "debug")
+			case "run_start":
+				args = append(args, "--template", "base", "--kernel", "debug", "--no-ssh-key")
 			case "vm_set_kernel":
 				args = append(args, "--build", "/obj")
 			case "vm_generation_pin":
@@ -81,14 +105,18 @@ func TestCLIMapsEveryOperation(t *testing.T) {
 			}
 			cmd := Command()
 			cmd.SetArgs(args)
-			var out bytes.Buffer
+			var out, stderr bytes.Buffer
 			cmd.SetOut(&out)
+			cmd.SetErr(&stderr)
 			if e = cmd.ExecuteContext(context.Background()); e != nil {
 				t.Fatal(args, e)
 			}
 			r := <-seen
-			if r.Operation != op || r.Version != protocol.Version {
-				t.Fatal(r)
+			if r.Operation != op || r.Version != protocol.Version || stderr.Len() != 0 {
+				t.Fatal(r, stderr.String())
+			}
+			if op == "vm_create" && (r.PublicKey != testPublicKey || r.NoSSHKey) || op == "run_start" && (r.PublicKey != "" || !r.NoSSHKey) {
+				t.Fatal(op, r.PublicKey, r.NoSSHKey)
 			}
 		})
 	}
@@ -155,3 +183,6 @@ func TestKernelTables(t *testing.T) {
 		t.Fatal(out.String(), e)
 	}
 }
+
+// testPublicKey is a throwaway ed25519 key with no private half kept.
+const testPublicKey = "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIFshvXtKYM7jaPWBGNZKrlCdPfCobBOIt9+VhWyGtnTZ lab@test"

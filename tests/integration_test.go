@@ -128,6 +128,8 @@ func testDaemonCLIAndSupervisor(t *testing.T, hypervisor, backend string) {
 	cli := func(want int, args ...string) []byte {
 		t.Helper()
 		cmd := exec.CommandContext(ctx, filepath.Join(bin, "vmlab"), append([]string{"--socket", cfg.SocketPath}, args...)...)
+		// The client reads keys from its own settings, never the user's.
+		cmd.Env = append(os.Environ(), "HOME="+dir, "XDG_CONFIG_HOME="+filepath.Join(dir, "config"), "VMLAB_IDENTITY=", "VMLAB_PUBLIC_KEY=")
 		b, e := cmd.CombinedOutput()
 		code := 0
 		if e != nil {
@@ -159,9 +161,20 @@ func testDaemonCLIAndSupervisor(t *testing.T, hypervisor, backend string) {
 	write(filepath.Join(dir, "symbols/kernel.debug"), []byte("debug"))
 	cli(0, "template", "import", "base", filepath.Join(dir, "base.raw"))
 	cli(0, "kernel", "register", "debug", filepath.Join(dir, "symbols"), "--kind", "bundle")
+	// With no host keys, vm create needs the user's key.
+	b = cli(2, "vm", "create", "case", "--template", "base", "--kernel", "debug", "--disposable", "--share-9p")
+	if !bytes.Contains(b, []byte("warning: no SSH public key found")) || !bytes.Contains(b, []byte("no SSH key would reach the guest")) {
+		t.Fatalf("%s", b)
+	}
+	identity := filepath.Join(dir, "keys/vmlab")
+	write(identity, []byte("private"))
+	write(identity+".pub", []byte(testPublicKey+"\n"))
+	write(filepath.Join(dir, "config/vmlab/client.toml"), []byte(`identity = "`+identity+`"`+"\n"))
 	cli(0, "vm", "create", "case", "--template", "base", "--kernel", "debug", "--disposable", "--share-9p")
 	cli(0, "vm", "start", "case")
-	cli(0, "--json", "vm", "status", "case")
+	if b = cli(0, "--json", "vm", "status", "case"); !bytes.Contains(b, []byte(`"public_key": "`+testPublicKey+`"`)) {
+		t.Fatalf("%s", b)
+	}
 	cli(0, "--json", "vm", "logs", "case", "--lines", "0")
 	cli(0, "vm", "stop", "case")
 	if e = daemon.Process.Signal(os.Interrupt); e != nil {
@@ -275,3 +288,6 @@ func TestStagedInstallation(t *testing.T) {
 		t.Fatal("configuration overwritten", e)
 	}
 }
+
+// testPublicKey is a throwaway ed25519 key with no private half kept.
+const testPublicKey = "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIFshvXtKYM7jaPWBGNZKrlCdPfCobBOIt9+VhWyGtnTZ lab@test"

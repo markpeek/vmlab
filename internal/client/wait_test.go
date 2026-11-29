@@ -147,7 +147,7 @@ func TestIdentityDefaults(t *testing.T) {
 	check("", env, "")
 	check("relative-flag", "relative-flag", "")
 	t.Setenv(IdentityVariable, "relative")
-	check("", "", "absolute path")
+	check("", "", "must be absolute")
 	t.Setenv(IdentityVariable, filepath.Join(dir, "missing"))
 	check("", "", "VMLAB_IDENTITY")
 	t.Setenv(IdentityVariable, dir)
@@ -155,6 +155,62 @@ func TestIdentityDefaults(t *testing.T) {
 	t.Setenv(IdentityVariable, "")
 	write(settings, "identity = \"/k\"\nkey = 1\n")
 	check("", "", "client.toml")
+}
+
+func TestPublicKeyDefaults(t *testing.T) {
+	dir := t.TempDir()
+	t.Setenv("HOME", dir)
+	t.Setenv("XDG_CONFIG_HOME", filepath.Join(dir, "config"))
+	t.Setenv(IdentityVariable, "")
+	t.Setenv(PublicKeyVariable, "")
+	write := func(p, body string) string {
+		t.Helper()
+		if e := os.MkdirAll(filepath.Dir(p), 0700); e != nil {
+			t.Fatal(e)
+		}
+		if e := os.WriteFile(p, []byte(body), 0600); e != nil {
+			t.Fatal(e)
+		}
+		return p
+	}
+	other := strings.Replace(testPublicKey, "lab@test", "other", 1)
+	check := func(flag, wantPath, message string) {
+		t.Helper()
+		key, path, e := resolvePublicKey(flag)
+		if path != wantPath || message == "" && e != nil || message != "" && (e == nil || !strings.Contains(e.Error(), message)) {
+			t.Fatal(key, path, e)
+		}
+		if wantPath != "" && !strings.HasPrefix(key, "ssh-ed25519 ") {
+			t.Fatal(key)
+		}
+	}
+	// Nothing configured: no key, and no error.
+	check("", "", "")
+	// The identity's .pub file, but only if it exists.
+	identity := write(filepath.Join(dir, "keys/id"), "private")
+	t.Setenv(IdentityVariable, identity)
+	check("", "", "")
+	idPub := write(identity+".pub", testPublicKey+"\n")
+	check("", idPub, "")
+	// client.toml, then the environment, then the flag override it.
+	settings := filepath.Join(dir, "config/vmlab/client.toml")
+	filePub := write(filepath.Join(dir, "file.pub"), other)
+	write(settings, "public_key = \"~/file.pub\"\n")
+	check("", filePub, "")
+	envPub := write(filepath.Join(dir, "env.pub"), other)
+	t.Setenv(PublicKeyVariable, envPub)
+	check("", envPub, "")
+	flagPub := write(filepath.Join(dir, "flag.pub"), other)
+	check(flagPub, flagPub, "")
+	// A named key that is missing or invalid is an error, not a fallback.
+	t.Setenv(PublicKeyVariable, filepath.Join(dir, "missing.pub"))
+	check("", "", "VMLAB_PUBLIC_KEY")
+	t.Setenv(PublicKeyVariable, identity)
+	check("", "", "not an OpenSSH public key")
+	t.Setenv(PublicKeyVariable, write(filepath.Join(dir, "opts.pub"), `command="/bin/sh" `+testPublicKey))
+	check("", "", "no options")
+	t.Setenv(PublicKeyVariable, write(filepath.Join(dir, "private"), "-----BEGIN OPENSSH PRIVATE KEY-----\nb3Blbg==\n-----END OPENSSH PRIVATE KEY-----\n"))
+	check("", "", "private key")
 }
 
 func TestSSHOptions(t *testing.T) {

@@ -207,7 +207,7 @@ func TestNativeQEMUFreeBSDGuest(t *testing.T) {
 	cfg.StateRoot = filepath.Join(dir, "state")
 	cfg.StorageBackend = "file"
 	cfg.DumpSize = "1G"
-	cfg.SSHAuthorizedKey = key + ".pub"
+	cfg.SSHAuthorizedKeys = key + ".pub"
 	cfg.AllowedImportRoots = []string{filepath.Dir(image), symbols}
 	netdev := fmt.Sprintf("user,id=net0,net=192.0.2.0/24,host=192.0.2.1,hostfwd=tcp:127.0.0.1:%d-192.0.2.10:22", port)
 	c, e := New(cfg, userNet{real: &runner.Real{}, netdev: netdev})

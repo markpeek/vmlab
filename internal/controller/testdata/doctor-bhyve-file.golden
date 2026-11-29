@@ -19,5 +19,6 @@ kernel:bridge
 kernel:nmdm
 kernel:tuntap
 kernel:vmm
+ssh-authorized-keys
 tpm:swtpm
 {"hypervisor":"bhyve","host_os":"freebsd","storage":"file","guest_os":["freebsd","linux"],"dump_methods":["dump-disk","kdump"],"analyzers":null,"gdb_stub":true,"tpm":null,"architectures":{"amd64":"hardware","i386":"hardware"}}

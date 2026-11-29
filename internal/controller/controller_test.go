@@ -34,6 +34,25 @@ func writeTest(t *testing.T, path, body string) {
 		t.Fatal(e)
 	}
 }
+
+// testPublicKey and userPublicKey are throwaway ed25519 keys with no private
+// halves kept.
+const (
+	testPublicKey = "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIFshvXtKYM7jaPWBGNZKrlCdPfCobBOIt9+VhWyGtnTZ lab@test"
+	userPublicKey = "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAINNk1MGD6D00Vh82/MSoojx+2MmE0O/+wmScmxFgBR7R user@test"
+)
+
+// makeGuestRoot makes the FreeBSD root a mounted guest disk needs: etc, boot
+// and an sshd_config for the managed key settings.
+func makeGuestRoot(root string) error {
+	for _, d := range []string{"etc/ssh", "boot"} {
+		if e := os.MkdirAll(filepath.Join(root, d), 0700); e != nil {
+			return e
+		}
+	}
+	return os.WriteFile(filepath.Join(root, "etc/ssh/sshd_config"), nil, 0644)
+}
+
 func testController(t *testing.T) (string, *runner.Real, *Controller) {
 	t.Helper()
 	dir := t.TempDir()
@@ -47,7 +66,9 @@ func testController(t *testing.T) (string, *runner.Real, *Controller) {
 	cfg.DryRun = true
 	cfg.Firmware = filepath.Join(dir, "firmware")
 	cfg.AllowedImportRoots = []string{dir}
+	cfg.SSHAuthorizedKeys = filepath.Join(dir, "authorized_keys")
 	writeTest(t, cfg.Firmware, "firmware")
+	writeTest(t, cfg.SSHAuthorizedKeys, testPublicKey+"\n")
 	r := &runner.Real{DryRun: true}
 	c, e := New(cfg, r)
 	if e != nil {
@@ -177,8 +198,6 @@ func TestMountedGuestGetsKernelNetworkAndDumpSettings(t *testing.T) {
 		}
 	}
 	writeTest(t, filepath.Join(root, "etc/ssh/sshd_config"), "PermitRootLogin no\n")
-	c.Config.SSHAuthorizedKey = filepath.Join(dir, "key.pub")
-	writeTest(t, c.Config.SSHAuthorizedKey, "ssh-ed25519 AAAA lab\n")
 	if e := c.configureGuest(v, symbols, root); e != nil {
 		t.Fatal(e)
 	}
@@ -771,10 +790,8 @@ func TestFailedStartReleasesConsoleAndTap(t *testing.T) {
 				case program == "/sbin/gpart":
 					return runner.Output{Stdout: []byte("40 100 " + strings.TrimPrefix(v.Disk, "/dev/") + "p2 freebsd-ufs\n")}, nil
 				case program == "/sbin/mount":
-					for _, d := range []string{"etc", "boot"} {
-						if e := os.MkdirAll(filepath.Join(args[len(args)-1], d), 0700); e != nil {
-							return runner.Output{}, e
-						}
+					if e := makeGuestRoot(args[len(args)-1]); e != nil {
+						return runner.Output{}, e
 					}
 				case joined == ifconfig+" "+v.Tap:
 					return runner.Output{}, fmt.Errorf("interface %s does not exist", v.Tap)

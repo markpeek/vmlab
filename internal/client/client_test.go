@@ -122,6 +122,20 @@ func TestCLIMapsEveryOperation(t *testing.T) {
 	}
 }
 
+func TestVMListShowsUnloadableVMs(t *testing.T) {
+	data, e := json.Marshal([]model.VM{{Name: "bad", Problem: "PCI device 9/9/9 is not allowlisted\x1b[2J"}})
+	if e != nil {
+		t.Fatal(e)
+	}
+	var out bytes.Buffer
+	if e = render(&out, false, "vm_list", protocol.Success("VMs", json.RawMessage(data))); e != nil {
+		t.Fatal(e)
+	}
+	if got := out.String(); !strings.Contains(got, "bad   unloadable  -") || !strings.HasSuffix(got, "bad: PCI device 9/9/9 is not allowlisted?[2J\n") {
+		t.Fatalf("%q", got)
+	}
+}
+
 func TestVMListTable(t *testing.T) {
 	pid, exit, reboot, failed := uint32(42), int32(1), int32(0), int32(4)
 	data, e := json.Marshal([]model.VM{

@@ -223,7 +223,7 @@ func TestSquidConfigMatchesLab(t *testing.T) {
 		if e != nil {
 			t.Fatal(e)
 		}
-		for _, want := range append(paths, "\nhttp_port 198.51.100.1:8080\n", "\nacl lab src 198.51.100.0/24\n", `acl allowed dstdomain "/usr/local/etc/vmlab-squid-domains.txt"`, "\nhttp_access allow lab allowed\nhttp_access deny all\n", "100% 129600\n") {
+		for _, want := range append(paths, "\nhttp_port 198.51.100.1:8080\n", "\nacl lab src 198.51.100.0/24\n", `acl allowed dstdomain -n "/usr/local/etc/vmlab-squid-domains.txt"`, "\nhttp_access allow lab allowed\nhttp_access deny all\n", "100% 129600\n") {
 			if !strings.Contains(got, want) {
 				t.Errorf("%s: missing %q in\n%s", goos, want, got)
 			}

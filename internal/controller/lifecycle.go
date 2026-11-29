@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"strings"
 	"syscall"
 	"time"
 
@@ -71,17 +72,25 @@ func (c *Controller) recordExit(v *model.VM) error {
 }
 
 // list reports every VM, each refreshed through status so a phase reflects
-// the hypervisor process rather than the last saved record.
+// the hypervisor process rather than the last saved record. A VM whose record
+// can't be loaded, for example because the configuration no longer allows
+// its passthrough device, is listed by name with the reason, rather than
+// failing the list for every lab user.
 func (c *Controller) list() ([]model.VM, error) {
-	records, e := store.List[model.VM](c.stateDir("vms"))
+	entries, e := os.ReadDir(c.stateDir("vms"))
 	if e != nil {
 		return nil, e
 	}
-	vms := make([]model.VM, 0, len(records))
-	for _, record := range records {
-		v, e := c.status(record.Name)
+	vms := []model.VM{}
+	for _, entry := range entries {
+		name, ok := strings.CutSuffix(entry.Name(), ".json")
+		// A name vmlab can't have created can't be addressed either.
+		if !ok || config.Name(name) != nil {
+			continue
+		}
+		v, e := c.status(name)
 		if e != nil {
-			return nil, fmt.Errorf("%s: %w", record.Name, e)
+			v = model.VM{Name: name, Problem: e.Error()}
 		}
 		vms = append(vms, v)
 	}

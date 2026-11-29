@@ -70,6 +70,7 @@ func (b *capped) Bytes() []byte { return b.buf.Bytes() }
 
 var errOutput = errors.New("output limit reached")
 
+// Records returns the commands a dry run would have run.
 func (r *Real) Records() []Command {
 	r.mu.Lock()
 	defer r.mu.Unlock()
@@ -80,10 +81,12 @@ func (r *Real) Records() []Command {
 	return out
 }
 func (r *Real) Run(ctx context.Context, p string, args []string, input []byte) (Output, error) {
-	r.mu.Lock()
-	r.records = append(r.records, Command{p, append([]string{}, args...)})
-	r.mu.Unlock()
+	// Only a dry run records commands, for tests to inspect: a daemon would
+	// otherwise keep every command it ever ran.
 	if r.DryRun {
+		r.mu.Lock()
+		r.records = append(r.records, Command{p, append([]string{}, args...)})
+		r.mu.Unlock()
 		return Output{}, nil
 	}
 	var limits Limits

@@ -280,7 +280,7 @@ func (c *Controller) share(name string) string {
 
 // save stores v. The reported TPM device is derived state and is not stored.
 func (c *Controller) save(v model.VM) error {
-	v.TPMDevice = nil
+	v.TPMDevice, v.Problem = nil, ""
 	return store.Write(c.path("vms", v.Name), v)
 }
 func (c *Controller) load(name string) (model.VM, error) {

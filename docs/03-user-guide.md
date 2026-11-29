@@ -524,6 +524,9 @@ a host running the other one.
 `vm list` shows every VM with its phase, hypervisor process ID, address,
 guest OS, hypervisor, template and kernel. Each phase is checked against
 the running process, as `vm status` does; `--json` returns the full records.
+A VM whose record can't be loaded, for example after its passthrough device
+was removed from `allowed_passthrough`, is shown as `unloadable`, with the
+reason below the table.
 
 `vm stats` reads cumulative, per-vCPU counters for an owned, running VM:
 kernel counters through libvmmapi on bhyve, or KVM statistics through QMP
@@ -1155,6 +1158,8 @@ Builds, generations, crash collection and `run analyze` work as for amd64.
 - bhyve's UEFI firmware is 64-bit, and an i386 kernel can't boot from UEFI.
   Instead, before each run the supervisor starts `bhyveload`, which runs the
   guest's own loader from its disk. Loader output appears on the console.
+  `vm stop` while the loader waits, such as at its boot menu, ends it and
+  records a poweroff; bhyve doesn't start.
 - i386 VMs can't have a TPM or `--gdb`. bhyve's GDB stub reports amd64
   registers, which gdb can't use with an i386 kernel.
 - Linux hosts can't run i386 guests yet.

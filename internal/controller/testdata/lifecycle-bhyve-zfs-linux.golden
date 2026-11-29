@@ -218,4 +218,5 @@ null
 /usr/sbin/bhyvectl --vm=case --force-poweroff
 /sbin/savecore -k $DIR/out /dev/zvol/tank/vmlab/vms/case/dump
 /usr/sbin/bhyvectl --vm=case --destroy
+/sbin/zfs list -H -o name tank/vmlab/vms/case
 /sbin/zfs destroy -r tank/vmlab/vms/case

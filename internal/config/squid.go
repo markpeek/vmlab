@@ -8,7 +8,9 @@ import (
 )
 
 // SquidDomainsFile is the administrator-edited allowlist the generated squid
-// configuration reads, beside vmlab.toml.
+// configuration reads: etc/vmlab-squid-domains.txt under the installation
+// prefix that holds helper_root, which is beside vmlab.toml in a default
+// install (/usr/local/etc).
 func (c Config) SquidDomainsFile() string {
 	return filepath.Join(filepath.Dir(c.HelperRoot), "etc", "vmlab-squid-domains.txt")
 }
@@ -50,7 +52,9 @@ http_port %[1]s:%[2]s
 visible_hostname vmlab-proxy
 
 acl lab src %[3]s
-acl allowed dstdomain "%[4]s"
+# -n: a request for a bare IP address matches only if that address is listed,
+# never by its reverse DNS name, which whoever owns the address controls.
+acl allowed dstdomain -n "%[4]s"
 acl SSL_ports port 443
 acl Safe_ports port 80 443
 acl CONNECT method CONNECT

@@ -578,7 +578,7 @@ func TestDestroyReleasesKernelVMBeforeDisksAndRetainsStateOnFailure(t *testing.T
 					t.Fatal("failed kernel cleanup lost ownership")
 				}
 			} else {
-				if r.records[1].Program != zfs || r.records[1].Args[0] != "destroy" {
+				if r.records[2].Program != zfs || r.records[2].Args[0] != "destroy" {
 					t.Fatal(r.records)
 				}
 				if exists(c.path("vms", "reset-case")) {

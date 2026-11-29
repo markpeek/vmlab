@@ -85,7 +85,9 @@ differences are listed in section 5.
     the bytes analyzed are the bytes hashed.
 - **State is not trusted for policy.** VM records are re-validated on every
   load: storage paths, devices against the current allowlist, guest settings,
-  MAC and kernel arguments. Editing a state file cannot bypass policy.
+  MAC and kernel arguments. Editing a state file cannot bypass policy. A
+  record that fails these checks is listed by `vm list` as `unloadable`,
+  with the reason, and otherwise refused.
 - **Process identity.** Before signalling or trusting a PID read from a
   pidfile, the daemon checks all of:
   - the executable is the expected helper (procstat on FreeBSD, `/proc` on
@@ -172,7 +174,10 @@ kernel's module tree into an ext2/3/4 root with e2fsprogs, as above.
   `vmlabd --print-squid-config`). The proxy is the only way off the lab
   network. Its source ACL and domain allowlist are the administrator's
   policy: a guest can fetch anything from an allowed domain, so keep the list
-  short. HTTPS is tunnelled, so squid sees host names but not content. vmlab
+  short. HTTPS is tunnelled, so squid sees host names but not content. The
+  generated configuration uses `dstdomain -n`, so a request for a bare IP
+  address is never matched by its reverse DNS name, which whoever owns the
+  address controls. vmlab
   validates that `guest_proxy` names the bridge address, and never installs
   or configures the proxy.
 - Guests can reach any host service that listens on the bridge address or on

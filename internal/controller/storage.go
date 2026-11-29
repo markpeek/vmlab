@@ -390,6 +390,11 @@ func (c *Controller) removeDisks(v model.VM) error {
 	if err := c.datasetChild(v.Dataset); err != nil {
 		return err
 	}
+	// A destroy that failed at a later step is retried from the start, so a
+	// dataset that is already gone is not an error.
+	if _, err := c.run(zfs, "list", "-H", "-o", "name", v.Dataset); err != nil && strings.Contains(err.Error(), "dataset does not exist") {
+		return nil
+	}
 	_, err := c.run(zfs, "destroy", "-r", v.Dataset)
 	return err
 }

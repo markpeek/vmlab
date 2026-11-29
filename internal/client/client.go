@@ -18,6 +18,7 @@ import (
 	"syscall"
 	"text/tabwriter"
 	"time"
+	"unicode"
 
 	"vmlab/internal/config"
 	"vmlab/internal/model"
@@ -525,7 +526,15 @@ func renderVMs(w io.Writer, data json.RawMessage) error {
 	if _, e := fmt.Fprintln(tw, "NAME\tPHASE\tPID\tADDRESS\tGUEST\tARCH\tHYPERVISOR\tTEMPLATE\tKERNEL"); e != nil {
 		return e
 	}
+	problems := []string{}
 	for _, v := range vms {
+		if v.Problem != "" {
+			problems = append(problems, v.Name+": "+printable(v.Problem))
+			if _, e := fmt.Fprintf(tw, "%s\tunloadable\t-\t-\t-\t-\t-\t-\t-\n", v.Name); e != nil {
+				return e
+			}
+			continue
+		}
 		phase := string(v.Phase)
 		if v.GuestState != "" {
 			phase += " (" + v.GuestState + ")"
@@ -544,5 +553,24 @@ func renderVMs(w io.Writer, data json.RawMessage) error {
 			return e
 		}
 	}
-	return tw.Flush()
+	if e := tw.Flush(); e != nil {
+		return e
+	}
+	for _, p := range problems {
+		if _, e := fmt.Fprintln(w, p); e != nil {
+			return e
+		}
+	}
+	return nil
+}
+
+// printable replaces control and format characters, so text from the
+// daemon, which may quote a record's values, can't drive the terminal.
+func printable(s string) string {
+	return strings.Map(func(r rune) rune {
+		if r != ' ' && !unicode.IsPrint(r) {
+			return '?'
+		}
+		return r
+	}, s)
 }

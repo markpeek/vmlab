@@ -50,3 +50,15 @@ func TestLimitsKillRunawayCommands(t *testing.T) {
 		t.Fatalf("%q %v", o.Stdout, e)
 	}
 }
+
+func TestOnlyDryRunsRecord(t *testing.T) {
+	r := &Real{}
+	for range 3 {
+		if _, e := r.Run(context.Background(), "/bin/cat", nil, nil); e != nil {
+			t.Fatal(e)
+		}
+	}
+	if n := len(r.Records()); n != 0 {
+		t.Fatal(n, "commands kept outside a dry run")
+	}
+}

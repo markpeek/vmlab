@@ -5,7 +5,9 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"syscall"
 	"testing"
+	"time"
 
 	"vmlab/internal/model"
 	"vmlab/internal/store"
@@ -78,6 +80,36 @@ func TestLoaderFailureEndsTheRun(t *testing.T) {
 	}
 	var record model.ExitRecord
 	if e = store.Read(status, &record); e != nil || record.Reason != model.ExitError {
+		t.Fatal(record, e)
+	}
+}
+
+// vm stop while bhyveload waits, at its boot menu say, ends the run as a
+// poweroff without starting bhyve or passing it a stale stop signal.
+func TestStopWhileLoading(t *testing.T) {
+	dir := t.TempDir()
+	script := filepath.Join(dir, "bhyveload")
+	if e := os.WriteFile(script, []byte("#!/bin/sh\nexec sleep 30\n"), 0700); e != nil {
+		t.Fatal(e)
+	}
+	saved := loaderProgram
+	loaderProgram = script
+	t.Cleanup(func() { loaderProgram = saved })
+	status := filepath.Join(dir, "exit.json")
+	ran := filepath.Join(dir, "ran")
+	signals := make(chan os.Signal, 1)
+	go func() { time.Sleep(200 * time.Millisecond); signals <- syscall.SIGTERM }()
+	start := time.Now()
+	l := &Loader{Memory: "1G", Console: "/dev/nmdm0A", Disk: "/d"}
+	code, e := runChild(context.Background(), Options{Status: status, Loader: l, Command: []string{"/usr/bin/touch", ran}}, signals)
+	if e != nil || code != 0 || time.Since(start) > 4*time.Second {
+		t.Fatal(code, e, time.Since(start))
+	}
+	if _, e = os.Stat(ran); e == nil {
+		t.Fatal("the hypervisor ran after a stop")
+	}
+	var record model.ExitRecord
+	if e = store.Read(status, &record); e != nil || record.Reason != model.ExitPoweroff || record.ExitStatus != nil {
 		t.Fatal(record, e)
 	}
 }

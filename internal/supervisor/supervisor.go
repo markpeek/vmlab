@@ -52,15 +52,44 @@ func (l Loader) validate() error {
 // loaderProgram is BhyveloadProgram; tests replace it.
 var loaderProgram = BhyveloadProgram
 
+// errLoaderStopped reports a vm stop while bhyveload was still running: the
+// guest never booted, and the run ends as a poweroff.
+var errLoaderStopped = errors.New("stopped while bhyveload was loading the guest")
+
+// loaderGrace is how long bhyveload has to exit after a stop before it is
+// killed.
+const loaderGrace = 5 * time.Second
+
 // load runs bhyveload, which creates the VM and leaves it ready for bhyve.
-func (l Loader) load(ctx context.Context, name string) error {
+// bhyveload can wait at its boot menu, or on a guest loader script, for as
+// long as it likes, and vm stop --force has no vCPUs to power off yet, so a
+// stop signal ends bhyveload instead of waiting to reach bhyve.
+func (l Loader) load(ctx context.Context, name string, signals <-chan os.Signal) error {
 	cmd := exec.CommandContext(ctx, loaderProgram, "-m", l.Memory, "-c", l.Console, "-d", l.Disk, name)
 	cmd.Stdout = os.Stdout
 	cmd.Stderr = os.Stderr
-	if e := cmd.Run(); e != nil {
+	if e := cmd.Start(); e != nil {
 		return fmt.Errorf("bhyveload: %w", e)
 	}
-	return nil
+	var waitErr error
+	done := make(chan struct{})
+	go func() { waitErr = cmd.Wait(); close(done) }()
+	select {
+	case <-done:
+		if waitErr != nil {
+			return fmt.Errorf("bhyveload: %w", waitErr)
+		}
+		return nil
+	case s := <-signals:
+		_ = cmd.Process.Signal(s)
+		select {
+		case <-done:
+		case <-time.After(loaderGrace):
+			_ = cmd.Process.Kill()
+			<-done
+		}
+		return errLoaderStopped
+	}
 }
 
 // Programs are the only commands the supervisor executes.
@@ -239,6 +268,9 @@ func runChild(ctx context.Context, o Options, signals <-chan os.Signal) (int, er
 	reboots := 0
 	for {
 		code, cmd, r, e := runOnce(ctx, o, signals)
+		if errors.Is(e, errLoaderStopped) {
+			return 0, recordFailure(o, code, reboots, e)
+		}
 		if e != nil {
 			return code, errors.Join(e, recordFailure(o, code, reboots, e))
 		}
@@ -278,7 +310,7 @@ func runOnce(ctx context.Context, o Options, signals <-chan os.Signal) (int, *ex
 	command := o.Command
 	r := &reasons{}
 	if o.Loader != nil {
-		if e := o.Loader.load(ctx, command[len(command)-1]); e != nil {
+		if e := o.Loader.load(ctx, command[len(command)-1], signals); e != nil {
 			return 125, nil, nil, e
 		}
 	}
@@ -352,8 +384,11 @@ func runOnce(ctx context.Context, o Options, signals <-chan os.Signal) (int, *ex
 func recordFailure(o Options, code, reboots int, cause error) error {
 	n := int32(code)
 	record := model.ExitRecord{Record: model.NewRecord(), StoppedAt: uint64(time.Now().Unix()), ExitStatus: &n, Reason: model.ExitError, Reboots: reboots}
-	if errors.Is(cause, errTPM) {
+	switch {
+	case errors.Is(cause, errTPM):
 		record.Reason = model.ExitTPM
+	case errors.Is(cause, errLoaderStopped):
+		record.ExitStatus, record.Reason = nil, model.ExitPoweroff
 	}
 	return store.Write(o.Status, record)
 }

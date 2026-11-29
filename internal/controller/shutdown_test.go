@@ -2,12 +2,15 @@ package controller
 
 import (
 	"context"
+	"fmt"
+	"path/filepath"
 	"strings"
 	"sync"
 	"testing"
 
 	"vmlab/internal/protocol"
 	"vmlab/internal/runner"
+	"vmlab/internal/store"
 )
 
 // Stopping the daemon mid-request must not kill its host commands, nor the
@@ -51,5 +54,48 @@ func TestShutdownDoesNotCancelARunningRequest(t *testing.T) {
 	// A request that gets the lock after the daemon began stopping is refused.
 	if response := c.Handle(ctx, protocol.Request{Version: protocol.Version, Operation: "vm_list"}); response.OK || !strings.Contains(response.Message, "stopping") {
 		t.Fatal(response)
+	}
+}
+
+// A destroy that failed after removing a ZFS VM's dataset can be retried.
+func TestZFSDestroyCanBeRetried(t *testing.T) {
+	dir, r, c := testController(t)
+	seed(t, c, dir)
+	v := createTest(t, c, "gone", false, true)
+	destroys := 0
+	c.Runner = functionRunner(func(ctx context.Context, p string, args []string, in []byte) (runner.Output, error) {
+		switch {
+		case p == zfs && args[0] == "list" && args[len(args)-1] == v.Dataset:
+			return runner.Output{}, fmt.Errorf("%s: exit status 1: cannot open '%s': dataset does not exist", zfs, v.Dataset)
+		case p == zfs && args[0] == "destroy":
+			destroys++
+		}
+		return r.Run(ctx, p, args, in)
+	})
+	if e := c.destroy(v.Name, false); e != nil || destroys != 0 {
+		t.Fatal(e, destroys)
+	}
+	if exists(c.path("vms", v.Name)) {
+		t.Fatal("the VM's record remains")
+	}
+}
+
+// One VM whose record no longer loads doesn't break vm list for everyone.
+func TestListReportsUnloadableVMs(t *testing.T) {
+	dir, _, c := testController(t)
+	seed(t, c, dir)
+	createTest(t, c, "good", false, true)
+	bad := createTest(t, c, "bad", false, true)
+	bad.Passthrough = []string{"9/9/9"}
+	if e := store.Write(c.path("vms", "bad"), bad); e != nil {
+		t.Fatal(e)
+	}
+	writeTest(t, filepath.Join(c.stateDir("vms"), "Not-A-Name.json"), "{}")
+	vms, e := c.list()
+	if e != nil || len(vms) != 2 {
+		t.Fatal(vms, e)
+	}
+	if vms[0].Name != "bad" || vms[0].Problem == "" || vms[0].Template != "" || vms[1].Name != "good" || vms[1].Problem != "" {
+		t.Fatalf("%+v", vms)
 	}
 }

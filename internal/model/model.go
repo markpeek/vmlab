@@ -232,6 +232,9 @@ type VM struct {
 	// authorized_keys alone while no key reaches it. Otherwise vmlab owns the
 	// file and every start rewrites it, so a removed key is revoked.
 	NoSSHKey bool `json:"no_ssh_key,omitempty"`
+	// Problem is why vm list couldn't load this VM's record; the other
+	// fields are then empty. It is reported, never stored.
+	Problem string `json:"problem,omitempty"`
 }
 
 // TPM types. A swtpm TPM is a software TPM process per VM run.

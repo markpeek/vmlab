@@ -16,7 +16,9 @@ vmlab prepares FreeBSD guests in one of two ways.
 
 ## Making a seed-ready template
 
-Do this once, on any FreeBSD system or in the guest:
+To build the template from source, use the bricoler recipe in the user guide
+(section 6). Its overlay installs this hook. For an existing image, do this
+once, on any FreeBSD system or in the guest:
 
 ```sh
 install -m 0555 vmlab /etc/rc.d/vmlab   # from share/vmlab/guest/freebsd

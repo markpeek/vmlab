@@ -5,7 +5,8 @@ description: Operate constrained, disposable FreeBSD and Linux virtual machines 
 
 # vmlab
 
-Use only the `vmlab` client for lab operations. Do not invoke hypervisor or
+Use only the `vmlab` client for lab operations; building a template image with
+bricoler is the exception ([commands.md](references/commands.md)). Do not invoke hypervisor or
 host tools directly. That includes `bhyve`, `bhyvectl`, `qemu-system-*`, QMP or
 serial sockets, `ip`, `ifconfig`, ZFS, `mdconfig`, `losetup`, `mount`,
 `savecore`, `kgdb`, `crash` or `makedumpfile`. The controller validates
@@ -32,7 +33,8 @@ the same on every host and guest.
    their phases). Each record has a `guest_os`
    (absent means `freebsd`). A template and kernel must have the same
    guest OS. Register missing inputs only from an administrator-approved
-   import root.
+   import root. When no FreeBSD template matches the user's source tree, offer
+   to build one with bricoler (see [commands.md](references/commands.md)).
 3. Start a disposable run with `run start NAME --template TEMPLATE --kernel
    KERNEL`, or `--build DIR` to follow a kernel build tree. Add `--dump-method` only to override the default listed in
    [hosts.md](references/hosts.md). Add `--kernel-args` only for Linux guests.

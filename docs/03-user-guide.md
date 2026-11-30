@@ -357,6 +357,65 @@ Remove a template only when no required runs depend on it:
 vmlab template remove freebsd-15-ufs --confirm
 ```
 
+### FreeBSD templates from source
+
+To test a kernel against a matching world, build the template from your
+source tree. The recommended way is bricoler (`pkg install bricoler`), whose
+`freebsd-vm-image` task builds world and kernel with `-DNO_ROOT` and makes a
+GPT/UFS image with makefs and mkimg, without root. Its images have what vmlab
+needs: a `freebsd-ufs` root labeled `rootfs`, an ESP, and a serial console.
+
+Make an overlay once. It adds the `vmlab` hook, which seed provisioning needs
+on a Linux host and which does nothing on bhyve, and leaves crash dumps to
+vmlab:
+
+```text
+mkdir -p ~/vmlab-overlay/etc/rc.d ~/vmlab-overlay/etc/rc.conf.d
+install -m 0555 /usr/local/share/vmlab/guest/freebsd/vmlab ~/vmlab-overlay/etc/rc.d/vmlab
+echo 'vmlab_enable="YES"' > ~/vmlab-overlay/etc/rc.conf.d/vmlab
+echo 'savecore_enable="NO"' > ~/vmlab-overlay/etc/rc.conf.d/savecore
+```
+
+Build the image and import it:
+
+```text
+bricoler --workdir ~/bricoler-work freebsd-vm-image \
+    --freebsd-src-git-checkout/url=/usr/src \
+    --freebsd-vm-image/overlay=$HOME/vmlab-overlay \
+    --freebsd-vm-image/swap_size=1G
+install -m 0640 ~/bricoler-work/freebsd-vm-image/image.amd64.amd64.img \
+    /var/tmp/vmlab-imports/src-amd64.raw
+vmlab template import src-amd64 /var/tmp/vmlab-imports/src-amd64.raw
+```
+
+- **The first build is a full buildworld and buildkernel**, about 45 minutes
+  on 16 CPUs. bricoler uses its own object directory and ignores `src.conf`
+  and `make.conf`. Install ccache to speed up later builds. To make a new
+  image from the same build, for example with a different overlay, add
+  `--skip`: bricoler then reuses the build and only remakes the image.
+- **`url=/usr/src`** uses your tree as it is; bricoler doesn't fetch or
+  check out anything in it. Without it, bricoler clones FreeBSD's main branch.
+- **vmlab replaces what bricoler configures for its own VMs.** Each start
+  writes the hostname, a static address, root's `authorized_keys` and the
+  sshd policy over bricoler's DHCP setting and generated key. Other image
+  options are `--freebsd-vm-image/image_size` (GiB, default 10) and
+  `--freebsd-vm-image/hostname`.
+- **Boot it with a kernel from the same source.** Your own build in
+  `/usr/obj` (section 7.1) is the usual choice. bricoler's object directory
+  isn't an import root.
+- **Templates are immutable.** A userland change needs a new image and a new
+  template name, such as `src-amd64-20261130`. Kernel changes don't: use
+  `vm build`.
+
+Other ways to build an image also work:
+
+- `make -C /usr/src/release ... NO_ROOT=1 vm-image` (section 12.4);
+- an image you made yourself.
+
+Install the hook and turn off `savecore` in either kind, as in
+`/usr/local/share/vmlab/guest/freebsd/README.md`. vmlab only needs a GPT disk
+with a UFS root that boots on the hypervisor.
+
 ### Linux templates
 
 Use a distribution "generic cloud" image with cloud-init's NoCloud data
@@ -1121,6 +1180,12 @@ Building only `kernel` and its modules is enough: each `vm start` installs the
 kernel and modules in the guest. Copy or register the cross-built
 `sys/GENERIC` directory from an approved import root.
 
+To build the arm64 image from source instead, run bricoler's recipe (section
+6) with `--freebsd-src-build/machine=arm64/aarch64`, and import the image with
+`--arch arm64`. Its image is `image.arm64.aarch64.img`. The arm64 loader
+uses the EFI console in place of bricoler's `console=comconsole`, and serial
+output still reaches `vm logs`.
+
 ### 12.4 i386 guests
 
 FreeBSD/i386 guests run under bhyve on a FreeBSD amd64 host, with hardware
@@ -1143,6 +1208,11 @@ make -C /usr/src/release TARGET=i386 TARGET_ARCH=i386 WITH_VMIMAGES=1 \
 
 `NOPKGBASE` installs the system you built instead of pkgbase packages. The
 image is `/usr/obj/usr/src/i386.i386/release/vm.ufs.raw`.
+
+bricoler's recipe (section 6) with `--freebsd-src-build/machine=i386/i386`
+also works. It does steps 1 and 2 and makes an image with `gptboot` and no
+ESP; bhyveload ignores `gptboot` and reads the UFS root. Its image is
+`image.i386.i386.img`; import it with `--arch i386`. Step 3 still applies.
 
 **3. Turn off split-lock traps.** stable/15 makes every new host process,
 bhyve included, take an alignment fault on a locked access that crosses a

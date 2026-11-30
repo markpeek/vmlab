@@ -47,6 +47,14 @@ or FreeBSD/i386 image; `kernel register` reads the architecture from the
 kernel. i386 VMs need a FreeBSD host, have no TPM or `--gdb`, and won't start
 while the host has `hw.splitlock_force=1`; ask the user to change it.
 
+To build a FreeBSD template from source, follow the bricoler recipe in user guide
+section 6. Only when the user asks for it: the first build takes about 45
+minutes and uses tens of gigabytes. Use only bricoler's `freebsd-vm-image` task,
+and always pass `--freebsd-src-git-checkout/url=` set to the user's tree. Its
+other tasks, such as `freebsd-vm-boot` and the test suites, run bhyve or QEMU
+outside vmlab. Copy the image into an import root and run `template import`.
+Templates are immutable, so give each image a new name.
+
 A FreeBSD kernel source must contain `kernel`, `kernel.debug`, and any
 required `*.ko`/`*.ko.debug` pairs. `--modules DIR` (repeatable) adds
 out-of-tree modules. `kernel list` shows sizes and users; `kernel remove NAME`

@@ -91,10 +91,7 @@ func Split(args []string) (rest []string, detach bool, pidfile, output string, e
 			break
 		}
 		switch a {
-		case Flag:
-			detach = true
-			continue
-		case "--pidfile", "--output":
+		case "--output", "--pidfile":
 			if i+1 >= len(args) {
 				return nil, false, "", "", fmt.Errorf("%s requires a value", a)
 			}
@@ -104,6 +101,9 @@ func Split(args []string) (rest []string, detach bool, pidfile, output string, e
 				output = args[i+1]
 			}
 			i++
+			continue
+		case Flag:
+			detach = true
 			continue
 		}
 		rest = append(rest, a)

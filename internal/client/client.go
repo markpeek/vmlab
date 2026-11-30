@@ -135,21 +135,15 @@ func Command() *cobra.Command {
 		}
 		f := cmd.Flags()
 		switch operation {
-		case protocol.TemplateImport:
-			f.StringVar(&size, "size", "", "Template volume size")
-			f.StringVar(&r.GuestOS, "guest-os", model.FreeBSD, "Guest operating system: freebsd or linux")
-			f.StringVar(&r.RootDevice, "root-device", "", "Linux root= argument for direct kernel boot, such as /dev/vda1")
-			f.StringVar(&r.Arch, "arch", "amd64", "Guest architecture: amd64, arm64 or i386")
-			f.StringVar(&r.TPM, "tpm", "", "Default TPM for VMs created from this template: swtpm or none")
 		case protocol.HostInit, protocol.TemplateRemove, protocol.VMDestroy:
 			f.BoolVar(&r.Confirm, "confirm", false, "Confirm destruction")
-		case protocol.VMTPMReset:
-			f.BoolVar(&r.Confirm, "confirm", false, "Confirm discarding a non-disposable VM's TPM identity")
 		case protocol.KernelRegister:
 			f.StringVar(&r.Kind, "kind", model.KernelKindBuild, "build (a kernel build tree) or bundle")
 			f.StringVar(&r.GuestOS, "guest-os", model.FreeBSD, "Guest operating system: freebsd or linux")
 			f.StringArrayVar(&r.ModuleDirs, "modules", nil, "Directory of out-of-tree modules to include")
-		case protocol.VMCreate, protocol.RunStart, protocol.VMSetKernel:
+		case protocol.RunAnalyze:
+			f.StringArrayVar(&r.Modules, "module", nil, "Kernel module to load debug information for (FreeBSD: with sibling .ko.debug); the run kernel's out-of-tree modules load without it")
+		case protocol.RunStart, protocol.VMCreate, protocol.VMSetKernel:
 			if operation != protocol.VMSetKernel {
 				f.StringVar(&r.Template, "template", "", "Template name")
 				_ = cmd.MarkFlagRequired("template")
@@ -178,6 +172,14 @@ func Command() *cobra.Command {
 				f.Uint16Var(&gdb, "gdb-port", 0, "Loopback GDB port")
 				f.BoolVar(&r.Disposable, "disposable", false, "Allow cleanup without confirmation")
 			}
+		case protocol.TemplateImport:
+			f.StringVar(&size, "size", "", "Template volume size")
+			f.StringVar(&r.GuestOS, "guest-os", model.FreeBSD, "Guest operating system: freebsd or linux")
+			f.StringVar(&r.RootDevice, "root-device", "", "Linux root= argument for direct kernel boot, such as /dev/vda1")
+			f.StringVar(&r.Arch, "arch", "amd64", "Guest architecture: amd64, arm64 or i386")
+			f.StringVar(&r.TPM, "tpm", "", "Default TPM for VMs created from this template: swtpm or none")
+		case protocol.VMLogs:
+			f.Uint64Var(&r.Lines, "lines", 200, "Number of lines")
 		case protocol.VMSet:
 			f.StringVar(&memory, "memory", "", "Guest memory, such as 4G")
 			f.Uint16Var(&cpus, "cpus", 0, "vCPU count")
@@ -187,10 +189,8 @@ func Command() *cobra.Command {
 			f.BoolVar(&r.Repair, "repair", false, "If the guest's root file system is damaged, repair it (fsck_ffs -y for FreeBSD guests, e2fsck -fy for Linux guests on QEMU), which can remove damaged files")
 		case protocol.VMStop:
 			f.BoolVar(&r.Force, "force", false, "Force poweroff")
-		case protocol.VMLogs:
-			f.Uint64Var(&r.Lines, "lines", 200, "Number of lines")
-		case protocol.RunAnalyze:
-			f.StringArrayVar(&r.Modules, "module", nil, "Kernel module to load debug information for (FreeBSD: with sibling .ko.debug); the run kernel's out-of-tree modules load without it")
+		case protocol.VMTPMReset:
+			f.BoolVar(&r.Confirm, "confirm", false, "Confirm discarding a non-disposable VM's TPM identity")
 		}
 		groups[group].AddCommand(cmd)
 		return cmd

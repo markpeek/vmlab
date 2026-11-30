@@ -43,16 +43,16 @@ func TestNativeLab(t *testing.T) {
 	}
 	storageRoot := os.Getenv("VMLAB_TEST_STORAGE_ROOT")
 	switch storageBackend {
-	case "zfs":
-		if !strings.HasSuffix(dataset, "/vmlab-test") {
-			t.Fatal("dataset must end in /vmlab-test")
-		}
 	case "file":
 		if !filepath.IsAbs(storageRoot) || filepath.Clean(storageRoot) != storageRoot || !strings.HasSuffix(storageRoot, "/vmlab-test") {
 			t.Fatal("storage root must be an absolute path ending in /vmlab-test")
 		}
 		if _, e := os.Lstat(storageRoot); !os.IsNotExist(e) {
 			t.Fatal("file acceptance requires a new storage directory")
+		}
+	case "zfs":
+		if !strings.HasSuffix(dataset, "/vmlab-test") {
+			t.Fatal("dataset must end in /vmlab-test")
 		}
 	default:
 		t.Fatal("storage backend must be zfs or file")

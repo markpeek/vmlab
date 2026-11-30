@@ -272,12 +272,12 @@ func elfArch(path string) (string, error) {
 		return "", nil
 	}
 	switch machine := elf.Machine(binary.LittleEndian.Uint16(b[18:])); machine {
-	case elf.EM_X86_64:
-		return model.AMD64, nil
-	case elf.EM_AARCH64:
-		return model.ARM64, nil
 	case elf.EM_386:
 		return model.I386, nil
+	case elf.EM_AARCH64:
+		return model.ARM64, nil
+	case elf.EM_X86_64:
+		return model.AMD64, nil
 	default:
 		return "", fmt.Errorf("unsupported architecture %s", machine)
 	}

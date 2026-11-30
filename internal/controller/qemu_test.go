@@ -587,13 +587,13 @@ func TestLinuxImageAttachmentParsing(t *testing.T) {
 	c.Config.DryRun = false
 	c.Runner = functionRunner(func(_ context.Context, p string, args []string, _ []byte) (runner.Output, error) {
 		switch p {
+		case findmnt:
+			return runner.Output{Stdout: []byte("/dev/loop3p1 /run/vmlab/vms/a/mount\nproc /proc\n")}, nil
 		case losetup:
 			if args[0] == "--list" {
 				return runner.Output{Stdout: []byte(`{"loopdevices":[{"name":"/dev/loop3","back-file":"/s/vms/a/disk.raw"},{"name":"/dev/loop4","back-file":"/s/vms/b/disk.raw (deleted)"},{"name":"/dev/loop5","back-file":"/other"}]}`)}, nil
 			}
 			return runner.Output{Stdout: []byte("/dev/loop7\n")}, nil
-		case findmnt:
-			return runner.Output{Stdout: []byte("/dev/loop3p1 /run/vmlab/vms/a/mount\nproc /proc\n")}, nil
 		}
 		return runner.Output{}, nil
 	})

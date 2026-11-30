@@ -87,10 +87,10 @@ func RemoteArgs(verb string, vm model.VM, remote Remote, operands []string) (str
 		return s
 	}
 	switch verb {
-	case "push":
-		args = append(args, local(operands[0]), host+":"+operands[1])
 	case "pull":
 		args = append(args, host+":"+operands[0], local(operands[1]))
+	case "push":
+		args = append(args, local(operands[0]), host+":"+operands[1])
 	default:
 		return "", nil, fmt.Errorf("unknown remote action")
 	}

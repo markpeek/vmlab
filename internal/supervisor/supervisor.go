@@ -225,13 +225,13 @@ func (r *reasons) watch(ctx context.Context, path string) {
 		}
 		r.mu.Lock()
 		switch e.Event {
+		case "GUEST_PANICKED":
+			r.panicked = true
 		case "SHUTDOWN":
 			var d qmp.Shutdown
 			if json.Unmarshal(e.Data, &d) == nil {
 				r.shutdown = d.Reason
 			}
-		case "GUEST_PANICKED":
-			r.panicked = true
 		}
 		r.mu.Unlock()
 	}
@@ -240,22 +240,22 @@ func (r *reasons) watch(ctx context.Context, path string) {
 // qemuReason maps a QMP SHUTDOWN reason to a portable exit reason.
 func qemuReason(shutdown string, panicked bool, code int) string {
 	switch shutdown {
-	case "guest-shutdown":
-		return model.ExitPoweroff
-	case "guest-reset":
-		return model.ExitReboot
 	case "guest-panic":
 		return model.ExitPanic
+	case "guest-reset":
+		return model.ExitReboot
+	case "guest-shutdown":
+		return model.ExitPoweroff
 	case "host-qmp-quit":
 		if panicked {
 			return model.ExitPanic
 		}
 		return model.ExitForced
-	case "host-signal":
-		return model.ExitSignal
 	case "host-qmp-system-reset":
 		// With reboot=shutdown QEMU ends on a reset, as bhyve does.
 		return model.ExitReboot
+	case "host-signal":
+		return model.ExitSignal
 	case "host-ui":
 		return model.ExitForced
 	}

@@ -67,7 +67,13 @@ func ParseAllow(list []string) (Allow, error) {
 		}
 		ent := entry{kind: kind}
 		switch kind {
-		case "user", "group":
+		case "gid", "uid":
+			n, e := strconv.ParseUint(value, 10, 32)
+			if e != nil {
+				return Allow{}, fmt.Errorf("entry %q: not a number", s)
+			}
+			ent.id = uint32(n)
+		case "group", "user":
 			lookup := lookupUser
 			if kind == "group" {
 				lookup = lookupGroup
@@ -76,12 +82,6 @@ func ParseAllow(list []string) (Allow, error) {
 				return Allow{}, fmt.Errorf("entry %q: %w", s, e)
 			}
 			ent.name = value
-		case "uid", "gid":
-			n, e := strconv.ParseUint(value, 10, 32)
-			if e != nil {
-				return Allow{}, fmt.Errorf("entry %q: not a number", s)
-			}
-			ent.id = uint32(n)
 		default:
 			return Allow{}, fmt.Errorf("invalid entry %q: want user:NAME, group:NAME, uid:N, gid:N or *", s)
 		}
@@ -111,20 +111,20 @@ func (a Allow) Permits(id Identity) bool {
 	}
 	for _, ent := range a.entries {
 		switch ent.kind {
-		case "uid":
-			if ent.id == id.UID {
-				return true
-			}
 		case "gid":
 			if slices.Contains(groups, strconv.FormatUint(uint64(ent.id), 10)) {
 				return true
 			}
-		case "user":
-			if u, e := lookupUser(ent.name); e == nil && u == uid {
-				return true
-			}
 		case "group":
 			if g, e := lookupGroup(ent.name); e == nil && slices.Contains(groups, g) {
+				return true
+			}
+		case "uid":
+			if ent.id == id.UID {
+				return true
+			}
+		case "user":
+			if u, e := lookupUser(ent.name); e == nil && u == uid {
 				return true
 			}
 		}

@@ -90,23 +90,23 @@ func TestCLIMapsEveryOperation(t *testing.T) {
 			}
 			args := append([]string{"--socket", socket, "--json"}, words...)
 			switch op {
-			case protocol.HostInit, protocol.HostDoctor, protocol.TemplateList, protocol.KernelList, protocol.VMList:
+			case protocol.HostDoctor, protocol.HostInit, protocol.KernelList, protocol.TemplateList, protocol.VMList:
 			default:
 				args = append(args, "case")
 			}
 			switch op {
-			case protocol.TemplateImport, protocol.KernelRegister:
+			case protocol.KernelRegister, protocol.TemplateImport:
 				args = append(args, "/input")
-			case protocol.VMCreate:
-				args = append(args, "--template", "base", "--kernel", "debug")
 			case protocol.RunStart:
 				args = append(args, "--template", "base", "--kernel", "debug", "--no-ssh-key")
+			case protocol.VMCreate:
+				args = append(args, "--template", "base", "--kernel", "debug")
+			case protocol.VMGenerationPin:
+				args = append(args, "3", "keep")
 			case protocol.VMSet:
 				args = append(args, "--cpus", "4")
 			case protocol.VMSetKernel:
 				args = append(args, "--build", "/obj")
-			case protocol.VMGenerationPin:
-				args = append(args, "3", "keep")
 			}
 			cmd := Command()
 			cmd.SetArgs(args)

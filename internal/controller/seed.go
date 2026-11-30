@@ -395,10 +395,10 @@ func (c *Controller) linuxBoot(v model.VM) (linuxBootPlan, error) {
 	}
 	for _, f := range s.Files {
 		switch f.Path {
-		case linuxKernel:
-			b.kernel = c.blob(f.SHA256)
 		case linuxInitrd:
 			b.initrd = c.blob(f.SHA256)
+		case linuxKernel:
+			b.kernel = c.blob(f.SHA256)
 		}
 	}
 	if b.kernel == "" {

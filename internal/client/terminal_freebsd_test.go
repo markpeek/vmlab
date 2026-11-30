@@ -75,14 +75,14 @@ func TestTerminalRestoredOnDetachEOFAndCancellation(t *testing.T) {
 				t.Fatal("terminal never entered raw mode")
 			}
 			switch mode {
+			case "cancel":
+				cancel()
 			case "detach":
 				if _, e = master.Write([]byte{0x1d}); e != nil {
 					t.Fatal(e)
 				}
 			case "eof":
 				_ = conn.Close()
-			case "cancel":
-				cancel()
 			}
 			select {
 			case e := <-done:

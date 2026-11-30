@@ -244,12 +244,20 @@ func (r *imageRunner) Run(_ context.Context, p string, args []string, _ []byte) 
 	}
 	text := ""
 	switch p {
+	case "/sbin/mount":
+		if slices.Equal(args, []string{"-p"}) {
+			for device, path := range r.mounts {
+				text += device + " " + path + " ufs rw 0 0\n"
+			}
+		}
+	case "/sbin/umount":
+		for device, path := range r.mounts {
+			if path == args[0] {
+				delete(r.mounts, device)
+			}
+		}
 	case mdconfig:
 		switch args[0] {
-		case "-l":
-			for unit, path := range r.images {
-				text += fmt.Sprintf("%s\tvnode\t4.0K\t%s\t-\n", unit, path)
-			}
 		case "-a":
 			if r.images == nil {
 				r.images = map[string]string{}
@@ -261,17 +269,9 @@ func (r *imageRunner) Run(_ context.Context, p string, args []string, _ []byte) 
 				return runner.Output{}, fmt.Errorf("device still mounted")
 			}
 			delete(r.images, args[2])
-		}
-	case "/sbin/mount":
-		if slices.Equal(args, []string{"-p"}) {
-			for device, path := range r.mounts {
-				text += device + " " + path + " ufs rw 0 0\n"
-			}
-		}
-	case "/sbin/umount":
-		for device, path := range r.mounts {
-			if path == args[0] {
-				delete(r.mounts, device)
+		case "-l":
+			for unit, path := range r.images {
+				text += fmt.Sprintf("%s\tvnode\t4.0K\t%s\t-\n", unit, path)
 			}
 		}
 	case savecore:

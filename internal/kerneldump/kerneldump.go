@@ -241,9 +241,9 @@ func Extract(device, dir string) (core, info string, err error) {
 		name = fmt.Sprintf("textdump.tar.%d", n)
 	}
 	switch d.Header.Compression {
-	case compressNone:
 	case compressGzip:
 		name += ".gz"
+	case compressNone:
 	case compressZstd:
 		name += ".zst"
 	default:

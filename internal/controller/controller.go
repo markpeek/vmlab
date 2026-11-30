@@ -140,8 +140,6 @@ func (c *Controller) Handle(ctx context.Context, r protocol.Request) protocol.Re
 }
 func (c *Controller) dispatch(r protocol.Request) (any, string, error) {
 	switch r.Operation {
-	case protocol.HostInit:
-		return nil, "configured storage root is ready", c.initHost(r.Confirm)
 	case protocol.HostDoctor:
 		checks := c.doctor()
 		message := "host is ready"
@@ -155,6 +153,38 @@ func (c *Controller) dispatch(r protocol.Request) (any, string, error) {
 		}
 		capabilities := c.capabilities()
 		return protocol.Doctor{Checks: checks, Capabilities: capabilities}, message, nil
+	case protocol.HostInit:
+		return nil, "configured storage root is ready", c.initHost(r.Confirm)
+	case protocol.KernelList:
+		v, e := c.listKernels()
+		return v, "kernels", e
+	case protocol.KernelRegister:
+		v, e := c.registerKernel(r)
+		return v, "kernel registered", e
+	case protocol.KernelRemove:
+		return nil, "kernel removed", c.removeKernel(r.Name)
+	case protocol.RunAnalyze:
+		v, e := c.analyze(r.Name, r.Modules)
+		return v, "run analyzed", e
+	case protocol.RunClean, protocol.VMDestroy:
+		e := c.destroy(r.Name, r.Confirm && r.Operation == protocol.VMDestroy)
+		return nil, "VM destroyed", e
+	case protocol.RunCollect:
+		v, e := c.collect(r.Name)
+		return v, "run collected", e
+	case protocol.RunExport:
+		v, e := c.exportRun(r.Name)
+		return v, "run exported", e
+	case protocol.RunStart:
+		r = protocol.Request{Name: r.Name, Template: r.Template, Kernel: r.Kernel, Build: r.Build, ModuleDirs: r.ModuleDirs, Kind: r.Kind, KernelArgs: r.KernelArgs, DumpMethod: r.DumpMethod, GuestDebug: r.GuestDebug, TPM: r.TPM, PublicKey: r.PublicKey, NoSSHKey: r.NoSSHKey, Memory: r.Memory, CPUs: r.CPUs, Disposable: true}
+		if _, e := c.create(r); e != nil {
+			return nil, "", e
+		}
+		v, e := c.start(r.Name)
+		return v, "run started", e
+	case protocol.RunStatus, protocol.VMStatus:
+		v, e := c.status(r.Name)
+		return v, "VM status", e
 	case protocol.TemplateImport:
 		v, e := c.importTemplate(r)
 		return v, "template imported", e
@@ -164,20 +194,6 @@ func (c *Controller) dispatch(r protocol.Request) (any, string, error) {
 	case protocol.TemplateRemove:
 		e := c.removeTemplate(r)
 		return nil, "template removed", e
-	case protocol.KernelRegister:
-		v, e := c.registerKernel(r)
-		return v, "kernel registered", e
-	case protocol.KernelList:
-		v, e := c.listKernels()
-		return v, "kernels", e
-	case protocol.KernelRemove:
-		return nil, "kernel removed", c.removeKernel(r.Name)
-	case protocol.VMSet:
-		v, e := c.setResources(r)
-		return v, "VM settings changed", e
-	case protocol.VMSetKernel:
-		v, e := c.setKernel(r)
-		return v, "VM kernel changed", e
 	case protocol.VMBuild:
 		v, e := c.buildVM(r.Name)
 		message := "new generation " + v.Name
@@ -185,27 +201,45 @@ func (c *Controller) dispatch(r protocol.Request) (any, string, error) {
 			message = "build unchanged; VM boots " + v.Name
 		}
 		return v, message, e
-	case protocol.VMGenerations:
-		v, e := c.listGenerations(r.Name)
-		return v, "generations", e
-	case protocol.VMGenerationPin:
-		v, e := c.pinGeneration(r)
-		return v, "generation pinned as " + r.Kernel, e
-	case protocol.RunExport:
-		v, e := c.exportRun(r.Name)
-		return v, "run exported", e
+	case protocol.VMConsole:
+		v, e := c.status(r.Name)
+		if e == nil && v.Phase != model.Running {
+			e = fmt.Errorf("VM is not running")
+		}
+		return filepath.Join(c.runtime(r.Name), "console.sock"), "console broker ready", e
 	case protocol.VMCreate:
 		v, e := c.create(r)
 		return v, "VM created", e
+	case protocol.VMGenerationPin:
+		v, e := c.pinGeneration(r)
+		return v, "generation pinned as " + r.Kernel, e
+	case protocol.VMGenerations:
+		v, e := c.listGenerations(r.Name)
+		return v, "generations", e
 	case protocol.VMList:
 		v, e := c.list()
 		return v, "VMs", e
+	case protocol.VMLogs:
+		v, e := c.logs(r.Name, r.Lines)
+		return v, "VM logs", e
+	case protocol.VMReset:
+		v, e := c.status(r.Name)
+		if e == nil && v.Phase != model.Running {
+			e = fmt.Errorf("VM is not running")
+		}
+		if e == nil {
+			e = c.engineFor(v).reset(v)
+		}
+		return v, "VM reset", e
+	case protocol.VMSet:
+		v, e := c.setResources(r)
+		return v, "VM settings changed", e
+	case protocol.VMSetKernel:
+		v, e := c.setKernel(r)
+		return v, "VM kernel changed", e
 	case protocol.VMStart:
 		v, e := c.startWith(r.Name, r.Repair, r.Generation)
 		return v, "VM started", e
-	case protocol.VMStatus, protocol.RunStatus:
-		v, e := c.status(r.Name)
-		return v, "VM status", e
 	case protocol.VMStats:
 		v, e := c.status(r.Name)
 		if e != nil {
@@ -222,43 +256,9 @@ func (c *Controller) dispatch(r protocol.Request) (any, string, error) {
 	case protocol.VMStop:
 		v, e := c.stop(r.Name, r.Force)
 		return v, "stop requested", e
-	case protocol.VMReset:
-		v, e := c.status(r.Name)
-		if e == nil && v.Phase != model.Running {
-			e = fmt.Errorf("VM is not running")
-		}
-		if e == nil {
-			e = c.engineFor(v).reset(v)
-		}
-		return v, "VM reset", e
-	case protocol.VMDestroy, protocol.RunClean:
-		e := c.destroy(r.Name, r.Confirm && r.Operation == protocol.VMDestroy)
-		return nil, "VM destroyed", e
-	case protocol.VMConsole:
-		v, e := c.status(r.Name)
-		if e == nil && v.Phase != model.Running {
-			e = fmt.Errorf("VM is not running")
-		}
-		return filepath.Join(c.runtime(r.Name), "console.sock"), "console broker ready", e
-	case protocol.VMLogs:
-		v, e := c.logs(r.Name, r.Lines)
-		return v, "VM logs", e
 	case protocol.VMTPMReset:
 		v, e := c.resetTPM(r.Name, r.Confirm)
 		return v, "TPM reset to its manufactured state", e
-	case protocol.RunStart:
-		r = protocol.Request{Name: r.Name, Template: r.Template, Kernel: r.Kernel, Build: r.Build, ModuleDirs: r.ModuleDirs, Kind: r.Kind, KernelArgs: r.KernelArgs, DumpMethod: r.DumpMethod, GuestDebug: r.GuestDebug, TPM: r.TPM, PublicKey: r.PublicKey, NoSSHKey: r.NoSSHKey, Memory: r.Memory, CPUs: r.CPUs, Disposable: true}
-		if _, e := c.create(r); e != nil {
-			return nil, "", e
-		}
-		v, e := c.start(r.Name)
-		return v, "run started", e
-	case protocol.RunCollect:
-		v, e := c.collect(r.Name)
-		return v, "run collected", e
-	case protocol.RunAnalyze:
-		v, e := c.analyze(r.Name, r.Modules)
-		return v, "run analyzed", e
 	}
 	return nil, "", fmt.Errorf("unknown operation")
 }

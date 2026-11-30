@@ -302,7 +302,7 @@ var errDamaged = errors.New("e2fsck -p could not fix it")
 // from the kernel build and are its input.
 func depmodOutput(name string) bool {
 	switch name {
-	case "modules.order", "modules.builtin", "modules.builtin.modinfo":
+	case "modules.builtin", "modules.builtin.modinfo", "modules.order":
 		return false
 	}
 	return strings.HasPrefix(name, "modules.")

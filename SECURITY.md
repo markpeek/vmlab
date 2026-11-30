@@ -37,10 +37,15 @@ differences are listed in section 5.
   unknown fields and trailing data on the line are rejected, so a request
   from a client of another version is refused rather than partly
   understood. Anything after the newline is ignored.
-- **No peer identity or audit trail.** The daemon doesn't check which user
-  connected (no `getpeereid` or `SO_PEERCRED`) and records no uid with a VM.
-  It logs connection errors to syslog or the journal, but not requests, so
-  there is no per-request record of who did what.
+- **Peer identity, recorded but not enforced.** The daemon reads each
+  caller's user and groups from the socket (`LOCAL_PEERCRED` on FreeBSD,
+  `SO_PEERCRED` and `SO_PEERGROUPS` on Linux), as the kernel recorded them at
+  `connect(2)`. A connection whose credentials can't be read is refused.
+  `vm create` and `run start` record the caller as the VM's `owner`, shown by
+  `vm status` and copied into the run's `vm.json`. VMs created before this
+  have no owner. Nothing is refused based on the owner yet. The daemon logs
+  connection errors to syslog or the journal, but not requests, so there is
+  still no per-request record of who did what.
 - **No shell.** Host commands run from fixed paths with argument arrays,
   never through a shell. The controller's commands go through
   `internal/runner`, where absolute paths are a convention the code keeps,
@@ -136,7 +141,7 @@ The lab group is a privileged group by design. Any member can:
 - read every collected artifact, including crash dumps that contain guest
   memory;
 - stop, reset, collect and destroy any disposable VM, including other users'
-  VMs (there is no per-user ownership).
+  VMs (the owner is recorded, but not enforced).
 
 Add only trusted users to the lab group.
 
@@ -218,8 +223,9 @@ kernel's module tree into an ext2/3/4 root with e2fsprogs, as above.
   user who created it. Each start rewrites root's `authorized_keys`, so a
   removed key is revoked at the next start. A VM created with `--no-ssh-key`
   keeps its template's keys while no key reaches it.
-  "Creator" means whichever key the client sent: the daemon doesn't check who
-  is connecting, and every lab user can see each VM's key and its comment in
+  "Creator" here means whichever key the client sent. The daemon records
+  the connecting user as `owner`, but it doesn't tie the key to that user,
+  and every lab user can see each VM's key and its comment in
   `vm status --json`. Other lab users can't SSH in with their own keys, but
   this is not isolation: any lab user can still use its console, stop it or
   destroy it (see "What lab users can do").
@@ -307,8 +313,9 @@ In priority order:
 5. **One request at a time.** The controller serializes requests, so a slow
    one delays every lab user, for as long as its commands' timeouts allow.
    `hypervisor.log` is not rotated.
-6. **No per-user ownership, quotas or audit trail** within the lab group. The
-   daemon doesn't know which user sent a request.
+6. **No per-user enforcement, quotas or audit trail** within the lab group.
+   The daemon knows which user sent each request and records a VM's owner,
+   but it allows every lab user the same operations and logs no requests.
 
 ## 7. Reporting
 

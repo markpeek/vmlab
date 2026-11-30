@@ -18,6 +18,7 @@ import (
 
 	"vmlab/internal/config"
 	"vmlab/internal/controller"
+	"vmlab/internal/peer"
 	"vmlab/internal/protocol"
 	"vmlab/internal/runner"
 )
@@ -102,7 +103,7 @@ func Run(ctx context.Context, cfg config.Config) error {
 		go func() {
 			defer wg.Done()
 			defer func() { _ = conn.Close() }()
-			if e := Serve(ctx, conn, c); e != nil {
+			if e := Serve(identify(ctx, conn, c)); e != nil {
 				_, _ = fmt.Fprintln(os.Stderr, "vmlabd:", e)
 			}
 		}()
@@ -111,6 +112,24 @@ func Run(ctx context.Context, cfg config.Config) error {
 
 type Handler interface {
 	Handle(context.Context, protocol.Request) protocol.Response
+}
+
+// identify adds the caller's credentials to the request's context. A
+// connection whose credentials can't be read is answered with the error
+// and never handled.
+func identify(ctx context.Context, conn *net.UnixConn, h Handler) (context.Context, net.Conn, Handler) {
+	id, e := peer.FromConn(conn)
+	if e != nil {
+		return ctx, conn, refuse{e}
+	}
+	return peer.NewContext(ctx, id), conn, h
+}
+
+// refuse answers every request with its error.
+type refuse struct{ err error }
+
+func (r refuse) Handle(context.Context, protocol.Request) protocol.Response {
+	return protocol.Failure(r.err)
 }
 
 func Serve(ctx context.Context, conn net.Conn, h Handler) error {

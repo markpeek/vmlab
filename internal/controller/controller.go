@@ -5,14 +5,17 @@ import (
 	"context"
 	"fmt"
 	"os"
+	"os/user"
 	"path/filepath"
 	"slices"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
 
 	"vmlab/internal/config"
 	"vmlab/internal/model"
+	"vmlab/internal/peer"
 	"vmlab/internal/protocol"
 	"vmlab/internal/runner"
 	"vmlab/internal/sshkey"
@@ -104,6 +107,8 @@ func (c *Controller) Handle(ctx context.Context, r protocol.Request) protocol.Re
 		return protocol.Failure(fmt.Errorf("vmlabd is stopping; retry when it is back"))
 	}
 	c.ctx = context.WithoutCancel(ctx)
+	// Clear it on return, so nothing after this request sees its caller.
+	defer func() { c.ctx = context.Background() }()
 	if e := r.Validate(); e != nil {
 		return protocol.Failure(e)
 	}
@@ -560,7 +565,7 @@ func (c *Controller) create(r protocol.Request) (v model.VM, err error) {
 		}
 	}()
 	v = model.VM{Record: model.NewRecord(), Name: r.Name, Template: r.Template, Kernel: pending.Kernel, Build: pending.Build, Generation: pending.Generation, StorageBackend: v.StorageBackend, Dataset: v.Dataset, Disk: v.Disk, DumpDataset: v.DumpDataset, DumpDevice: v.DumpDevice, Memory: mem, CPUs: cpus, ConsoleUnit: unit, Tap: fmt.Sprintf("tap%d", tap), Address: address, Disposable: r.Disposable, Passthrough: append([]string{}, r.Passthrough...), Share9P: r.Share9P, GDBPort: r.GDBPort, Phase: model.Created, CreatedAt: c.now(),
-		GuestOSName: guest.os, HypervisorName: guest.hypervisor, ProvisionMode: guest.provisioning, MAC: macFor(tap), KernelArgs: r.KernelArgs, DumpMethod: guest.dumpMethod, RootDevice: t.RootDevice, GuestDebug: r.GuestDebug, TPM: tpm, Emulated: guest.emulated, PublicKey: publicKey, NoSSHKey: r.NoSSHKey}
+		GuestOSName: guest.os, HypervisorName: guest.hypervisor, ProvisionMode: guest.provisioning, MAC: macFor(tap), KernelArgs: r.KernelArgs, DumpMethod: guest.dumpMethod, RootDevice: t.RootDevice, GuestDebug: r.GuestDebug, TPM: tpm, Emulated: guest.emulated, PublicKey: publicKey, NoSSHKey: r.NoSSHKey, Owner: c.caller()}
 	if guest.arch != model.AMD64 {
 		v.ArchName = guest.arch
 	}
@@ -573,6 +578,20 @@ func (c *Controller) create(r protocol.Request) (v model.VM, err error) {
 		}
 	}
 	return v, c.save(v)
+}
+
+// caller is the user who sent the current request, or nil when its context
+// carries no peer credentials, as in tests that call Handle directly.
+func (c *Controller) caller() *model.Owner {
+	id, ok := peer.FromContext(c.ctx)
+	if !ok {
+		return nil
+	}
+	o := &model.Owner{UID: id.UID}
+	if u, e := user.LookupId(strconv.FormatUint(uint64(id.UID), 10)); e == nil {
+		o.User = u.Username
+	}
+	return o
 }
 
 // checkSSHKeys validates the creating user's public key and refuses a VM no

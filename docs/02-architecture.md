@@ -120,7 +120,9 @@ The root daemon:
 - at startup, moves symbol sets from earlier releases into the kernel store
   (section 5.5);
 - binds the control socket with group read/write permission;
-- accepts one newline-terminated JSON request per connection;
+- accepts one newline-terminated JSON request per connection, and reads the
+  caller's user and groups from the socket's peer credentials, refusing the
+  connection if it can't (`internal/peer`);
 - handles one request at a time, behind an internal lock;
 - returns one structured JSON response.
 
@@ -855,6 +857,8 @@ logs for offline analysis.
 - Every socket request and response carries `version: 2`. Any other version
   is rejected.
 - A connection carries one newline-terminated request of at most 1 MiB.
+- A VM record's `owner` (`uid`, and `user` as named when recorded) is the
+  caller whose request created it. Records from earlier releases have none.
 - Durable JSON records are written with `schema_version: 3`. Version 3
   replaced symbol sets with kernels; version 2 added guest operating systems,
   hypervisors and provisioning.

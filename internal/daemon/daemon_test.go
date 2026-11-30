@@ -4,6 +4,7 @@ import (
 	"bufio"
 	"context"
 	"encoding/json"
+	"errors"
 	"net"
 	"os"
 	"path/filepath"
@@ -11,6 +12,7 @@ import (
 	"syscall"
 	"testing"
 	"vmlab/internal/config"
+	"vmlab/internal/peer"
 	"vmlab/internal/protocol"
 )
 
@@ -55,6 +57,79 @@ func TestSocketRequests(t *testing.T) {
 		})
 	}
 }
+
+// identityHandler records the identity each request's context carries.
+type identityHandler struct {
+	id peer.Identity
+	ok bool
+}
+
+func (h *identityHandler) Handle(ctx context.Context, r protocol.Request) protocol.Response {
+	h.id, h.ok = peer.FromContext(ctx)
+	return protocol.Success(r.Operation, []string{})
+}
+
+func TestRequestsCarryTheCallersIdentity(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "control.sock")
+	l, e := net.ListenUnix("unix", &net.UnixAddr{Name: path, Net: "unix"})
+	if e != nil {
+		t.Fatal(e)
+	}
+	defer func() { _ = l.Close() }()
+	client, e := net.Dial("unix", path)
+	if e != nil {
+		t.Fatal(e)
+	}
+	defer func() { _ = client.Close() }()
+	conn, e := l.AcceptUnix()
+	if e != nil {
+		t.Fatal(e)
+	}
+	h := &identityHandler{}
+	done := make(chan error, 1)
+	go func() { defer func() { _ = conn.Close() }(); done <- Serve(identify(context.Background(), conn, h)) }()
+	if _, e = client.Write([]byte("{\"version\":3,\"operation\":\"template_list\"}\n")); e != nil {
+		t.Fatal(e)
+	}
+	if _, e = bufio.NewReader(client).ReadBytes('\n'); e != nil {
+		t.Fatal(e)
+	}
+	if e = <-done; e != nil {
+		t.Fatal(e)
+	}
+	if !h.ok || h.id.UID != uint32(os.Geteuid()) {
+		t.Fatalf("identity %+v (%v), want uid %d", h.id, h.ok, os.Geteuid())
+	}
+}
+
+func TestUnreadableCredentialsAreRefused(t *testing.T) {
+	server, client := net.Pipe()
+	defer func() { _ = client.Close() }()
+	h := &handler{}
+	done := make(chan error, 1)
+	go func() {
+		defer func() { _ = server.Close() }()
+		done <- Serve(context.Background(), server, refuse{errors.New("read peer credentials: no")})
+	}()
+	if _, e := client.Write([]byte("{\"version\":3,\"operation\":\"template_list\"}\n")); e != nil {
+		t.Fatal(e)
+	}
+	line, e := bufio.NewReader(client).ReadBytes('\n')
+	if e != nil {
+		t.Fatal(e)
+	}
+	var r protocol.Response
+	if e = json.Unmarshal(line, &r); e != nil {
+		t.Fatal(e)
+	}
+	if r.OK || !strings.Contains(string(line), "peer credentials") || h.calls != 0 {
+		t.Fatalf("got %s", line)
+	}
+	if e = <-done; e != nil {
+		t.Fatal(e)
+	}
+}
+
 func TestOversizeAndTruncation(t *testing.T) {
 	for _, body := range []string{strings.Repeat("x", protocol.MaxRequest+1) + "\n", "{"} {
 		server, client := net.Pipe()

@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"os"
+	"os/user"
 	"path/filepath"
 	"reflect"
 	"slices"
@@ -13,6 +14,7 @@ import (
 
 	"vmlab/internal/config"
 	"vmlab/internal/model"
+	"vmlab/internal/peer"
 	"vmlab/internal/protocol"
 	"vmlab/internal/runner"
 	"vmlab/internal/store"
@@ -115,6 +117,32 @@ func TestCreatesDisposableVMWithExactResources(t *testing.T) {
 	second := createTest(t, c, "case-two", false, true)
 	if second.ConsoleUnit != 1 || second.Tap != "tap1" || second.Address != "192.0.2.11" {
 		t.Fatal(second)
+	}
+}
+func TestCreateRecordsTheCallerAsOwner(t *testing.T) {
+	dir, _, c := testController(t)
+	seed(t, c, dir)
+	uid := uint32(os.Getuid())
+	ctx := peer.NewContext(context.Background(), peer.Identity{UID: uid, GIDs: []uint32{uint32(os.Getgid())}})
+	response := c.Handle(ctx, protocol.Request{Version: protocol.Version, Operation: "vm_create", Name: "owned", Template: "base", Kernel: "debug", Disposable: true})
+	if !response.OK {
+		t.Fatal(response.Message)
+	}
+	v, e := c.load("owned")
+	if e != nil {
+		t.Fatal(e)
+	}
+	want := &model.Owner{UID: uid}
+	if u, e := user.Current(); e == nil {
+		want.User = u.Username
+	}
+	if !reflect.DeepEqual(v.Owner, want) {
+		t.Fatalf("owner %+v, want %+v", v.Owner, want)
+	}
+	// A request with no peer credentials, as from these tests' direct
+	// calls, records no owner rather than a wrong one.
+	if anonymous := createTest(t, c, "anonymous", false, true); anonymous.Owner != nil {
+		t.Fatalf("owner %+v without credentials", anonymous.Owner)
 	}
 }
 func TestNinePShareIsConfinedToVMState(t *testing.T) {

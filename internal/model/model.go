@@ -232,9 +232,20 @@ type VM struct {
 	// authorized_keys alone while no key reaches it. Otherwise vmlab owns the
 	// file and every start rewrites it, so a removed key is revoked.
 	NoSSHKey bool `json:"no_ssh_key,omitempty"`
+	// Owner is the user whose request created the VM, from the control
+	// socket's peer credentials. VMs created before vmlab recorded it have
+	// none.
+	Owner *Owner `json:"owner,omitempty"`
 	// Problem is why vm list couldn't load this VM's record; the other
 	// fields are then empty. It is reported, never stored.
 	Problem string `json:"problem,omitempty"`
+}
+
+// Owner identifies a user. User is the name UID had when it was recorded,
+// kept so the record stays readable if the account is renamed or removed.
+type Owner struct {
+	UID  uint32 `json:"uid"`
+	User string `json:"user,omitempty"`
 }
 
 // TPM types. A swtpm TPM is a software TPM process per VM run.

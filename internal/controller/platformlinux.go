@@ -11,6 +11,7 @@ import (
 	"strconv"
 	"strings"
 
+	"vmlab/internal/config"
 	"vmlab/internal/model"
 	"vmlab/internal/protocol"
 	"vmlab/internal/runner"
@@ -41,7 +42,7 @@ func (h *linuxPlatform) processes(runner.Runner) Processes {
 func (h *linuxPlatform) doctor() []protocol.DoctorCheck {
 	c := h.c
 	paths := []string{ipProgram, linuxMnt, linuxUmnt}
-	if c.Config.StorageBackend == "file" {
+	if c.Config.StorageBackend == config.StorageFile {
 		paths = append(paths, losetup, findmnt)
 	} else {
 		paths = append(paths, zfs)

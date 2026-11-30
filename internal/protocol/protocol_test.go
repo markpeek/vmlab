@@ -9,7 +9,7 @@ import (
 
 func TestOperations(t *testing.T) {
 	for _, op := range Operations {
-		t.Run(op, func(t *testing.T) {
+		t.Run(string(op), func(t *testing.T) {
 			fixture := fmt.Sprintf(`{"version":3,"operation":%q,"name":"test","source":"/imports/input","template":"base","kernel":"debug","kind":"bundle","cpus":2,"passthrough":[],"lines":200}`, op)
 			r, e := Decode([]byte(fixture))
 			if e != nil {

@@ -248,8 +248,18 @@ type Owner struct {
 	User string `json:"user,omitempty"`
 }
 
+// Kernel kinds: a build is a kernel build tree, such as
+// /usr/obj/.../sys/GENERIC, and a bundle a directory of the kernel's files.
+const (
+	KernelKindBuild  = "build"
+	KernelKindBundle = "bundle"
+)
+
 // TPM types. A swtpm TPM is a software TPM process per VM run.
 const TPMSwtpm = "swtpm"
+
+// TPMNone, in a request, asks for no TPM even when the template has one.
+const TPMNone = "none"
 
 // TPMDevice is the reported state of a VM's TPM.
 type TPMDevice struct {

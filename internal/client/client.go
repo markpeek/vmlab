@@ -76,7 +76,7 @@ func Command() *cobra.Command {
 	groups["vm"].AddCommand(groups["vm tpm"])
 	groups["vm generation"] = &cobra.Command{Use: "generation", Short: "Manage generations of a VM's build"}
 	groups["vm"].AddCommand(groups["vm generation"])
-	add := func(group, use, operation string, n int) *cobra.Command {
+	add := func(group, use string, operation protocol.Operation, n int) *cobra.Command {
 		r := protocol.Request{Version: protocol.Version, Operation: operation}
 		var size, memory, publicKey string
 		var cpus, gdb uint16
@@ -104,7 +104,7 @@ func Command() *cobra.Command {
 			if cmd.Flags().Changed("generation") {
 				r.Generation = &generation
 			}
-			if (operation == "vm_create" || operation == "run_start") && !r.NoSSHKey {
+			if (operation == protocol.VMCreate || operation == protocol.RunStart) && !r.NoSSHKey {
 				key, _, e := resolvePublicKey(publicKey)
 				if e != nil {
 					return e
@@ -113,7 +113,7 @@ func Command() *cobra.Command {
 					_, _ = fmt.Fprintf(cmd.ErrOrStderr(), "vmlab: warning: no SSH public key found, so the guest gets only the host's ssh_authorized_keys; set identity or public_key in vmlab/client.toml, %s, or --public-key\n", PublicKeyVariable)
 				}
 			}
-			if operation == "vm_generation_pin" {
+			if operation == protocol.VMGenerationPin {
 				n, e := strconv.ParseUint(args[1], 10, 32)
 				if e != nil {
 					return fmt.Errorf("invalid generation %q", args[1])
@@ -135,22 +135,22 @@ func Command() *cobra.Command {
 		}
 		f := cmd.Flags()
 		switch operation {
-		case "template_import":
+		case protocol.TemplateImport:
 			f.StringVar(&size, "size", "", "Template volume size")
-			f.StringVar(&r.GuestOS, "guest-os", "freebsd", "Guest operating system: freebsd or linux")
+			f.StringVar(&r.GuestOS, "guest-os", model.FreeBSD, "Guest operating system: freebsd or linux")
 			f.StringVar(&r.RootDevice, "root-device", "", "Linux root= argument for direct kernel boot, such as /dev/vda1")
 			f.StringVar(&r.Arch, "arch", "amd64", "Guest architecture: amd64, arm64 or i386")
 			f.StringVar(&r.TPM, "tpm", "", "Default TPM for VMs created from this template: swtpm or none")
-		case "host_init", "template_remove", "vm_destroy":
+		case protocol.HostInit, protocol.TemplateRemove, protocol.VMDestroy:
 			f.BoolVar(&r.Confirm, "confirm", false, "Confirm destruction")
-		case "vm_tpm_reset":
+		case protocol.VMTPMReset:
 			f.BoolVar(&r.Confirm, "confirm", false, "Confirm discarding a non-disposable VM's TPM identity")
-		case "kernel_register":
-			f.StringVar(&r.Kind, "kind", "build", "build (a kernel build tree) or bundle")
-			f.StringVar(&r.GuestOS, "guest-os", "freebsd", "Guest operating system: freebsd or linux")
+		case protocol.KernelRegister:
+			f.StringVar(&r.Kind, "kind", model.KernelKindBuild, "build (a kernel build tree) or bundle")
+			f.StringVar(&r.GuestOS, "guest-os", model.FreeBSD, "Guest operating system: freebsd or linux")
 			f.StringArrayVar(&r.ModuleDirs, "modules", nil, "Directory of out-of-tree modules to include")
-		case "vm_create", "run_start", "vm_set_kernel":
-			if operation != "vm_set_kernel" {
+		case protocol.VMCreate, protocol.RunStart, protocol.VMSetKernel:
+			if operation != protocol.VMSetKernel {
 				f.StringVar(&r.Template, "template", "", "Template name")
 				_ = cmd.MarkFlagRequired("template")
 			}
@@ -160,7 +160,7 @@ func Command() *cobra.Command {
 			f.StringVar(&r.Kind, "kind", "", "With --build: build (default) or bundle")
 			cmd.MarkFlagsOneRequired("kernel", "build")
 			cmd.MarkFlagsMutuallyExclusive("kernel", "build")
-			if operation == "vm_set_kernel" {
+			if operation == protocol.VMSetKernel {
 				break
 			}
 			f.StringVar(&r.KernelArgs, "kernel-args", "", "Extra Linux kernel arguments for direct kernel boot")
@@ -172,50 +172,65 @@ func Command() *cobra.Command {
 			cmd.MarkFlagsMutuallyExclusive("public-key", "no-ssh-key")
 			f.StringVar(&memory, "memory", "", "Guest memory, such as 4G (default: default_memory)")
 			f.Uint16Var(&cpus, "cpus", 0, "vCPU count (default: default_cpus)")
-			if operation == "vm_create" {
+			if operation == protocol.VMCreate {
 				f.StringArrayVar(&r.Passthrough, "passthrough", nil, "Allowlisted PCI selector")
 				f.BoolVar(&r.Share9P, "share-9p", false, "Private disposable 9P share")
 				f.Uint16Var(&gdb, "gdb-port", 0, "Loopback GDB port")
 				f.BoolVar(&r.Disposable, "disposable", false, "Allow cleanup without confirmation")
 			}
-		case "vm_set":
+		case protocol.VMSet:
 			f.StringVar(&memory, "memory", "", "Guest memory, such as 4G")
 			f.Uint16Var(&cpus, "cpus", 0, "vCPU count")
 			cmd.MarkFlagsOneRequired("cpus", "memory")
-		case "vm_start":
+		case protocol.VMStart:
 			f.Uint32Var(&generation, "generation", 0, "Boot this generation of the VM's build, which becomes current")
 			f.BoolVar(&r.Repair, "repair", false, "If the guest's root file system is damaged, repair it (fsck_ffs -y for FreeBSD guests, e2fsck -fy for Linux guests on QEMU), which can remove damaged files")
-		case "vm_stop":
+		case protocol.VMStop:
 			f.BoolVar(&r.Force, "force", false, "Force poweroff")
-		case "vm_logs":
+		case protocol.VMLogs:
 			f.Uint64Var(&r.Lines, "lines", 200, "Number of lines")
-		case "run_analyze":
+		case protocol.RunAnalyze:
 			f.StringArrayVar(&r.Modules, "module", nil, "Kernel module to load debug information for (FreeBSD: with sibling .ko.debug); the run kernel's out-of-tree modules load without it")
 		}
 		groups[group].AddCommand(cmd)
 		return cmd
 	}
-	add("host", "init", "host_init", 0)
-	add("host", "doctor", "host_doctor", 0)
-	add("template", "import NAME SOURCE", "template_import", 2)
-	add("template", "list", "template_list", 0)
-	add("template", "remove NAME", "template_remove", 1)
-	add("kernel", "register NAME SOURCE", "kernel_register", 2).Short = "Store a named kernel from a build tree or bundle"
-	add("kernel", "list", "kernel_list", 0).Short = "List named kernels, their size and users"
-	add("kernel", "remove NAME", "kernel_remove", 1).Short = "Remove a named kernel no VM uses"
-	add("vm", "list", "vm_list", 0)
-	add("vm", "build NAME", "vm_build", 1).Short = "Take a generation of the VM's build if it changed; the next start boots it"
-	add("vm", "generations NAME", "vm_generations", 1).Short = "List the generations of a VM's build"
-	add("vm", "set NAME", "vm_set", 1).Short = "Change a stopped VM's vCPUs or memory for its next start"
-	add("vm", "set-kernel NAME", "vm_set_kernel", 1).Short = "Switch a stopped VM to another named kernel or build"
-	add("vm generation", "pin NAME GENERATION KERNEL", "vm_generation_pin", 3).Short = "Keep a generation as a named kernel"
-	add("run", "export NAME", "run_export", 1).Short = "Copy the latest run's kernel files into it, for analysis elsewhere"
-	add("vm tpm", "reset NAME", "vm_tpm_reset", 1).Short = "Return a stopped VM's TPM to its manufactured state"
-	for _, verb := range []string{"create", "start", "status", "stats", "stop", "reset", "destroy", "logs"} {
-		add("vm", verb+" NAME", "vm_"+verb, 1)
+	add("host", "init", protocol.HostInit, 0)
+	add("host", "doctor", protocol.HostDoctor, 0)
+	add("template", "import NAME SOURCE", protocol.TemplateImport, 2)
+	add("template", "list", protocol.TemplateList, 0)
+	add("template", "remove NAME", protocol.TemplateRemove, 1)
+	add("kernel", "register NAME SOURCE", protocol.KernelRegister, 2).Short = "Store a named kernel from a build tree or bundle"
+	add("kernel", "list", protocol.KernelList, 0).Short = "List named kernels, their size and users"
+	add("kernel", "remove NAME", protocol.KernelRemove, 1).Short = "Remove a named kernel no VM uses"
+	add("vm", "list", protocol.VMList, 0)
+	add("vm", "build NAME", protocol.VMBuild, 1).Short = "Take a generation of the VM's build if it changed; the next start boots it"
+	add("vm", "generations NAME", protocol.VMGenerations, 1).Short = "List the generations of a VM's build"
+	add("vm", "set NAME", protocol.VMSet, 1).Short = "Change a stopped VM's vCPUs or memory for its next start"
+	add("vm", "set-kernel NAME", protocol.VMSetKernel, 1).Short = "Switch a stopped VM to another named kernel or build"
+	add("vm generation", "pin NAME GENERATION KERNEL", protocol.VMGenerationPin, 3).Short = "Keep a generation as a named kernel"
+	add("run", "export NAME", protocol.RunExport, 1).Short = "Copy the latest run's kernel files into it, for analysis elsewhere"
+	add("vm tpm", "reset NAME", protocol.VMTPMReset, 1).Short = "Return a stopped VM's TPM to its manufactured state"
+	for verb, operation := range map[string]protocol.Operation{
+		"create":  protocol.VMCreate,
+		"destroy": protocol.VMDestroy,
+		"logs":    protocol.VMLogs,
+		"reset":   protocol.VMReset,
+		"start":   protocol.VMStart,
+		"stats":   protocol.VMStats,
+		"status":  protocol.VMStatus,
+		"stop":    protocol.VMStop,
+	} {
+		add("vm", verb+" NAME", operation, 1)
 	}
-	for _, verb := range []string{"start", "status", "collect", "analyze", "clean"} {
-		add("run", verb+" NAME", "run_"+verb, 1)
+	for verb, operation := range map[string]protocol.Operation{
+		"analyze": protocol.RunAnalyze,
+		"clean":   protocol.RunClean,
+		"collect": protocol.RunCollect,
+		"start":   protocol.RunStart,
+		"status":  protocol.RunStatus,
+	} {
+		add("run", verb+" NAME", operation, 1)
 	}
 	for _, verb := range []string{"console", "ssh", "push", "pull"} {
 		var remote Remote
@@ -244,9 +259,9 @@ func Command() *cobra.Command {
 					return e
 				}
 			}
-			op := "vm_status"
+			op := protocol.VMStatus
 			if v == "console" {
-				op = "vm_console"
+				op = protocol.VMConsole
 			}
 			response, e := RPC(cmd.Context(), socket, protocol.Request{Version: protocol.Version, Operation: op, Name: args[0]})
 			if e != nil {
@@ -345,22 +360,22 @@ func waitCommand(socket *string, jsonOutput *bool) *cobra.Command {
 	}
 	return cmd
 }
-func render(w io.Writer, jsonOutput bool, operation string, r protocol.Response) error {
+func render(w io.Writer, jsonOutput bool, operation protocol.Operation, r protocol.Response) error {
 	if jsonOutput {
 		e := json.NewEncoder(w)
 		e.SetIndent("", "  ")
 		return e.Encode(r)
 	}
-	if operation == "vm_list" && r.OK {
+	if operation == protocol.VMList && r.OK {
 		return renderVMs(w, r.Data)
 	}
-	if (operation == "kernel_list" || operation == "vm_generations") && r.OK {
-		return renderKernels(w, r.Data, operation == "vm_generations")
+	if (operation == protocol.KernelList || operation == protocol.VMGenerations) && r.OK {
+		return renderKernels(w, r.Data, operation == protocol.VMGenerations)
 	}
-	if (operation == "kernel_register" || operation == "vm_build" || operation == "vm_generation_pin") && r.OK {
+	if (operation == protocol.KernelRegister || operation == protocol.VMBuild || operation == protocol.VMGenerationPin) && r.OK {
 		return renderKernel(w, r.Message, r.Data)
 	}
-	if operation == "host_doctor" {
+	if operation == protocol.HostDoctor {
 		var d protocol.Doctor
 		if e := json.Unmarshal(r.Data, &d); e != nil {
 			return e

@@ -33,12 +33,6 @@ import (
 // state_root/generations/VM. A stored file is kept while any kernel, or any
 // collected run's copy of one, lists it.
 
-// Kernel source kinds: a build tree, or a bundle of files at its top level.
-const (
-	kindBuild  = "build"
-	kindBundle = "bundle"
-)
-
 var hashRE = regexp.MustCompile(`^[0-9a-f]{64}$`)
 
 func (c *Controller) storeDir() string { return filepath.Join(c.Config.StateRoot, "store") }
@@ -484,10 +478,10 @@ func bzImageVersion(p string) (string, error) {
 // sourceFor is how a request names a kernel source.
 func kernelKind(kind string) (string, error) {
 	switch kind {
-	case "", kindBuild:
-		return kindBuild, nil
-	case kindBundle:
-		return kindBundle, nil
+	case "", model.KernelKindBuild:
+		return model.KernelKindBuild, nil
+	case model.KernelKindBundle:
+		return model.KernelKindBundle, nil
 	}
 	return "", fmt.Errorf("kernel kind must be build or bundle")
 }
@@ -1143,7 +1137,7 @@ func (c *Controller) migrateSymbolSets() error {
 			return fmt.Errorf("symbol set %s: manifest hash doesn't match its files", name)
 		}
 		if k.SourceKind == "host-build" {
-			k.SourceKind = kindBuild
+			k.SourceKind = model.KernelKindBuild
 		}
 		k.Name = name
 		k.UpgradeRecord()

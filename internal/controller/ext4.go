@@ -219,7 +219,7 @@ var attachLinuxRoot = func(c *Controller, v model.VM, p ext4Plan, fn func(string
 		}
 		return fn(device)
 	}
-	if v.StorageBackend == "file" {
+	if v.StorageBackend == config.StorageFile {
 		return c.withImage(v.Disk, filepath.Join(c.runtime(v.Name), "mount"), run)
 	}
 	return run(v.Disk)

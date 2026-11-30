@@ -23,7 +23,7 @@ import (
 // resources when an administrator changes the selected backend.
 func backend(s string) string {
 	if s == "" {
-		return "zfs"
+		return config.StorageZFS
 	}
 	return s
 }
@@ -36,7 +36,7 @@ func (c *Controller) validateTemplate(t model.Template, name string) error {
 	if t.Name != name || backend(t.StorageBackend) != c.Config.StorageBackend {
 		return fmt.Errorf("template storage backend does not match configuration")
 	}
-	if c.Config.StorageBackend == "file" {
+	if c.Config.StorageBackend == config.StorageFile {
 		if t.Disk != c.filePath("templates", name+".raw") || t.Dataset != "" || t.Snapshot != "" {
 			return fmt.Errorf("invalid file template state")
 		}
@@ -52,7 +52,7 @@ func (c *Controller) validateVMStorage(v model.VM) error {
 	if backend(v.StorageBackend) != c.Config.StorageBackend {
 		return fmt.Errorf("VM storage backend does not match configuration")
 	}
-	if c.Config.StorageBackend == "file" {
+	if c.Config.StorageBackend == config.StorageFile {
 		dir := c.filePath("vms", v.Name)
 		if v.Dataset != "" || v.DumpDataset != "" || v.Disk != filepath.Join(dir, "disk.raw") || v.DumpDevice != filepath.Join(dir, "dump.raw") {
 			return fmt.Errorf("VM state does not match owned files")
@@ -234,7 +234,7 @@ func syncDirectory(path string) error {
 
 func (c *Controller) importDisk(name, source, size string, in *os.File) (t model.Template, err error) {
 	t = model.Template{Record: model.NewRecord(), StorageBackend: c.Config.StorageBackend, Name: name, Source: source, CreatedAt: c.now()}
-	if c.Config.StorageBackend == "file" {
+	if c.Config.StorageBackend == config.StorageFile {
 		if err = c.initFileStorage(); err != nil {
 			return t, err
 		}
@@ -242,7 +242,7 @@ func (c *Controller) importDisk(name, source, size string, in *os.File) (t model
 		if e != nil {
 			return t, e
 		}
-		t.StorageBackend = "file"
+		t.StorageBackend = config.StorageFile
 		t.Disk = c.filePath("templates", name+".raw")
 		err = allocateImage(in, t.Disk, n)
 		return t, err
@@ -277,7 +277,7 @@ func (c *Controller) removeTemplateDisk(t model.Template) error {
 	if err := c.validateTemplate(t, t.Name); err != nil {
 		return err
 	}
-	if c.Config.StorageBackend == "file" {
+	if c.Config.StorageBackend == config.StorageFile {
 		if err := privatePath(t.Disk, true); err != nil {
 			return err
 		}
@@ -296,7 +296,7 @@ func (c *Controller) removeTemplateDisk(t model.Template) error {
 func (c *Controller) createDisks(name string, t model.Template) (v model.VM, err error) {
 	v.Name = name
 	v.StorageBackend = c.Config.StorageBackend
-	if c.Config.StorageBackend == "file" {
+	if c.Config.StorageBackend == config.StorageFile {
 		in, e := c.openImage(t.Disk)
 		if e != nil {
 			return v, e
@@ -314,7 +314,7 @@ func (c *Controller) createDisks(name string, t model.Template) (v model.VM, err
 				_ = os.RemoveAll(dir)
 			}
 		}()
-		v.StorageBackend = "file"
+		v.StorageBackend = config.StorageFile
 		v.Disk = filepath.Join(dir, "disk.raw")
 		v.DumpDevice = filepath.Join(dir, "dump.raw")
 		info, e := in.Stat()
@@ -370,7 +370,7 @@ func (c *Controller) removeDisks(v model.VM) error {
 	if err := c.validateVMStorage(v); err != nil {
 		return err
 	}
-	if c.Config.StorageBackend == "file" {
+	if c.Config.StorageBackend == config.StorageFile {
 		dir := c.filePath("vms", v.Name)
 		if err := privatePath(dir, true); err != nil {
 			return err
@@ -493,7 +493,7 @@ func (c *Controller) checkFileStorage() error {
 }
 
 func (c *Controller) preserveDump(v model.VM, output string) (snapshot, backup string, err error) {
-	if v.StorageBackend != "file" {
+	if v.StorageBackend != config.StorageFile {
 		snapshot = v.DumpDataset + "@collect-" + strings.TrimPrefix(filepath.Base(output), v.Name+"-")
 		if err = c.datasetChild(v.DumpDataset); err != nil {
 			return
@@ -537,13 +537,13 @@ func (c *Controller) extractDump(v model.VM, output, backup string) error {
 			return nil
 		}
 		source := v.DumpDevice
-		if v.StorageBackend == "file" {
+		if v.StorageBackend == config.StorageFile {
 			source = backup
 		}
 		_, _, err := kerneldump.Extract(source, output)
 		return err
 	}
-	if v.StorageBackend != "file" {
+	if v.StorageBackend != config.StorageFile {
 		_, err := c.run(savecore, "-k", output, v.DumpDevice)
 		return err
 	}
@@ -560,7 +560,7 @@ func (c *Controller) clearDump(v model.VM, method string) error {
 			return nil
 		}
 		return kerneldump.Clear(v.DumpDevice)
-	case v.StorageBackend != "file":
+	case v.StorageBackend != config.StorageFile:
 		_, err := c.run(savecore, "-c", v.DumpDevice)
 		return err
 	}
@@ -595,7 +595,7 @@ func (c *Controller) extractKdump(v model.VM, output, backup string) error {
 	if c.Config.DryRun {
 		return copyKdump(mountpoint, filepath.Join(output, "kdump"), 0, limit)
 	}
-	if v.StorageBackend == "file" {
+	if v.StorageBackend == config.StorageFile {
 		return c.withImageMode(backup, mountpoint, true, copyNewest)
 	}
 	return copyNewest(v.DumpDevice)

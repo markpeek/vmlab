@@ -88,7 +88,7 @@ func seed(t *testing.T, c *Controller, dir string) {
 	}
 	writeTest(t, filepath.Join(dir, "symbols/kernel"), "kernel")
 	writeTest(t, filepath.Join(dir, "symbols/kernel.debug"), "debug")
-	if _, e := c.registerKernel(protocol.Request{Name: "debug", Source: filepath.Join(dir, "symbols"), Kind: "bundle"}); e != nil {
+	if _, e := c.registerKernel(protocol.Request{Name: "debug", Source: filepath.Join(dir, "symbols"), Kind: model.KernelKindBundle}); e != nil {
 		t.Fatal(e)
 	}
 }
@@ -126,7 +126,7 @@ func TestCreateRecordsTheCallerAsOwner(t *testing.T) {
 	seed(t, c, dir)
 	uid := uint32(os.Getuid())
 	ctx := peer.NewContext(context.Background(), peer.Identity{UID: uid, GIDs: []uint32{uint32(os.Getgid())}})
-	response := c.Handle(ctx, protocol.Request{Version: protocol.Version, Operation: "vm_create", Name: "owned", Template: "base", Kernel: "debug", Disposable: true})
+	response := c.Handle(ctx, protocol.Request{Version: protocol.Version, Operation: protocol.VMCreate, Name: "owned", Template: "base", Kernel: "debug", Disposable: true})
 	if !response.OK {
 		t.Fatal(response.Message)
 	}
@@ -266,7 +266,7 @@ func TestSymbolImportSymlinks(t *testing.T) {
 	if e := os.Symlink("kernel", filepath.Join(source, "alias.ko")); e != nil {
 		t.Fatal(e)
 	}
-	if _, e := c.registerKernel(protocol.Request{Name: "unsafe", Source: source, Kind: "bundle"}); e == nil {
+	if _, e := c.registerKernel(protocol.Request{Name: "unsafe", Source: source, Kind: model.KernelKindBundle}); e == nil {
 		t.Fatal("accepted symbol symlink")
 	}
 	if e := os.Remove(filepath.Join(source, "alias.ko")); e != nil {
@@ -275,7 +275,7 @@ func TestSymbolImportSymlinks(t *testing.T) {
 	if e := os.Symlink(source, filepath.Join(source, "machine")); e != nil {
 		t.Fatal(e)
 	}
-	s, e := c.registerKernel(protocol.Request{Name: "compat", Source: source, Kind: "build"})
+	s, e := c.registerKernel(protocol.Request{Name: "compat", Source: source, Kind: model.KernelKindBuild})
 	if e != nil || len(s.Files) != 2 {
 		t.Fatal(s, e)
 	}
@@ -390,11 +390,11 @@ func TestImportConfinement(t *testing.T) {
 func TestDryRunLifecycle(t *testing.T) {
 	dir, r, c := testController(t)
 	seed(t, c, dir)
-	response := c.Handle(context.Background(), protocol.Request{Version: protocol.Version, Operation: "run_start", Name: "case", Template: "base", Kernel: "debug"})
+	response := c.Handle(context.Background(), protocol.Request{Version: protocol.Version, Operation: protocol.RunStart, Name: "case", Template: "base", Kernel: "debug"})
 	if !response.OK {
 		t.Fatal(response.Message)
 	}
-	for _, op := range []string{"run_status", "vm_reset", "vm_console", "vm_logs", "vm_stop", "run_clean"} {
+	for _, op := range []protocol.Operation{protocol.RunStatus, protocol.VMReset, protocol.VMConsole, protocol.VMLogs, protocol.VMStop, protocol.RunClean} {
 		response = c.Handle(context.Background(), protocol.Request{Version: protocol.Version, Operation: op, Name: "case", Lines: 200})
 		if !response.OK {
 			t.Fatal(op, response.Message)
@@ -558,13 +558,13 @@ func TestHostInitIsScopedAndRequiresConfirmation(t *testing.T) {
 	_, _, c := testController(t)
 	r := &failingRunner{fail: "list"}
 	c.Runner = r
-	if response := c.Handle(context.Background(), protocol.Request{Version: protocol.Version, Operation: "host_init"}); response.OK {
+	if response := c.Handle(context.Background(), protocol.Request{Version: protocol.Version, Operation: protocol.HostInit}); response.OK {
 		t.Fatal("unconfirmed initialization succeeded")
 	}
 	if len(r.records) != 0 {
 		t.Fatal("unconfirmed initialization ran commands")
 	}
-	if response := c.Handle(context.Background(), protocol.Request{Version: protocol.Version, Operation: "host_init", Confirm: true}); !response.OK {
+	if response := c.Handle(context.Background(), protocol.Request{Version: protocol.Version, Operation: protocol.HostInit, Confirm: true}); !response.OK {
 		t.Fatal(response.Message)
 	}
 	last := r.records[len(r.records)-1]
@@ -1062,7 +1062,7 @@ func TestProcstatIdentityAfterUpgrade(t *testing.T) {
 func TestListReportsLivePhaseOfEveryVM(t *testing.T) {
 	dir, _, c := testController(t)
 	seed(t, c, dir)
-	response := c.Handle(context.Background(), protocol.Request{Version: protocol.Version, Operation: "vm_list"})
+	response := c.Handle(context.Background(), protocol.Request{Version: protocol.Version, Operation: protocol.VMList})
 	if !response.OK || string(response.Data) != "[]" {
 		t.Fatal(response)
 	}

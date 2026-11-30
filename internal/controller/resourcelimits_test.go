@@ -6,11 +6,12 @@ import (
 	"strings"
 	"testing"
 
+	"vmlab/internal/config"
 	"vmlab/internal/model"
 	"vmlab/internal/protocol"
 )
 
-func request(op, name string) protocol.Request {
+func request(op protocol.Operation, name string) protocol.Request {
 	return protocol.Request{Version: protocol.Version, Operation: op, Name: name}
 }
 
@@ -20,7 +21,7 @@ func TestCreateEnforcesLimits(t *testing.T) {
 	c.Config.MaxCPUs, c.Config.MaxMemory = 4, "8G"
 	c.VMMMaxCPUs = func() (uint16, bool) { return 3, true }
 	create := func(name string, cpus uint16, memory string) protocol.Response {
-		r := request("vm_create", name)
+		r := request(protocol.VMCreate, name)
 		r.Template, r.Kernel, r.Disposable, r.CPUs, r.Memory = "base", "debug", true, &cpus, &memory
 		return c.Handle(context.Background(), r)
 	}
@@ -45,7 +46,7 @@ func TestCreateEnforcesLimits(t *testing.T) {
 	}
 	// hw.vmm.maxcpu applies only to bhyve.
 	c.Config.MaxCPUs = 0
-	if e := c.checkLimits(model.VM{CPUs: 8, Memory: "2G", HypervisorName: "qemu"}, ""); e != nil {
+	if e := c.checkLimits(model.VM{CPUs: 8, Memory: "2G", HypervisorName: config.QEMU}, ""); e != nil {
 		t.Fatal(e)
 	}
 }
@@ -54,7 +55,7 @@ func TestRunStartTakesCPUsAndMemory(t *testing.T) {
 	dir, _, c := testController(t)
 	seed(t, c, dir)
 	cpus, memory := uint16(3), "3G"
-	r := request("run_start", "sized")
+	r := request(protocol.RunStart, "sized")
 	r.Template, r.Kernel, r.CPUs, r.Memory = "base", "debug", &cpus, &memory
 	if response := c.Handle(context.Background(), r); !response.OK {
 		t.Fatal(response.Message)
@@ -70,11 +71,11 @@ func TestLoweredLimitBlocksStartUntilVMSet(t *testing.T) {
 	seed(t, c, dir)
 	createTest(t, c, "big", false, true)
 	c.Config.MaxMemory = "1G"
-	response := c.Handle(context.Background(), request("vm_start", "big"))
+	response := c.Handle(context.Background(), request(protocol.VMStart, "big"))
 	if response.OK || !strings.Contains(response.Message, "max_memory 1G") || !strings.Contains(response.Message, "vm set big") {
 		t.Fatalf("got %q", response.Message)
 	}
-	set := request("vm_set", "big")
+	set := request(protocol.VMSet, "big")
 	memory := "2G"
 	set.Memory = &memory
 	if response = c.Handle(context.Background(), set); response.OK {
@@ -91,7 +92,7 @@ func TestLoweredLimitBlocksStartUntilVMSet(t *testing.T) {
 	if v, _ := c.load("big"); v.Memory != "1G" || v.CPUs != 2 {
 		t.Fatalf("memory %s, %d CPUs", v.Memory, v.CPUs)
 	}
-	if response = c.Handle(context.Background(), request("vm_start", "big")); !response.OK {
+	if response = c.Handle(context.Background(), request(protocol.VMStart, "big")); !response.OK {
 		t.Fatal(response.Message)
 	}
 }
@@ -100,14 +101,14 @@ func TestVMSetRefusesRunningVMsAndEmptyRequests(t *testing.T) {
 	dir, _, c := testController(t)
 	seed(t, c, dir)
 	v := createTest(t, c, "vm", false, true)
-	if response := c.Handle(context.Background(), request("vm_set", "vm")); response.OK {
+	if response := c.Handle(context.Background(), request(protocol.VMSet, "vm")); response.OK {
 		t.Fatal("vm set accepted a request with nothing to change")
 	}
 	c.Config.DryRun = false
 	c.Processes = &fakeProcesses{owned: true, live: true}
 	writeTest(t, filepath.Join(c.runtime(v.Name), "hypervisor.pid"), "42\n")
 	cpus := uint16(4)
-	set := request("vm_set", "vm")
+	set := request(protocol.VMSet, "vm")
 	set.CPUs = &cpus
 	if response := c.Handle(context.Background(), set); response.OK || !strings.Contains(response.Message, "stop VM vm") {
 		t.Fatalf("got %q", response.Message)

@@ -74,7 +74,7 @@ func TestNativeQEMULinuxPanic(t *testing.T) {
 	cfg.HelperRoot = helpers
 	cfg.SocketPath = filepath.Join(dir, "run/control.sock")
 	cfg.StateRoot = filepath.Join(dir, "state")
-	cfg.StorageBackend = "file"
+	cfg.StorageBackend = config.StorageFile
 	cfg.DumpSize = "16M"
 	cfg.DefaultMemory = "512M"
 	cfg.AllowedImportRoots = []string{dir}
@@ -95,11 +95,11 @@ func TestNativeQEMULinuxPanic(t *testing.T) {
 	}
 	writeTest(t, filepath.Join(dir, "k/bzImage"), string(kernel))
 	writeTest(t, filepath.Join(dir, "k/vmlinux"), "not a real vmlinux")
-	if _, e = c.registerKernel(protocol.Request{Name: "deb", Source: filepath.Join(dir, "k"), Kind: "bundle", GuestOS: model.Linux}); e != nil {
+	if _, e = c.registerKernel(protocol.Request{Name: "deb", Source: filepath.Join(dir, "k"), Kind: model.KernelKindBundle, GuestOS: model.Linux}); e != nil {
 		t.Fatal(e)
 	}
 	// panic=0 keeps the panicked kernel running so its memory can be dumped.
-	r := c.Handle(context.Background(), protocol.Request{Version: protocol.Version, Operation: "run_start", Name: "smoke", Template: "debian", Kernel: "deb", KernelArgs: "panic=0"})
+	r := c.Handle(context.Background(), protocol.Request{Version: protocol.Version, Operation: protocol.RunStart, Name: "smoke", Template: "debian", Kernel: "deb", KernelArgs: "panic=0"})
 	if !r.OK {
 		b, _ := os.ReadFile(filepath.Join(c.runtime("smoke"), "hypervisor.log"))
 		t.Fatal(r.Message, string(b))
@@ -205,7 +205,7 @@ func TestNativeQEMUFreeBSDGuest(t *testing.T) {
 	cfg.HelperRoot = helpers
 	cfg.SocketPath = filepath.Join(dir, "run/control.sock")
 	cfg.StateRoot = filepath.Join(dir, "state")
-	cfg.StorageBackend = "file"
+	cfg.StorageBackend = config.StorageFile
 	cfg.DumpSize = "1G"
 	cfg.SSHAuthorizedKeys = key + ".pub"
 	cfg.AllowedImportRoots = []string{filepath.Dir(image), symbols}
@@ -220,7 +220,7 @@ func TestNativeQEMUFreeBSDGuest(t *testing.T) {
 	if _, e = c.importTemplate(protocol.Request{Name: "bsd", Source: image}); e != nil {
 		t.Fatal(e)
 	}
-	if _, e = c.registerKernel(protocol.Request{Name: "generic", Source: symbols, Kind: "bundle"}); e != nil {
+	if _, e = c.registerKernel(protocol.Request{Name: "generic", Source: symbols, Kind: model.KernelKindBundle}); e != nil {
 		t.Fatal(e)
 	}
 	ssh := func(args ...string) ([]byte, error) {
@@ -241,7 +241,7 @@ func TestNativeQEMUFreeBSDGuest(t *testing.T) {
 		b, _ := os.ReadFile(filepath.Join(c.runtime("bsd"), "serial.log"))
 		return string(b)
 	}
-	if r := c.Handle(context.Background(), protocol.Request{Version: protocol.Version, Operation: "run_start", Name: "bsd", Template: "bsd", Kernel: "generic"}); !r.OK {
+	if r := c.Handle(context.Background(), protocol.Request{Version: protocol.Version, Operation: protocol.RunStart, Name: "bsd", Template: "bsd", Kernel: "generic"}); !r.OK {
 		t.Fatal(r.Message)
 	}
 	waitSSH()

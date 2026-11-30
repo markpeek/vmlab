@@ -235,7 +235,7 @@ func (c *Controller) startWith(name string, repair bool, generation *uint32) (v 
 	if v, e = c.prepareGuest(v, repair); e != nil {
 		return v, e
 	}
-	if v.StorageBackend == "file" {
+	if v.StorageBackend == config.StorageFile {
 		for _, path := range []string{v.Disk, v.DumpDevice} {
 			if e = c.releaseImage(path, filepath.Join(runtime, "mount")); e != nil {
 				return v, e

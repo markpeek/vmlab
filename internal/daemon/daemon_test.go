@@ -20,7 +20,7 @@ type handler struct{ calls int }
 
 func (h *handler) Handle(_ context.Context, r protocol.Request) protocol.Response {
 	h.calls++
-	return protocol.Success(r.Operation, []string{})
+	return protocol.Success(string(r.Operation), []string{})
 }
 func TestSocketRequests(t *testing.T) {
 	for _, scenario := range []struct {
@@ -66,7 +66,7 @@ type identityHandler struct {
 
 func (h *identityHandler) Handle(ctx context.Context, r protocol.Request) protocol.Response {
 	h.id, h.ok = peer.FromContext(ctx)
-	return protocol.Success(r.Operation, []string{})
+	return protocol.Success(string(r.Operation), []string{})
 }
 
 func TestRequestsCarryTheCallersIdentity(t *testing.T) {
@@ -269,7 +269,7 @@ func TestPrepareDirectoriesMigratesExternalFileStorage(t *testing.T) {
 	cfg.StateRoot = filepath.Join(top, "state")
 	cfg.ArtifactRoot = filepath.Join(top, "artifacts")
 	cfg.SocketPath = filepath.Join(top, "run/s")
-	cfg.StorageBackend = "file"
+	cfg.StorageBackend = config.StorageFile
 	cfg.StorageRoot = filepath.Join(top, "external-storage")
 	cfg.Normalize()
 	for _, dir := range []string{filepath.Join(cfg.StateRoot, "vms"), filepath.Join(cfg.StateRoot, "shares/guest"), filepath.Join(cfg.StorageRoot, "vms/old")} {

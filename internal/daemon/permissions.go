@@ -113,7 +113,7 @@ func prepareDirectories(cfg config.Config, gid int) error {
 		{cfg.ArtifactRoot, os.ModeSetgid | 0750},
 		{cfg.RuntimeRoot(), os.ModeSetgid | 0750},
 	}
-	if cfg.StorageBackend == "file" {
+	if cfg.StorageBackend == config.StorageFile {
 		roots = append(roots, struct {
 			path string
 			mode os.FileMode

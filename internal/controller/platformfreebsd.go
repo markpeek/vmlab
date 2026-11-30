@@ -8,6 +8,7 @@ import (
 	"strconv"
 	"strings"
 
+	"vmlab/internal/config"
 	"vmlab/internal/model"
 	"vmlab/internal/protocol"
 	"vmlab/internal/runner"
@@ -40,7 +41,7 @@ func (h *freebsdPlatform) processes(r runner.Runner) Processes {
 
 func (h *freebsdPlatform) doctor() []protocol.DoctorCheck {
 	storageProgram := zfs
-	if h.c.Config.StorageBackend == "file" {
+	if h.c.Config.StorageBackend == config.StorageFile {
 		storageProgram = mdconfig
 	}
 	checks := binaryChecks(storageProgram, savecore, ifconfig, gpart, fsckFFS, bsdMount, bsdUmnt)

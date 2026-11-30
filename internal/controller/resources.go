@@ -198,7 +198,7 @@ func linuxKernelFiles(fsys fs.FS, kind string) ([]kernelCopy, string, error) {
 		return ""
 	}
 	kernel, release := "", ""
-	if kind == kindBuild {
+	if kind == model.KernelKindBuild {
 		kernel = pick("arch/x86/boot/bzImage")
 		if b, e := fs.ReadFile(fsys, "include/config/kernel.release"); e == nil {
 			release = strings.TrimSpace(string(b))

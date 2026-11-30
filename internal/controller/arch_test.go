@@ -45,7 +45,7 @@ func registerKernel(c *Controller, t *testing.T, dir, name string, machines ...b
 			writeTest(t, filepath.Join(dir, name, file), elfHeader(machines[i]))
 		}
 	}
-	return c.registerKernel(protocol.Request{Name: name, Source: filepath.Join(dir, name), Kind: "bundle"})
+	return c.registerKernel(protocol.Request{Name: name, Source: filepath.Join(dir, name), Kind: model.KernelKindBundle})
 }
 
 func seedARM64(t *testing.T, c *Controller, dir string) {
@@ -171,7 +171,7 @@ func TestEmulatedVMsRefuseFeatures(t *testing.T) {
 	for want, r := range map[string]protocol.Request{
 		"--share-9p":    {Share9P: true},
 		"--passthrough": {Passthrough: []string{"1/0/0"}},
-		"TPM":           {TPM: "swtpm"},
+		"TPM":           {TPM: model.TPMSwtpm},
 		"dump method":   {DumpMethod: model.DumpGuestMemory},
 	} {
 		r.Name, r.Template, r.Kernel = "arm", "arm", "arm-debug"
@@ -192,7 +192,7 @@ func TestEmulatedVMsRefuseFeatures(t *testing.T) {
 	if _, e = c.start("arm"); e != nil {
 		t.Fatal(e)
 	}
-	response := c.Handle(t.Context(), protocol.Request{Version: protocol.Version, Operation: "vm_stats", Name: "arm"})
+	response := c.Handle(t.Context(), protocol.Request{Version: protocol.Version, Operation: protocol.VMStats, Name: "arm"})
 	if response.OK || !strings.Contains(response.Message, "emulated") {
 		t.Fatal(response)
 	}

@@ -11,6 +11,7 @@ import (
 	"strings"
 	"testing"
 
+	"vmlab/internal/config"
 	"vmlab/internal/model"
 	"vmlab/internal/protocol"
 	"vmlab/internal/runner"
@@ -68,10 +69,10 @@ func TestGoldenLifecycles(t *testing.T) {
 		seed  func(*testing.T, *Controller, string)
 		vm    protocol.Request
 	}{
-		{"bhyve-zfs-freebsd", testController, seed, protocol.Request{Template: "base", Kernel: "debug", GDBPort: &port, TPM: "swtpm"}},
+		{"bhyve-zfs-freebsd", testController, seed, protocol.Request{Template: "base", Kernel: "debug", GDBPort: &port, TPM: model.TPMSwtpm}},
 		{"bhyve-file-freebsd", goldenFileController, seed, protocol.Request{Template: "base", Kernel: "debug"}},
 		{"bhyve-zfs-linux", testController, seedLinux, protocol.Request{Template: "debian", Kernel: "linux-debug", Share9P: true}},
-		{"qemu-zfs-linux", qemuZFS, seedLinux, protocol.Request{Template: "debian", Kernel: "linux-debug", Share9P: true, GDBPort: &port, TPM: "swtpm"}},
+		{"qemu-zfs-linux", qemuZFS, seedLinux, protocol.Request{Template: "debian", Kernel: "linux-debug", Share9P: true, GDBPort: &port, TPM: model.TPMSwtpm}},
 		{"qemu-file-linux-kdump", qemuFile, seedLinux, protocol.Request{Template: "debian", Kernel: "linux-debug", DumpMethod: model.DumpKdump, KernelArgs: "nokaslr"}},
 		{"emulated-zfs-arm64", emulatedController, seedARM64, protocol.Request{Template: "arm", Kernel: "arm-debug", GDBPort: &port}},
 		{"qemu-zfs-freebsd", qemuZFS, seed, protocol.Request{Template: "base", Kernel: "debug"}},
@@ -105,7 +106,7 @@ func TestGoldenLifecycles(t *testing.T) {
 				t.Fatal(e)
 			}
 			fmt.Fprintf(&out, "== argv\n%s\n", argv)
-			for _, op := range []string{"vm_reset"} {
+			for _, op := range []protocol.Operation{protocol.VMReset} {
 				response := c.Handle(context.Background(), protocol.Request{Version: protocol.Version, Operation: op, Name: "case"})
 				fmt.Fprintf(&out, "== %s %v %s\n", op, response.OK, response.Message)
 			}
@@ -116,7 +117,7 @@ func TestGoldenLifecycles(t *testing.T) {
 			}
 			v, e = c.stop("case", true)
 			step("force stop", v, e)
-			if c.Config.StorageBackend != "file" {
+			if c.Config.StorageBackend != config.StorageFile {
 				step("extract", nil, c.extractDump(v, filepath.Join(dir, "out"), ""))
 				step("clear", nil, c.clearDump(v, v.DumpMethodName()))
 			}
@@ -130,7 +131,7 @@ func TestGoldenLifecycles(t *testing.T) {
 func goldenFileController(t *testing.T) (string, *runner.Real, *Controller) {
 	t.Helper()
 	dir, r, c := testController(t)
-	c.Config.StorageBackend = "file"
+	c.Config.StorageBackend = config.StorageFile
 	c.Config.DumpSize = "4K" // dump images are allocated in full
 	c.Config.StorageRoot = filepath.Join(c.Config.StateRoot, "storage")
 	if e := c.initFileStorage(); e != nil {
@@ -174,7 +175,7 @@ func TestGoldenDoctor(t *testing.T) {
 
 func (c *Controller) dispatchCapabilities(t *testing.T) string {
 	t.Helper()
-	data, _, e := c.dispatch(protocol.Request{Operation: "host_doctor"})
+	data, _, e := c.dispatch(protocol.Request{Operation: protocol.HostDoctor})
 	if e != nil {
 		t.Fatal(e)
 	}

@@ -94,7 +94,13 @@ func New(cfg config.Config, r runner.Runner) (*Controller, error) {
 }
 
 // unnamedOperations act on the whole lab rather than one named resource.
-var unnamedOperations = []string{"host_init", "host_doctor", "template_list", "kernel_list", "vm_list"}
+var unnamedOperations = []protocol.Operation{
+	protocol.HostDoctor,
+	protocol.HostInit,
+	protocol.KernelList,
+	protocol.TemplateList,
+	protocol.VMList,
+}
 
 // Handle runs one request. Once a request holds the lock, its host commands
 // are never cancelled, even when the daemon is stopping: killing a zfs, fsck
@@ -123,7 +129,7 @@ func (c *Controller) Handle(ctx context.Context, r protocol.Request) protocol.Re
 	if e != nil {
 		return protocol.Failure(e)
 	}
-	if r.Operation == "host_doctor" {
+	if r.Operation == protocol.HostDoctor {
 		ok := true
 		for _, check := range data.(protocol.Doctor).Checks {
 			ok = ok && check.OK
@@ -134,9 +140,9 @@ func (c *Controller) Handle(ctx context.Context, r protocol.Request) protocol.Re
 }
 func (c *Controller) dispatch(r protocol.Request) (any, string, error) {
 	switch r.Operation {
-	case "host_init":
+	case protocol.HostInit:
 		return nil, "configured storage root is ready", c.initHost(r.Confirm)
-	case "host_doctor":
+	case protocol.HostDoctor:
 		checks := c.doctor()
 		message := "host is ready"
 		for _, v := range checks {
@@ -149,58 +155,58 @@ func (c *Controller) dispatch(r protocol.Request) (any, string, error) {
 		}
 		capabilities := c.capabilities()
 		return protocol.Doctor{Checks: checks, Capabilities: capabilities}, message, nil
-	case "template_import":
+	case protocol.TemplateImport:
 		v, e := c.importTemplate(r)
 		return v, "template imported", e
-	case "template_list":
+	case protocol.TemplateList:
 		v, e := store.List[model.Template](c.stateDir("templates"))
 		return v, "templates", e
-	case "template_remove":
+	case protocol.TemplateRemove:
 		e := c.removeTemplate(r)
 		return nil, "template removed", e
-	case "kernel_register":
+	case protocol.KernelRegister:
 		v, e := c.registerKernel(r)
 		return v, "kernel registered", e
-	case "kernel_list":
+	case protocol.KernelList:
 		v, e := c.listKernels()
 		return v, "kernels", e
-	case "kernel_remove":
+	case protocol.KernelRemove:
 		return nil, "kernel removed", c.removeKernel(r.Name)
-	case "vm_set":
+	case protocol.VMSet:
 		v, e := c.setResources(r)
 		return v, "VM settings changed", e
-	case "vm_set_kernel":
+	case protocol.VMSetKernel:
 		v, e := c.setKernel(r)
 		return v, "VM kernel changed", e
-	case "vm_build":
+	case protocol.VMBuild:
 		v, e := c.buildVM(r.Name)
 		message := "new generation " + v.Name
 		if e == nil && len(v.Changed) == 0 {
 			message = "build unchanged; VM boots " + v.Name
 		}
 		return v, message, e
-	case "vm_generations":
+	case protocol.VMGenerations:
 		v, e := c.listGenerations(r.Name)
 		return v, "generations", e
-	case "vm_generation_pin":
+	case protocol.VMGenerationPin:
 		v, e := c.pinGeneration(r)
 		return v, "generation pinned as " + r.Kernel, e
-	case "run_export":
+	case protocol.RunExport:
 		v, e := c.exportRun(r.Name)
 		return v, "run exported", e
-	case "vm_create":
+	case protocol.VMCreate:
 		v, e := c.create(r)
 		return v, "VM created", e
-	case "vm_list":
+	case protocol.VMList:
 		v, e := c.list()
 		return v, "VMs", e
-	case "vm_start":
+	case protocol.VMStart:
 		v, e := c.startWith(r.Name, r.Repair, r.Generation)
 		return v, "VM started", e
-	case "vm_status", "run_status":
+	case protocol.VMStatus, protocol.RunStatus:
 		v, e := c.status(r.Name)
 		return v, "VM status", e
-	case "vm_stats":
+	case protocol.VMStats:
 		v, e := c.status(r.Name)
 		if e != nil {
 			return nil, "", e
@@ -213,10 +219,10 @@ func (c *Controller) dispatch(r protocol.Request) (any, string, error) {
 		}
 		s, e := c.engineFor(v).stats(v)
 		return s, "VM stats", e
-	case "vm_stop":
+	case protocol.VMStop:
 		v, e := c.stop(r.Name, r.Force)
 		return v, "stop requested", e
-	case "vm_reset":
+	case protocol.VMReset:
 		v, e := c.status(r.Name)
 		if e == nil && v.Phase != model.Running {
 			e = fmt.Errorf("VM is not running")
@@ -225,32 +231,32 @@ func (c *Controller) dispatch(r protocol.Request) (any, string, error) {
 			e = c.engineFor(v).reset(v)
 		}
 		return v, "VM reset", e
-	case "vm_destroy", "run_clean":
-		e := c.destroy(r.Name, r.Confirm && r.Operation == "vm_destroy")
+	case protocol.VMDestroy, protocol.RunClean:
+		e := c.destroy(r.Name, r.Confirm && r.Operation == protocol.VMDestroy)
 		return nil, "VM destroyed", e
-	case "vm_console":
+	case protocol.VMConsole:
 		v, e := c.status(r.Name)
 		if e == nil && v.Phase != model.Running {
 			e = fmt.Errorf("VM is not running")
 		}
 		return filepath.Join(c.runtime(r.Name), "console.sock"), "console broker ready", e
-	case "vm_logs":
+	case protocol.VMLogs:
 		v, e := c.logs(r.Name, r.Lines)
 		return v, "VM logs", e
-	case "vm_tpm_reset":
+	case protocol.VMTPMReset:
 		v, e := c.resetTPM(r.Name, r.Confirm)
 		return v, "TPM reset to its manufactured state", e
-	case "run_start":
+	case protocol.RunStart:
 		r = protocol.Request{Name: r.Name, Template: r.Template, Kernel: r.Kernel, Build: r.Build, ModuleDirs: r.ModuleDirs, Kind: r.Kind, KernelArgs: r.KernelArgs, DumpMethod: r.DumpMethod, GuestDebug: r.GuestDebug, TPM: r.TPM, PublicKey: r.PublicKey, NoSSHKey: r.NoSSHKey, Memory: r.Memory, CPUs: r.CPUs, Disposable: true}
 		if _, e := c.create(r); e != nil {
 			return nil, "", e
 		}
 		v, e := c.start(r.Name)
 		return v, "run started", e
-	case "run_collect":
+	case protocol.RunCollect:
 		v, e := c.collect(r.Name)
 		return v, "run collected", e
-	case "run_analyze":
+	case protocol.RunAnalyze:
 		v, e := c.analyze(r.Name, r.Modules)
 		return v, "run analyzed", e
 	}
@@ -421,7 +427,7 @@ func (c *Controller) doctor() []protocol.DoctorCheck {
 	if c.Config.GuestProxy != "" {
 		checks = append(checks, c.proxyCheck())
 	}
-	if c.Config.StorageBackend == "file" {
+	if c.Config.StorageBackend == config.StorageFile {
 		e := c.checkFileStorage()
 		detail := c.Config.StorageRoot
 		if e != nil {
@@ -657,7 +663,7 @@ func (c *Controller) initHost(confirm bool) error {
 	if !confirm {
 		return fmt.Errorf("host initialization requires --confirm")
 	}
-	if c.Config.StorageBackend == "file" {
+	if c.Config.StorageBackend == config.StorageFile {
 		return c.initFileStorage()
 	}
 	if err := config.Dataset(c.Config.ZFSRoot); err != nil {

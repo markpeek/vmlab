@@ -191,7 +191,7 @@ func (c *Controller) prepareGuest(v model.VM, repair bool) (model.VM, error) {
 	if c.Config.DryRun {
 		return v, nil
 	}
-	if v.StorageBackend == "file" {
+	if v.StorageBackend == config.StorageFile {
 		return v, c.withImage(v.Disk, filepath.Join(c.runtime(v.Name), "mount"), func(device string) error {
 			prepared := v
 			prepared.Disk = device

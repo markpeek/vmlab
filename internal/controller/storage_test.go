@@ -12,6 +12,7 @@ import (
 	"strings"
 	"testing"
 
+	"vmlab/internal/config"
 	"vmlab/internal/model"
 
 	"vmlab/internal/protocol"
@@ -22,7 +23,7 @@ import (
 func fileController(t *testing.T) (string, *runner.Real, *Controller) {
 	t.Helper()
 	dir, r, c := testController(t)
-	c.Config.StorageBackend = "file"
+	c.Config.StorageBackend = config.StorageFile
 	c.Config.DumpSize = "4K"
 	seed(t, c, dir)
 	return dir, r, c
@@ -32,7 +33,7 @@ func TestFileStorageLifecycle(t *testing.T) {
 	_, r, c := fileController(t)
 	v := createTest(t, c, "file-one", true, true)
 	second := createTest(t, c, "file-two", false, true)
-	if v.StorageBackend != "file" || v.Dataset != "" || v.DumpDataset != "" {
+	if v.StorageBackend != config.StorageFile || v.Dataset != "" || v.DumpDataset != "" {
 		t.Fatal(v)
 	}
 	if err := c.checkFile(v.Disk); err != nil {
@@ -530,7 +531,7 @@ func TestLegacyZFSRecordsRemainUsable(t *testing.T) {
 	if _, err := c.load(v.Name); err != nil {
 		t.Fatal(err)
 	}
-	c.Config.StorageBackend = "file"
+	c.Config.StorageBackend = config.StorageFile
 	if _, err := c.load(v.Name); err == nil {
 		t.Fatal("legacy resource changed backend")
 	}

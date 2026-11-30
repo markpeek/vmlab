@@ -30,7 +30,7 @@ func TestTPMIsChosenAtCreateWithTemplateDefault(t *testing.T) {
 	dir, _, c := testController(t)
 	seed(t, c, dir)
 	writeTest(t, filepath.Join(dir, "tpm.raw"), "disk")
-	if _, e := c.importTemplate(protocol.Request{Name: "tpm-base", Source: filepath.Join(dir, "tpm.raw"), TPM: "swtpm"}); e != nil {
+	if _, e := c.importTemplate(protocol.Request{Name: "tpm-base", Source: filepath.Join(dir, "tpm.raw"), TPM: model.TPMSwtpm}); e != nil {
 		t.Fatal(e)
 	}
 	if _, e := c.importTemplate(protocol.Request{Name: "bad", Source: filepath.Join(dir, "tpm.raw"), TPM: "passthru"}); e == nil {
@@ -74,7 +74,7 @@ func TestBhyveTPMStartsSwtpmThroughSupervisor(t *testing.T) {
 	if args := bhyveArgs(c, plain); slices.ContainsFunc(args, func(a string) bool { return strings.HasPrefix(a, "tpm,") }) {
 		t.Fatal(args)
 	}
-	v, e := c.create(protocol.Request{Name: "tpm", Template: "base", Kernel: "debug", TPM: "swtpm", Disposable: true})
+	v, e := c.create(protocol.Request{Name: "tpm", Template: "base", Kernel: "debug", TPM: model.TPMSwtpm, Disposable: true})
 	if e != nil {
 		t.Fatal(e)
 	}
@@ -110,7 +110,7 @@ func TestBhyveTPMStartsSwtpmThroughSupervisor(t *testing.T) {
 func TestQEMUTPMUsesControlChannel(t *testing.T) {
 	dir, _, c := qemuController(t, "zfs")
 	seedLinux(t, c, dir)
-	v, e := c.create(protocol.Request{Name: "tpm", Template: "debian", Kernel: "linux-debug", TPM: "swtpm", Disposable: true})
+	v, e := c.create(protocol.Request{Name: "tpm", Template: "debian", Kernel: "linux-debug", TPM: model.TPMSwtpm, Disposable: true})
 	if e != nil {
 		t.Fatal(e)
 	}
@@ -133,7 +133,7 @@ func TestQEMUTPMUsesControlChannel(t *testing.T) {
 func TestTPMResetDestroyAndLogs(t *testing.T) {
 	dir, _, c := testController(t)
 	seed(t, c, dir)
-	if _, e := c.create(protocol.Request{Name: "kept", Template: "base", Kernel: "debug", TPM: "swtpm"}); e != nil {
+	if _, e := c.create(protocol.Request{Name: "kept", Template: "base", Kernel: "debug", TPM: model.TPMSwtpm}); e != nil {
 		t.Fatal(e)
 	}
 	createTest(t, c, "plain", false, true)
@@ -156,7 +156,7 @@ func TestTPMResetDestroyAndLogs(t *testing.T) {
 	if _, e = c.resetTPM("kept", true); e != nil || exists(filepath.Join(state, "tpm2-00.permall")) || !exists(state) {
 		t.Fatal(e)
 	}
-	response := c.Handle(context.Background(), protocol.Request{Version: protocol.Version, Operation: "vm_tpm_reset", Name: "kept", Confirm: true})
+	response := c.Handle(context.Background(), protocol.Request{Version: protocol.Version, Operation: protocol.VMTPMReset, Name: "kept", Confirm: true})
 	if !response.OK {
 		t.Fatal(response)
 	}
@@ -182,7 +182,7 @@ func TestHostDoctorRequiresSwtpmOnlyWhenUsed(t *testing.T) {
 	if check := find(); !check.OK || !strings.Contains(check.Detail, "unavailable") {
 		t.Fatal(check)
 	}
-	if _, e := c.create(protocol.Request{Name: "tpm", Template: "base", Kernel: "debug", TPM: "swtpm", Disposable: true}); e != nil {
+	if _, e := c.create(protocol.Request{Name: "tpm", Template: "base", Kernel: "debug", TPM: model.TPMSwtpm, Disposable: true}); e != nil {
 		t.Fatal(e)
 	}
 	if check := find(); check.OK || !strings.Contains(check.Detail, "needed by VM tpm") {
@@ -209,7 +209,7 @@ func (p *tpmProcesses) Signal(pid uint32) error {
 func TestStartWaitsForTPM(t *testing.T) {
 	dir, _, c := testController(t)
 	seed(t, c, dir)
-	v, e := c.create(protocol.Request{Name: "tpm", Template: "base", Kernel: "debug", TPM: "swtpm", Disposable: true})
+	v, e := c.create(protocol.Request{Name: "tpm", Template: "base", Kernel: "debug", TPM: model.TPMSwtpm, Disposable: true})
 	if e != nil {
 		t.Fatal(e)
 	}
@@ -245,7 +245,7 @@ func TestDoctorCapabilitiesListTPMAsArray(t *testing.T) {
 	dir, _, c := testController(t)
 	for swtpm, want := range map[string]string{filepath.Join(dir, "missing"): `"tpm":[]`, c.Config.Firmware: `"tpm":["swtpm"]`} {
 		c.Config.Swtpm = swtpm
-		response := c.Handle(context.Background(), protocol.Request{Version: protocol.Version, Operation: "host_doctor"})
+		response := c.Handle(context.Background(), protocol.Request{Version: protocol.Version, Operation: protocol.HostDoctor})
 		if !strings.Contains(string(response.Data), want) {
 			t.Fatal(want, string(response.Data))
 		}

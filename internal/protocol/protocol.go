@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
+	"slices"
 )
 
 // Version 2 adds guest operating systems, Linux boot settings and dump methods.
@@ -13,27 +14,27 @@ const Version = 3
 const MaxRequest = 1024 * 1024
 
 type Request struct {
-	Version     int      `json:"version"`
-	Operation   string   `json:"operation"`
-	Name        string   `json:"name,omitempty"`
-	Source      string   `json:"source,omitempty"`
-	Size        *string  `json:"size,omitempty"`
-	Kind        string   `json:"kind,omitempty"`
-	Template    string   `json:"template,omitempty"`
-	Kernel      string   `json:"kernel,omitempty"`
-	Build       string   `json:"build,omitempty"`
-	ModuleDirs  []string `json:"module_dirs,omitempty"`
-	Generation  *uint32  `json:"generation,omitempty"`
-	Memory      *string  `json:"memory,omitempty"`
-	CPUs        *uint16  `json:"cpus,omitempty"`
-	Passthrough []string `json:"passthrough,omitempty"`
-	Share9P     bool     `json:"share_9p,omitempty"`
-	GDBPort     *uint16  `json:"gdb_port,omitempty"`
-	Disposable  bool     `json:"disposable,omitempty"`
-	Confirm     bool     `json:"confirm,omitempty"`
-	Force       bool     `json:"force,omitempty"`
-	Lines       uint64   `json:"lines,omitempty"`
-	Modules     []string `json:"modules,omitempty"`
+	Version     int       `json:"version"`
+	Operation   Operation `json:"operation"`
+	Name        string    `json:"name,omitempty"`
+	Source      string    `json:"source,omitempty"`
+	Size        *string   `json:"size,omitempty"`
+	Kind        string    `json:"kind,omitempty"`
+	Template    string    `json:"template,omitempty"`
+	Kernel      string    `json:"kernel,omitempty"`
+	Build       string    `json:"build,omitempty"`
+	ModuleDirs  []string  `json:"module_dirs,omitempty"`
+	Generation  *uint32   `json:"generation,omitempty"`
+	Memory      *string   `json:"memory,omitempty"`
+	CPUs        *uint16   `json:"cpus,omitempty"`
+	Passthrough []string  `json:"passthrough,omitempty"`
+	Share9P     bool      `json:"share_9p,omitempty"`
+	GDBPort     *uint16   `json:"gdb_port,omitempty"`
+	Disposable  bool      `json:"disposable,omitempty"`
+	Confirm     bool      `json:"confirm,omitempty"`
+	Force       bool      `json:"force,omitempty"`
+	Lines       uint64    `json:"lines,omitempty"`
+	Modules     []string  `json:"modules,omitempty"`
 	// GuestOS selects the guest operating system of a template or kernel.
 	GuestOS string `json:"guest_os,omitempty"`
 	// RootDevice is the Linux root= argument recorded with a template.
@@ -61,16 +62,84 @@ type Request struct {
 	NoSSHKey bool `json:"no_ssh_key,omitempty"`
 }
 
-var Operations = []string{"host_init", "host_doctor", "template_import", "template_list", "template_remove", "kernel_register", "kernel_list", "kernel_remove", "vm_create", "vm_list", "vm_set", "vm_set_kernel", "vm_build", "vm_generations", "vm_generation_pin", "vm_start", "vm_status", "vm_stats", "vm_stop", "vm_reset", "vm_destroy", "vm_console", "vm_logs", "vm_tpm_reset", "run_start", "run_status", "run_collect", "run_analyze", "run_export", "run_clean"}
+// Operation names a request. Each is a constant below; the JSON value is
+// the constant's string.
+type Operation string
+
+// The operations, one per client command.
+const (
+	HostDoctor      Operation = "host_doctor"
+	HostInit        Operation = "host_init"
+	KernelList      Operation = "kernel_list"
+	KernelRegister  Operation = "kernel_register"
+	KernelRemove    Operation = "kernel_remove"
+	RunAnalyze      Operation = "run_analyze"
+	RunClean        Operation = "run_clean"
+	RunCollect      Operation = "run_collect"
+	RunExport       Operation = "run_export"
+	RunStart        Operation = "run_start"
+	RunStatus       Operation = "run_status"
+	TemplateImport  Operation = "template_import"
+	TemplateList    Operation = "template_list"
+	TemplateRemove  Operation = "template_remove"
+	VMBuild         Operation = "vm_build"
+	VMConsole       Operation = "vm_console"
+	VMCreate        Operation = "vm_create"
+	VMDestroy       Operation = "vm_destroy"
+	VMGenerationPin Operation = "vm_generation_pin"
+	VMGenerations   Operation = "vm_generations"
+	VMList          Operation = "vm_list"
+	VMLogs          Operation = "vm_logs"
+	VMReset         Operation = "vm_reset"
+	VMSet           Operation = "vm_set"
+	VMSetKernel     Operation = "vm_set_kernel"
+	VMStart         Operation = "vm_start"
+	VMStats         Operation = "vm_stats"
+	VMStatus        Operation = "vm_status"
+	VMStop          Operation = "vm_stop"
+	VMTPMReset      Operation = "vm_tpm_reset"
+)
+
+// Operations lists every operation the daemon accepts.
+var Operations = []Operation{
+	HostDoctor,
+	HostInit,
+	KernelList,
+	KernelRegister,
+	KernelRemove,
+	RunAnalyze,
+	RunClean,
+	RunCollect,
+	RunExport,
+	RunStart,
+	RunStatus,
+	TemplateImport,
+	TemplateList,
+	TemplateRemove,
+	VMBuild,
+	VMConsole,
+	VMCreate,
+	VMDestroy,
+	VMGenerationPin,
+	VMGenerations,
+	VMList,
+	VMLogs,
+	VMReset,
+	VMSet,
+	VMSetKernel,
+	VMStart,
+	VMStats,
+	VMStatus,
+	VMStop,
+	VMTPMReset,
+}
 
 func (r Request) Validate() error {
 	if r.Version != Version {
 		return fmt.Errorf("unsupported protocol version %d; require %d", r.Version, Version)
 	}
-	for _, op := range Operations {
-		if r.Operation == op {
-			return nil
-		}
+	if slices.Contains(Operations, r.Operation) {
+		return nil
 	}
 	return fmt.Errorf("unknown operation %q", r.Operation)
 }

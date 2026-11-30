@@ -73,7 +73,7 @@ func tpmType(requested, templateDefault string) (string, error) {
 	switch requested {
 	case "":
 		return templateDefault, nil
-	case "none":
+	case model.TPMNone:
 		return "", nil
 	case model.TPMSwtpm:
 		return model.TPMSwtpm, nil

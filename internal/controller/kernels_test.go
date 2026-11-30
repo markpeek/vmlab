@@ -167,12 +167,12 @@ func TestIncompleteBuildsAreRefused(t *testing.T) {
 	writeTest(t, filepath.Join(q, "bzImage"), string(bz))
 	writeTest(t, filepath.Join(q, "vmlinux"), "vmlinux")
 	writeTest(t, filepath.Join(q, "lib/modules/6.12.0/kernel/x.ko"), "ko")
-	if _, e := c.registerKernel(protocol.Request{Name: "linux", Source: q, Kind: "bundle", GuestOS: model.Linux}); e == nil || !strings.Contains(e.Error(), "bzImage is release 6.1.0-old") {
+	if _, e := c.registerKernel(protocol.Request{Name: "linux", Source: q, Kind: model.KernelKindBundle, GuestOS: model.Linux}); e == nil || !strings.Contains(e.Error(), "bzImage is release 6.1.0-old") {
 		t.Fatal(e)
 	}
 	copy(bz[0x300:], "6.12.0 (builder@host) #1\x00")
 	writeTest(t, filepath.Join(q, "bzImage"), string(bz))
-	if k, e := c.registerKernel(protocol.Request{Name: "linux", Source: q, Kind: "bundle", GuestOS: model.Linux}); e != nil || k.Release != "6.12.0" {
+	if k, e := c.registerKernel(protocol.Request{Name: "linux", Source: q, Kind: model.KernelKindBundle, GuestOS: model.Linux}); e != nil || k.Release != "6.12.0" {
 		t.Fatal(k.Release, e)
 	}
 }
@@ -468,7 +468,7 @@ func TestMigrationFromSymbolSets(t *testing.T) {
 		t.Fatal(e)
 	}
 	k, e := c2.namedKernel("old")
-	if e != nil || k.ManifestSHA256 != manifest || k.SourceKind != kindBuild || k.SchemaVersion != model.SchemaVersion {
+	if e != nil || k.ManifestSHA256 != manifest || k.SourceKind != model.KernelKindBuild || k.SchemaVersion != model.SchemaVersion {
 		t.Fatalf("%+v %v", k, e)
 	}
 	if _, e = c2.verifiedKernel(k); e != nil {
@@ -517,26 +517,26 @@ func TestKernelOperationsThroughHandle(t *testing.T) {
 		r.Version = protocol.Version
 		return c.Handle(context.Background(), r)
 	}
-	if r := call(protocol.Request{Operation: "vm_create", Name: "dev", Template: "base", Build: tree, Disposable: true}); !r.OK {
+	if r := call(protocol.Request{Operation: protocol.VMCreate, Name: "dev", Template: "base", Build: tree, Disposable: true}); !r.OK {
 		t.Fatal(r.Message)
 	}
-	if r := call(protocol.Request{Operation: "vm_build", Name: "dev"}); !r.OK || !strings.Contains(r.Message, "unchanged") {
+	if r := call(protocol.Request{Operation: protocol.VMBuild, Name: "dev"}); !r.OK || !strings.Contains(r.Message, "unchanged") {
 		t.Fatal(r)
 	}
 	writeKernelTree(t, tree, "2")
-	if r := call(protocol.Request{Operation: "vm_build", Name: "dev"}); !r.OK || r.Message != "new generation dev#2" {
+	if r := call(protocol.Request{Operation: protocol.VMBuild, Name: "dev"}); !r.OK || r.Message != "new generation dev#2" {
 		t.Fatal(r)
 	}
-	if r := call(protocol.Request{Operation: "vm_generations", Name: "dev"}); !r.OK || !strings.Contains(string(r.Data), `"generation":2`) {
+	if r := call(protocol.Request{Operation: protocol.VMGenerations, Name: "dev"}); !r.OK || !strings.Contains(string(r.Data), `"generation":2`) {
 		t.Fatal(r)
 	}
-	if r := call(protocol.Request{Operation: "vm_create", Name: "neither", Template: "base"}); r.OK || !strings.Contains(r.Message, "--kernel NAME or --build DIR") {
+	if r := call(protocol.Request{Operation: protocol.VMCreate, Name: "neither", Template: "base"}); r.OK || !strings.Contains(r.Message, "--kernel NAME or --build DIR") {
 		t.Fatal(r)
 	}
-	if r := call(protocol.Request{Operation: "kernel_list"}); !r.OK || !strings.Contains(string(r.Data), `"name":"debug"`) {
+	if r := call(protocol.Request{Operation: protocol.KernelList}); !r.OK || !strings.Contains(string(r.Data), `"name":"debug"`) {
 		t.Fatal(r)
 	}
-	if r := call(protocol.Request{Operation: "vm_generations", Name: "neither"}); r.OK {
+	if r := call(protocol.Request{Operation: protocol.VMGenerations, Name: "neither"}); r.OK {
 		t.Fatal(r)
 	}
 }

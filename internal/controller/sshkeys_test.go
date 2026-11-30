@@ -120,7 +120,7 @@ func TestRunStartKeepsTheCreatorsKey(t *testing.T) {
 	seed(t, c, dir)
 	c.Config.SSHAuthorizedKeys = ""
 	run := func(r protocol.Request) protocol.Response {
-		r.Version, r.Operation, r.Template, r.Kernel = protocol.Version, "run_start", "base", "debug"
+		r.Version, r.Operation, r.Template, r.Kernel = protocol.Version, protocol.RunStart, "base", "debug"
 		return c.Handle(context.Background(), r)
 	}
 	if r := run(protocol.Request{Name: "keyless"}); r.OK || !strings.Contains(r.Message, "no SSH key would reach the guest") {

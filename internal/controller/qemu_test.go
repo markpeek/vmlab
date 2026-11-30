@@ -82,7 +82,7 @@ func seedLinux(t *testing.T, c *Controller, dir string) {
 	if e := os.Symlink(tree, filepath.Join(tree, "lib/modules/6.12.0-vmlab/build")); e != nil {
 		t.Fatal(e)
 	}
-	if _, e := c.registerKernel(protocol.Request{Name: "linux-debug", Source: tree, Kind: "build", GuestOS: model.Linux}); e != nil {
+	if _, e := c.registerKernel(protocol.Request{Name: "linux-debug", Source: tree, Kind: model.KernelKindBuild, GuestOS: model.Linux}); e != nil {
 		t.Fatal(e)
 	}
 }
@@ -121,7 +121,7 @@ func TestLinuxSymbolsFromBuildTree(t *testing.T) {
 		t.Fatal(paths, s.Release, s.GuestOS())
 	}
 	writeTest(t, filepath.Join(dir, "partial/vmlinux"), "x")
-	if _, e := c.registerKernel(protocol.Request{Name: "partial", Source: filepath.Join(dir, "partial"), Kind: "bundle", GuestOS: model.Linux}); e == nil {
+	if _, e := c.registerKernel(protocol.Request{Name: "partial", Source: filepath.Join(dir, "partial"), Kind: model.KernelKindBundle, GuestOS: model.Linux}); e == nil {
 		t.Fatal("accepted Linux symbols without a kernel image")
 	}
 }
@@ -131,7 +131,7 @@ func TestTemplateAndSymbolGuestsMustMatch(t *testing.T) {
 	seedLinux(t, c, dir)
 	writeTest(t, filepath.Join(dir, "symbols/kernel"), "kernel")
 	writeTest(t, filepath.Join(dir, "symbols/kernel.debug"), "debug")
-	if _, e := c.registerKernel(protocol.Request{Name: "freebsd-debug", Source: filepath.Join(dir, "symbols"), Kind: "bundle"}); e != nil {
+	if _, e := c.registerKernel(protocol.Request{Name: "freebsd-debug", Source: filepath.Join(dir, "symbols"), Kind: model.KernelKindBundle}); e != nil {
 		t.Fatal(e)
 	}
 	if _, e := c.create(protocol.Request{Name: "mixed", Template: "debian", Kernel: "freebsd-debug"}); e == nil || !strings.Contains(e.Error(), "but kernel") {
@@ -326,7 +326,7 @@ func seedFreeBSD(t *testing.T, c *Controller, dir string) {
 	writeTest(t, filepath.Join(dir, "symbols/kernel"), "kernel")
 	writeTest(t, filepath.Join(dir, "symbols/kernel.debug"), "debug")
 	writeTest(t, filepath.Join(dir, "symbols/panic_open.ko"), "module")
-	if _, e := c.registerKernel(protocol.Request{Name: "debug", Source: filepath.Join(dir, "symbols"), Kind: "bundle"}); e != nil {
+	if _, e := c.registerKernel(protocol.Request{Name: "debug", Source: filepath.Join(dir, "symbols"), Kind: model.KernelKindBundle}); e != nil {
 		t.Fatal(e)
 	}
 }
@@ -441,7 +441,7 @@ func TestGuestMemoryCollectionAndCrashAnalysis(t *testing.T) {
 	dir, _, c := qemuController(t, "zfs")
 	seedLinux(t, c, dir)
 	c.Clock = fakeClock{}
-	response := c.Handle(context.Background(), protocol.Request{Version: protocol.Version, Operation: "run_start", Name: "panicky", Template: "debian", Kernel: "linux-debug"})
+	response := c.Handle(context.Background(), protocol.Request{Version: protocol.Version, Operation: protocol.RunStart, Name: "panicky", Template: "debian", Kernel: "linux-debug"})
 	if !response.OK {
 		t.Fatal(response.Message)
 	}
@@ -654,7 +654,7 @@ func TestQEMUStatsAndVersion(t *testing.T) {
 
 func TestDoctorReportsCapabilities(t *testing.T) {
 	_, _, c := qemuController(t, "zfs")
-	response := c.Handle(context.Background(), protocol.Request{Version: protocol.Version, Operation: "host_doctor"})
+	response := c.Handle(context.Background(), protocol.Request{Version: protocol.Version, Operation: protocol.HostDoctor})
 	var d protocol.Doctor
 	if e := json.Unmarshal(response.Data, &d); e != nil {
 		t.Fatal(e)

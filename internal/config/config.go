@@ -20,6 +20,13 @@ import (
 
 const DefaultSocket = "/var/run/vmlab/control.sock"
 
+// Storage backends. ZFS keeps templates and VM disks as datasets and zvols;
+// file keeps them as image files under storage_root.
+const (
+	StorageFile = "file"
+	StorageZFS  = "zfs"
+)
+
 // Hypervisors. Each implies its host platform: bhyve runs on FreeBSD with
 // ifconfig, mdconfig and procstat; qemu runs on Linux/KVM with iproute2,
 // losetup and /proc.
@@ -304,7 +311,7 @@ func (c *Config) Normalize() {
 		c.Crash = DefaultCrash
 	}
 	if c.StorageBackend == "" {
-		c.StorageBackend = "zfs"
+		c.StorageBackend = StorageZFS
 	}
 	if c.StorageRoot == "" {
 		c.StorageRoot = filepath.Join(c.StateRoot, "storage")
@@ -482,11 +489,11 @@ func (c Config) Validate() error {
 		}
 	}
 	switch c.StorageBackend {
-	case "", "zfs":
+	case "", StorageZFS:
 		if e := Dataset(c.ZFSRoot); e != nil {
 			return e
 		}
-	case "file":
+	case StorageFile:
 		if !filepath.IsAbs(c.StorageRoot) || filepath.Clean(c.StorageRoot) != c.StorageRoot || c.StorageRoot == "/" || strings.ContainsAny(c.StorageRoot, ", \t\x00\r\n") {
 			return fmt.Errorf("storage_root must be a clean absolute directory path without commas, whitespace or control characters")
 		}
@@ -575,7 +582,7 @@ func (c Config) validateLimits() error {
 // file storage is used. Paths read from VM state must still match these roots
 // exactly, and file storage rejects symlinks within their descendants.
 func (c *Config) ResolveStorageRoots() error {
-	if c.StorageBackend != "file" {
+	if c.StorageBackend != StorageFile {
 		return nil
 	}
 	for _, root := range []*string{&c.StateRoot, &c.StorageRoot, &c.ArtifactRoot} {

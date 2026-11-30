@@ -136,8 +136,10 @@ differences are listed in section 5.
 The lab group is a privileged group by design. Any member can:
 
 - boot arbitrary kernels and use allowlisted passthrough devices;
-- consume host memory, CPUs and disk through templates, VM disks and dumps
-  (there are no quotas);
+- consume host memory, CPUs and disk through templates, VM disks and dumps.
+  The administrator can cap each VM's vCPUs and memory (`max_cpus`,
+  `max_memory`) and the memory of all running VMs (`max_running_memory`),
+  but not per user, and there are no disk quotas;
 - read every collected artifact, including crash dumps that contain guest
   memory;
 - stop, reset, collect and destroy any disposable VM, including other users'
@@ -313,7 +315,7 @@ In priority order:
 5. **One request at a time.** The controller serializes requests, so a slow
    one delays every lab user, for as long as its commands' timeouts allow.
    `hypervisor.log` is not rotated.
-6. **No per-user enforcement, quotas or audit trail** within the lab group.
+6. **No per-user enforcement, per-user quotas or audit trail** within the lab group.
    The daemon knows which user sent each request and records a VM's owner,
    but it allows every lab user the same operations and logs no requests.
 

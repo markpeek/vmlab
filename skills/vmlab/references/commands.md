@@ -24,8 +24,14 @@ vmlab --json vm list
  "guest_os": ["freebsd", "linux"],
  "dump_methods": ["dump-disk", "guest-memory", "kdump"],
  "analyzers": ["crash"], "gdb_stub": true, "tpm": ["swtpm"],
- "architectures": {"amd64": "hardware"}}
+ "architectures": {"amd64": "hardware"},
+ "limits": {"default_cpus": 2, "default_memory": "2G", "max_cpus": 8,
+            "max_memory": "16G", "max_running_memory": "48G"}}
 ```
+
+`limits` holds the defaults and any administrator limits; a limit that is
+absent is unset. On bhyve, `vmm_max_cpus` is the host's `hw.vmm.maxcpu`. Size
+`--cpus` and `--memory` within them; memory needs a unit of M, G or T.
 
 `tpm` lists the TPM types VMs can be created with: `["swtpm"]` when swtpm is
 installed, otherwise empty. The `tpm:swtpm` check reports its version.
@@ -119,6 +125,9 @@ vmlab --json vm create NAME --template LINUX --kernel LINUX_KERNEL \
   --disposable --kernel-args "oops=panic nokaslr" --dump-method kdump
 vmlab --json vm create NAME --template TEMPLATE --kernel KERNEL \
   --disposable --tpm swtpm
+vmlab --json vm create NAME --template TEMPLATE --kernel KERNEL \
+  --disposable --cpus 4 --memory 8G
+vmlab --json vm set NAME --cpus 4 --memory 8G   # stopped VMs only
 vmlab --json vm start NAME
 vmlab --json vm status NAME
 vmlab --json vm stats NAME
@@ -253,7 +262,8 @@ one) and fails at once, with the reason, when the VM stops or panics.
 
 ```text
 vmlab --json run start NAME --template TEMPLATE --kernel KERNEL \
-  [--dump-method METHOD] [--kernel-args ARGS] [--guest-debug] [--tpm swtpm]
+  [--cpus N] [--memory SIZE] [--dump-method METHOD] [--kernel-args ARGS] \
+  [--guest-debug] [--tpm swtpm]
 vmlab --json run status NAME
 vmlab --json run collect NAME
 vmlab --json run analyze NAME [--module /approved/path/driver.ko]...

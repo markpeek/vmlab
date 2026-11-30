@@ -46,6 +46,15 @@ default_memory = "2G"
 default_cpus = 2
 dump_size = "4G"
 
+# Limits, all unset by default (no limit). max_cpus and max_memory cap each
+# VM; max_running_memory caps the memory of all running VMs together. vm
+# create refuses a VM over a limit, and vm start refuses one created before a
+# limit was lowered until vm set brings it within. On bhyve, vCPUs are also
+# capped by the host's hw.vmm.maxcpu. Memory sizes need a unit of M, G or T.
+#max_cpus = 8
+#max_memory = "16G"
+#max_running_memory = "48G"
+
 # Public keys added to root's authorized_keys in every VM, one per line, as in
 # an authorized_keys file but without options. Each VM also gets the key of
 # the user who created it, from their client. vm create fails when neither

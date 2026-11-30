@@ -21,4 +21,4 @@ sysctl:bridge-nf-call-iptables
 sysctl:ip_forward
 tpm:swtpm
 zfs-root
-{"hypervisor":"qemu","host_os":"linux","storage":"zfs","guest_os":["freebsd","linux"],"dump_methods":["dump-disk","guest-memory","kdump"],"analyzers":null,"gdb_stub":true,"tpm":null,"architectures":{"amd64":"hardware"}}
+{"hypervisor":"qemu","host_os":"linux","storage":"zfs","guest_os":["freebsd","linux"],"dump_methods":["dump-disk","guest-memory","kdump"],"analyzers":null,"gdb_stub":true,"tpm":null,"architectures":{"amd64":"hardware"},"limits":{"default_cpus":2,"default_memory":"2G"}}

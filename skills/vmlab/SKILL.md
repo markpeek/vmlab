@@ -27,6 +27,9 @@ the same on every host and guest.
    - `architectures`: guest architectures and how they run, such as
      `{"amd64": "hardware", "i386": "hardware", "arm64": "emulated"}`. A template and kernel
      must share one (`arch`, absent means `amd64`).
+   - `limits`: the default vCPUs and memory and any administrator limits
+     (`max_cpus`, `max_memory`, `max_running_memory`, and bhyve's
+     `vmm_max_cpus`). Size `--cpus` and `--memory` within them.
 
    Plan with them; do not discover limits by trial.
 2. Inspect `template list`, `kernel list` and `vm list` (existing VMs and
@@ -108,8 +111,8 @@ reasons. When diagnosing a panic, read
 - Never destroy a non-disposable VM, or `vm tpm reset` it, without explicit
   user approval.
 - To test a kernel change, run `vm build` on the user's VM and restart it. Don't
-  register a kernel or create a VM per build, and don't `kernel remove` or
-  `vm set-kernel` without the user's approval.
+  register a kernel or create a VM per build, and don't `kernel remove`,
+  `vm set-kernel` or `vm set` without the user's approval.
 - Guests can install packages only when `host doctor` reports a passing
   `guest-proxy` check; their SSH sessions then have the proxy variables, and
   apt, dnf and pkg are already configured. Without it, tell the user packages

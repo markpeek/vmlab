@@ -21,4 +21,4 @@ kernel:tuntap
 kernel:vmm
 ssh-authorized-keys
 tpm:swtpm
-{"hypervisor":"bhyve","host_os":"freebsd","storage":"file","guest_os":["freebsd","linux"],"dump_methods":["dump-disk","kdump"],"analyzers":null,"gdb_stub":true,"tpm":null,"architectures":{"amd64":"hardware","i386":"hardware"}}
+{"hypervisor":"bhyve","host_os":"freebsd","storage":"file","guest_os":["freebsd","linux"],"dump_methods":["dump-disk","kdump"],"analyzers":null,"gdb_stub":true,"tpm":null,"architectures":{"amd64":"hardware","i386":"hardware"},"limits":{"default_cpus":2,"default_memory":"2G","vmm_max_cpus":16}}

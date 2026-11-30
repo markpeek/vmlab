@@ -107,6 +107,11 @@ type Config struct {
 	// BuildMaxBytes limits the files of one kernel, as a size like "4G".
 	BuildMaxBytes string `toml:"build_max_bytes"`
 	DryRun        bool   `toml:"dry_run"`
+	// MaxCPUs and MaxMemory limit one VM, and MaxRunningMemory the memory
+	// of all running VMs together. Unset means no limit.
+	MaxCPUs          uint16 `toml:"max_cpus,omitempty"`
+	MaxMemory        string `toml:"max_memory,omitempty"`
+	MaxRunningMemory string `toml:"max_running_memory,omitempty"`
 }
 
 // normalizeEmulation fills the emulator settings left unset.
@@ -417,6 +422,18 @@ func SizeBytes(s string) (uint64, error) {
 	}
 	return n << shift, nil
 }
+
+// MemoryBytes is the number of bytes in a VM memory size such as "2G". It
+// needs a unit of M, G or T: bhyve and QEMU read a bare number as
+// megabytes, which SizeBytes would count as bytes and so let a VM past
+// the memory limits.
+func MemoryBytes(s string) (uint64, error) {
+	if s == "" || !strings.ContainsRune("mMgGtT", rune(s[len(s)-1])) {
+		return 0, fmt.Errorf("memory %q needs a unit of M, G or T, such as 2G", s)
+	}
+	return SizeBytes(s)
+}
+
 func CIDR(s string) (netip.Prefix, error) {
 	p, e := netip.ParsePrefix(s)
 	if e != nil || !p.Addr().Is4() || p.Bits() > 30 {
@@ -519,7 +536,39 @@ func (c Config) Validate() error {
 	if e := Size(c.DumpSize); e != nil {
 		return e
 	}
-	return Size(c.DefaultMemory)
+	return c.validateLimits()
+}
+
+// validateLimits checks the resource limits against each other and the
+// defaults, so a VM created with the defaults can always start.
+func (c Config) validateLimits() error {
+	if c.MaxCPUs > 0 && c.DefaultCPUs > c.MaxCPUs {
+		return fmt.Errorf("default_cpus %d exceeds max_cpus %d", c.DefaultCPUs, c.MaxCPUs)
+	}
+	memory, e := MemoryBytes(c.DefaultMemory)
+	if e != nil {
+		return fmt.Errorf("default_memory: %w", e)
+	}
+	for _, limit := range []struct{ key, value string }{{"max_memory", c.MaxMemory}, {"max_running_memory", c.MaxRunningMemory}} {
+		if limit.value == "" {
+			continue
+		}
+		n, e := MemoryBytes(limit.value)
+		if e != nil || n == 0 {
+			return fmt.Errorf("%s must be a positive size in M, G or T, such as 16G", limit.key)
+		}
+		if memory > n {
+			return fmt.Errorf("default_memory %s exceeds %s %s", c.DefaultMemory, limit.key, limit.value)
+		}
+	}
+	if c.MaxMemory != "" && c.MaxRunningMemory != "" {
+		one, _ := MemoryBytes(c.MaxMemory)
+		all, _ := MemoryBytes(c.MaxRunningMemory)
+		if one > all {
+			return fmt.Errorf("max_memory %s exceeds max_running_memory %s", c.MaxMemory, c.MaxRunningMemory)
+		}
+	}
+	return nil
 }
 
 // ResolveStorageRoots follows administrator-configured aliases once before

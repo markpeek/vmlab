@@ -98,6 +98,8 @@ func TestCLIMapsEveryOperation(t *testing.T) {
 				args = append(args, "--template", "base", "--kernel", "debug")
 			case "run_start":
 				args = append(args, "--template", "base", "--kernel", "debug", "--no-ssh-key")
+			case "vm_set":
+				args = append(args, "--cpus", "4")
 			case "vm_set_kernel":
 				args = append(args, "--build", "/obj")
 			case "vm_generation_pin":
@@ -117,6 +119,9 @@ func TestCLIMapsEveryOperation(t *testing.T) {
 			}
 			if op == "vm_create" && (r.PublicKey != testPublicKey || r.NoSSHKey) || op == "run_start" && (r.PublicKey != "" || !r.NoSSHKey) {
 				t.Fatal(op, r.PublicKey, r.NoSSHKey)
+			}
+			if op == "vm_set" && (r.CPUs == nil || *r.CPUs != 4 || r.Memory != nil) {
+				t.Fatal(op, r.CPUs, r.Memory)
 			}
 		})
 	}

@@ -59,6 +59,8 @@ type Controller struct {
 	Clock      Clock
 	// ProxyProbe fetches a URL through guest_proxy for host doctor.
 	ProxyProbe func(ctx context.Context, proxy, target string) (int, error)
+	// VMMMaxCPUs reports bhyve's hw.vmm.maxcpu, or false when it is unknown.
+	VMMMaxCPUs func() (uint16, bool)
 	platform   platform
 	hostArch   string
 	mu         sync.Mutex
@@ -78,7 +80,7 @@ func New(cfg config.Config, r runner.Runner) (*Controller, error) {
 			return nil, e
 		}
 	}
-	c := &Controller{Config: cfg, Runner: r, Statistics: nativeStats{}, Clock: realClock{}, ProxyProbe: probeProxy, ctx: context.Background()}
+	c := &Controller{Config: cfg, Runner: r, Statistics: nativeStats{}, Clock: realClock{}, ProxyProbe: probeProxy, VMMMaxCPUs: vmmMaxCPUs, ctx: context.Background()}
 	hostOS, hostArch := hostSystem(cfg)
 	c.hostArch, c.platform = hostArch, newPlatform(c, hostOS)
 	c.Processes = c.platform.processes(r)
@@ -164,6 +166,9 @@ func (c *Controller) dispatch(r protocol.Request) (any, string, error) {
 		return v, "kernels", e
 	case "kernel_remove":
 		return nil, "kernel removed", c.removeKernel(r.Name)
+	case "vm_set":
+		v, e := c.setResources(r)
+		return v, "VM settings changed", e
 	case "vm_set_kernel":
 		v, e := c.setKernel(r)
 		return v, "VM kernel changed", e
@@ -236,7 +241,7 @@ func (c *Controller) dispatch(r protocol.Request) (any, string, error) {
 		v, e := c.resetTPM(r.Name, r.Confirm)
 		return v, "TPM reset to its manufactured state", e
 	case "run_start":
-		r = protocol.Request{Name: r.Name, Template: r.Template, Kernel: r.Kernel, Build: r.Build, ModuleDirs: r.ModuleDirs, Kind: r.Kind, KernelArgs: r.KernelArgs, DumpMethod: r.DumpMethod, GuestDebug: r.GuestDebug, TPM: r.TPM, PublicKey: r.PublicKey, NoSSHKey: r.NoSSHKey, Disposable: true}
+		r = protocol.Request{Name: r.Name, Template: r.Template, Kernel: r.Kernel, Build: r.Build, ModuleDirs: r.ModuleDirs, Kind: r.Kind, KernelArgs: r.KernelArgs, DumpMethod: r.DumpMethod, GuestDebug: r.GuestDebug, TPM: r.TPM, PublicKey: r.PublicKey, NoSSHKey: r.NoSSHKey, Memory: r.Memory, CPUs: r.CPUs, Disposable: true}
 		if _, e := c.create(r); e != nil {
 			return nil, "", e
 		}
@@ -394,6 +399,7 @@ func (c *Controller) capabilities() protocol.Capabilities {
 	if regularFile(c.Config.Swtpm) {
 		out.TPM = append(out.TPM, model.TPMSwtpm)
 	}
+	out.Limits = c.limits()
 	return out
 }
 func (c *Controller) doctor() []protocol.DoctorCheck {
@@ -497,7 +503,7 @@ func (c *Controller) create(r protocol.Request) (v model.VM, err error) {
 	if r.Memory != nil {
 		mem = *r.Memory
 	}
-	if e := config.Size(mem); e != nil {
+	if _, e := config.MemoryBytes(mem); e != nil {
 		return v, e
 	}
 	cpus := c.Config.DefaultCPUs
@@ -506,6 +512,9 @@ func (c *Controller) create(r protocol.Request) (v model.VM, err error) {
 	}
 	if cpus == 0 {
 		return v, fmt.Errorf("cpus must be positive")
+	}
+	if e := c.checkLimits(model.VM{Name: r.Name, CPUs: cpus, Memory: mem, HypervisorName: guest.hypervisor, Emulated: guest.emulated}, ""); e != nil {
+		return v, e
 	}
 	used, e := store.List[model.VM](c.stateDir("vms"))
 	if e != nil {

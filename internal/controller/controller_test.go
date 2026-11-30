@@ -76,6 +76,8 @@ func testController(t *testing.T) (string, *runner.Real, *Controller) {
 	if e != nil {
 		t.Fatal(e)
 	}
+	// Tests don't depend on the host's hw.vmm.maxcpu.
+	c.VMMMaxCPUs = func() (uint16, bool) { return 0, false }
 	return dir, r, c
 }
 func seed(t *testing.T, c *Controller, dir string) {

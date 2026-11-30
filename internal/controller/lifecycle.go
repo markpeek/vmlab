@@ -181,6 +181,12 @@ func (c *Controller) startWith(name string, repair bool, generation *uint32) (v 
 	if e = c.runnable(v); e != nil {
 		return v, e
 	}
+	if e = c.checkLimits(v, fmt.Sprintf("; bring it within with vm set %s", v.Name)); e != nil {
+		return v, fmt.Errorf("VM %s: %w", v.Name, e)
+	}
+	if e = c.checkRunningMemory(v); e != nil {
+		return v, e
+	}
 	if repair && v.Provisioning() != model.ProvisionMount && (v.GuestOS() != model.Linux || v.Hypervisor() != config.QEMU) {
 		return v, fmt.Errorf("--repair applies only to VMs whose root vmlab checks before boot: FreeBSD guests prepared by mounting their disk and Linux guests on QEMU")
 	}

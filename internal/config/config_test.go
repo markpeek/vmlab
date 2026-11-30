@@ -65,6 +65,52 @@ func TestValidation(t *testing.T) {
 		t.Fatal("accepted zero CPUs")
 	}
 }
+
+func TestResourceLimits(t *testing.T) {
+	limited := func(cpus uint16, one, all string) Config {
+		c := Default()
+		c.Normalize()
+		c.MaxCPUs, c.MaxMemory, c.MaxRunningMemory = cpus, one, all
+		return c
+	}
+	for _, c := range []Config{limited(0, "", ""), limited(8, "16G", "48G"), limited(2, "2G", "2G"), limited(0, "", "64G")} {
+		if e := c.Validate(); e != nil {
+			t.Errorf("%d %q %q: %v", c.MaxCPUs, c.MaxMemory, c.MaxRunningMemory, e)
+		}
+	}
+	for _, c := range []Config{
+		limited(1, "", ""),       // below default_cpus 2
+		limited(0, "1G", ""),     // below default_memory 2G
+		limited(0, "", "1G"),     // below default_memory 2G
+		limited(0, "32G", "16G"), // one VM over the total
+		limited(0, "lots", ""),
+		limited(0, "0", ""),
+		limited(0, "16384", ""), // bhyve and QEMU read a bare number as megabytes
+	} {
+		if c.Validate() == nil {
+			t.Errorf("accepted %d %q %q", c.MaxCPUs, c.MaxMemory, c.MaxRunningMemory)
+		}
+	}
+}
+
+func TestMemoryNeedsAUnit(t *testing.T) {
+	c := Default()
+	c.Normalize()
+	c.DefaultMemory = "2048"
+	if err := c.Validate(); err == nil || !strings.Contains(err.Error(), "needs a unit") {
+		t.Fatal("accepted default_memory without a unit:", err)
+	}
+	for size, want := range map[string]uint64{"512M": 512 << 20, "2g": 2 << 30, "1T": 1 << 40} {
+		if n, err := MemoryBytes(size); err != nil || n != want {
+			t.Errorf("%s: %d %v", size, n, err)
+		}
+	}
+	for _, size := range []string{"", "65536", "4096K", "4096k"} {
+		if _, err := MemoryBytes(size); err == nil {
+			t.Errorf("accepted %q", size)
+		}
+	}
+}
 func TestLoadDefaultsAndUnknownFields(t *testing.T) {
 	p := filepath.Join(t.TempDir(), "config.toml")
 	if e := os.WriteFile(p, []byte("state_root = '/tmp/custom'\n"), 0600); e != nil {

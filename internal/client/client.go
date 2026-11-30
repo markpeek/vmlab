@@ -170,14 +170,18 @@ func Command() *cobra.Command {
 			f.StringVar(&publicKey, "public-key", "", "SSH public key file to authorize in the guest (default: "+PublicKeyVariable+", then public_key in vmlab/client.toml, then the identity's .pub file)")
 			f.BoolVar(&r.NoSSHKey, "no-ssh-key", false, "Send no public key, create the VM even if no SSH key reaches the guest, and then leave the guest's authorized_keys as the template has it")
 			cmd.MarkFlagsMutuallyExclusive("public-key", "no-ssh-key")
+			f.StringVar(&memory, "memory", "", "Guest memory, such as 4G (default: default_memory)")
+			f.Uint16Var(&cpus, "cpus", 0, "vCPU count (default: default_cpus)")
 			if operation == "vm_create" {
-				f.StringVar(&memory, "memory", "", "Guest memory")
-				f.Uint16Var(&cpus, "cpus", 0, "vCPU count")
 				f.StringArrayVar(&r.Passthrough, "passthrough", nil, "Allowlisted PCI selector")
 				f.BoolVar(&r.Share9P, "share-9p", false, "Private disposable 9P share")
 				f.Uint16Var(&gdb, "gdb-port", 0, "Loopback GDB port")
 				f.BoolVar(&r.Disposable, "disposable", false, "Allow cleanup without confirmation")
 			}
+		case "vm_set":
+			f.StringVar(&memory, "memory", "", "Guest memory, such as 4G")
+			f.Uint16Var(&cpus, "cpus", 0, "vCPU count")
+			cmd.MarkFlagsOneRequired("cpus", "memory")
 		case "vm_start":
 			f.Uint32Var(&generation, "generation", 0, "Boot this generation of the VM's build, which becomes current")
 			f.BoolVar(&r.Repair, "repair", false, "If the guest's root file system is damaged, repair it (fsck_ffs -y for FreeBSD guests, e2fsck -fy for Linux guests on QEMU), which can remove damaged files")
@@ -202,6 +206,7 @@ func Command() *cobra.Command {
 	add("vm", "list", "vm_list", 0)
 	add("vm", "build NAME", "vm_build", 1).Short = "Take a generation of the VM's build if it changed; the next start boots it"
 	add("vm", "generations NAME", "vm_generations", 1).Short = "List the generations of a VM's build"
+	add("vm", "set NAME", "vm_set", 1).Short = "Change a stopped VM's vCPUs or memory for its next start"
 	add("vm", "set-kernel NAME", "vm_set_kernel", 1).Short = "Switch a stopped VM to another named kernel or build"
 	add("vm generation", "pin NAME GENERATION KERNEL", "vm_generation_pin", 3).Short = "Keep a generation as a named kernel"
 	add("run", "export NAME", "run_export", 1).Short = "Copy the latest run's kernel files into it, for analysis elsewhere"

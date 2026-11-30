@@ -61,7 +61,7 @@ type Request struct {
 	NoSSHKey bool `json:"no_ssh_key,omitempty"`
 }
 
-var Operations = []string{"host_init", "host_doctor", "template_import", "template_list", "template_remove", "kernel_register", "kernel_list", "kernel_remove", "vm_create", "vm_list", "vm_set_kernel", "vm_build", "vm_generations", "vm_generation_pin", "vm_start", "vm_status", "vm_stats", "vm_stop", "vm_reset", "vm_destroy", "vm_console", "vm_logs", "vm_tpm_reset", "run_start", "run_status", "run_collect", "run_analyze", "run_export", "run_clean"}
+var Operations = []string{"host_init", "host_doctor", "template_import", "template_list", "template_remove", "kernel_register", "kernel_list", "kernel_remove", "vm_create", "vm_list", "vm_set", "vm_set_kernel", "vm_build", "vm_generations", "vm_generation_pin", "vm_start", "vm_status", "vm_stats", "vm_stop", "vm_reset", "vm_destroy", "vm_console", "vm_logs", "vm_tpm_reset", "run_start", "run_status", "run_collect", "run_analyze", "run_export", "run_clean"}
 
 func (r Request) Validate() error {
 	if r.Version != Version {
@@ -141,6 +141,19 @@ type Capabilities struct {
 	// Architectures maps each guest architecture the host runs to how:
 	// "hardware" or "emulated".
 	Architectures map[string]string `json:"architectures"`
+	// Limits are the vCPU and memory defaults and limits for VMs.
+	Limits Limits `json:"limits"`
+}
+
+// Limits are the administrator's VM defaults and limits; a zero or empty
+// limit is unset. VMMMaxCPUs is bhyve's hw.vmm.maxcpu, when known.
+type Limits struct {
+	DefaultCPUs      uint16 `json:"default_cpus"`
+	DefaultMemory    string `json:"default_memory"`
+	MaxCPUs          uint16 `json:"max_cpus,omitempty"`
+	MaxMemory        string `json:"max_memory,omitempty"`
+	MaxRunningMemory string `json:"max_running_memory,omitempty"`
+	VMMMaxCPUs       uint16 `json:"vmm_max_cpus,omitempty"`
 }
 
 // Doctor is the data of a host_doctor response.

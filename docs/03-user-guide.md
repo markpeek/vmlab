@@ -189,6 +189,7 @@ These are the settings you are most likely to change:
 | `zfs_root` | `"zroot/vmlab"` | Your pool or dataset has another name. |
 | `bridge`, `lab_cidr` | `"bridge99"`, `"192.0.2.0/24"` | They clash with the host's networks. |
 | `default_memory`, `default_cpus`, `dump_size` | `"2G"`, `2`, `"4G"` | VMs need other defaults. |
+| `max_cpus`, `max_memory`, `max_running_memory` | unset (no limit) | Lab users share the host and should not take all of its CPUs or memory. `max_cpus` and `max_memory` limit each VM; `max_running_memory` limits all running VMs together. The defaults must fit within them. Memory sizes here need a unit of M, G or T. |
 | `allowed_import_roots` | `["/usr/obj", "/var/tmp/vmlab-imports"]` | Templates or kernels live elsewhere. |
 | `allowed_passthrough` | `[]` | VMs need PCI devices (see below). |
 | `generations_retain`, `build_max_bytes` | `5`, `"4G"` | Section 7.1. |
@@ -564,7 +565,7 @@ vmlab --json vm stats test-1
 | `--kernel NAME` | Named kernel to boot | Use `--kernel` or `--build`, not both. |
 | `--build DIR` | Kernel build tree to follow | Takes generation 1 at once (section 7.1). `--kind` and `--modules` apply only with `--build`. |
 | `--disposable` | Allow `vm destroy` without `--confirm` | Does not schedule automatic cleanup. |
-| `--memory`, `--cpus` | Guest memory and vCPU count | Default to `default_memory` and `default_cpus`. |
+| `--memory`, `--cpus` | Guest memory and vCPU count | Default to `default_memory` and `default_cpus`. Memory needs a unit of M, G or T (`2048M`, `2G`): the hypervisors read a bare number as megabytes. Must fit `max_memory` and `max_cpus`, and on bhyve the host's `hw.vmm.maxcpu`. |
 | `--dump-method` | `dump-disk`, `guest-memory` or `kdump` | Fixed at creation; see the table below. |
 | `--gdb-port PORT` | Loopback GDB stub | |
 | `--share-9p` | Private disposable 9P share | Created under `state_root/shares/NAME`. |
@@ -572,6 +573,13 @@ vmlab --json vm stats test-1
 | `--kernel-args ARGS` | Extra Linux kernel arguments | Linux only. Space-separated words of letters, digits and `_.,:=/+@-`, such as `"oops=panic nokaslr"`. |
 | `--guest-debug` | Also install the `.debug` files in the guest | FreeBSD only; see below. |
 | `--tpm swtpm` or `none` | TPM 2.0 for the guest | Defaults to the template's choice (section 12.1). |
+
+`vm set NAME --cpus N --memory SIZE` changes a stopped VM's vCPUs or memory
+for its next start; give either or both. If the administrator lowers a limit,
+`vm start` refuses a VM over it, and `vm set` brings the VM within.
+`vm start` also refuses a VM whose memory, added to that of the running VMs,
+would exceed `max_running_memory`. `host doctor` reports the defaults and
+limits in `capabilities.limits`.
 
 FreeBSD guests receive the kernel's `kernel` and `.ko` files. Its
 `.debug` files (about 600 MB for a GENERIC build) stay on the host, where

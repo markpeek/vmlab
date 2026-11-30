@@ -156,6 +156,7 @@ func TestGoldenDoctor(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			dir, _, c := setup(t)
 			c.Config.Normalize()
+			c.VMMMaxCPUs = func() (uint16, bool) { return 16, true }
 			c.Config.AllowedPassthrough = []string{"0000:03:00.0"}
 			names := []string{}
 			for _, check := range c.doctor() {

@@ -136,6 +136,11 @@ vmlab --json vm stop NAME
 vmlab --json vm destroy NAME
 ```
 
+`vm start`, `vm stop`, `vm reset`, `vm status`, `vm destroy`, `run status`,
+`run collect`, `run clean`, `template remove` and `kernel remove` accept
+several names and print one JSON response per name, in order. Check `ok` in
+each; one failure doesn't stop the others, and the exit status is then 2.
+
 The fields of `vm status` that matter most are:
 
 - `phase`: `created`, `running`, `stopped` or `collected`;

@@ -109,7 +109,7 @@ func TestFailuresGoToStderrUnlessJSON(t *testing.T) {
 		cmd.SetOut(&stdout)
 		cmd.SetErr(&stderr)
 		var exit *ExitError
-		if e := output(cmd, c.json, protocol.VMStatus, failed); !errors.As(e, &exit) || exit.Code != 2 {
+		if e := output(cmd, c.json, protocol.VMStatus, "t1", false, failed); !errors.As(e, &exit) || exit.Code != 2 {
 			t.Fatalf("json %v: %v", c.json, e)
 		}
 		if !strings.Contains(stdout.String(), c.stdout) || (c.stdout == "" && stdout.Len() > 0) || stderr.String() != c.stderr {

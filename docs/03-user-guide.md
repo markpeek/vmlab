@@ -1262,6 +1262,18 @@ commands. That text may change between releases, so scripts use `--json`.
 A failed request prints `vmlab: MESSAGE` on stderr and exits with status 2;
 with `--json` the failed response goes to stdout instead, with `ok: false`.
 
+`vm start`, `vm stop`, `vm reset`, `vm status`, `vm destroy`, `run status`,
+`run collect`, `run clean`, `template remove` and `kernel remove` take
+several names and send one request for each, in order:
+
+```text
+vmlab vm stop test-1 test-2 test-3
+```
+
+A failure is printed with its name and does not stop the rest; the command
+then exits with status 2. With `--json`, each name's response is printed in
+turn, which `jq` reads as a stream. `vm start --generation` takes one name.
+
 Place `--json` before or after subcommands because it is a global option:
 
 ```text

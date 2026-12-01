@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"net"
 	"os"
 	"path/filepath"
@@ -295,3 +296,60 @@ func TestKernelTables(t *testing.T) {
 
 // testPublicKey is a throwaway ed25519 key with no private half kept.
 const testPublicKey = "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIFshvXtKYM7jaPWBGNZKrlCdPfCobBOIt9+VhWyGtnTZ lab@test"
+
+func TestSeveralNamesSendOneRequestEach(t *testing.T) {
+	socket := filepath.Join(t.TempDir(), "s")
+	l, e := net.Listen("unix", socket)
+	if e != nil {
+		t.Fatal(e)
+	}
+	defer func() { _ = l.Close() }()
+	seen := make(chan string, 8)
+	go func() {
+		for {
+			conn, e := l.Accept()
+			if e != nil {
+				return
+			}
+			var r protocol.Request
+			if json.NewDecoder(conn).Decode(&r) == nil {
+				seen <- r.Name
+				response := protocol.Success("VM destroyed", nil)
+				if r.Name == "b" {
+					response = protocol.Failure(errors.New("no VM named b"))
+				}
+				_ = json.NewEncoder(conn).Encode(response)
+			}
+			_ = conn.Close()
+		}
+	}()
+	var stdout, stderr bytes.Buffer
+	cmd := Command()
+	cmd.SetArgs([]string{"--socket", socket, "vm", "destroy", "a", "b", "c"})
+	cmd.SetOut(&stdout)
+	cmd.SetErr(&stderr)
+	var exit *ExitError
+	if e = cmd.Execute(); !errors.As(e, &exit) || exit.Code != 2 {
+		t.Fatal(e)
+	}
+	close(seen)
+	names := []string{}
+	for name := range seen {
+		names = append(names, name)
+	}
+	if !slices.Equal(names, []string{"a", "b", "c"}) {
+		t.Fatal("requests for", names)
+	}
+	if stdout.String() != "VM destroyed: a\nVM destroyed: c\n" || stderr.String() != "vmlab: b: no VM named b\n" {
+		t.Fatalf("stdout %q, stderr %q", stdout.String(), stderr.String())
+	}
+
+	// --generation names one VM's generation, so it takes one name.
+	cmd = Command()
+	cmd.SetArgs([]string{"--socket", socket, "vm", "start", "a", "b", "--generation", "2"})
+	cmd.SetOut(&stdout)
+	cmd.SetErr(&stderr)
+	if e = cmd.Execute(); e == nil || !strings.Contains(e.Error(), "--generation applies to one VM") {
+		t.Fatal(e)
+	}
+}

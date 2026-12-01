@@ -88,7 +88,15 @@ func Command() *cobra.Command {
 		var cpus, gdb uint16
 		var generation uint32
 		cmd := &cobra.Command{Use: use, Args: cobra.ExactArgs(n)}
+		many := slices.Contains(multipleNames, operation)
+		if many {
+			cmd.Use, cmd.Args = strings.Replace(use, "NAME", "NAME...", 1), cobra.MinimumNArgs(1)
+		}
 		cmd.RunE = func(cmd *cobra.Command, args []string) error {
+			names := args[:min(len(args), 1)]
+			if many {
+				names = args
+			}
 			if n > 0 {
 				r.Name = args[0]
 			}
@@ -108,6 +116,9 @@ func Command() *cobra.Command {
 				r.GDBPort = &gdb
 			}
 			if cmd.Flags().Changed("generation") {
+				if len(names) > 1 {
+					return fmt.Errorf("--generation applies to one VM; start the others separately")
+				}
 				r.Generation = &generation
 			}
 			if (operation == protocol.VMCreate || operation == protocol.RunStart) && !r.NoSSHKey {
@@ -127,11 +138,14 @@ func Command() *cobra.Command {
 				g := uint32(n)
 				r.Source, r.Generation, r.Kernel = "", &g, args[2]
 			}
-			response, e := RPC(cmd.Context(), socket, r)
-			if e != nil {
-				return e
+			if len(names) == 0 {
+				response, e := RPC(cmd.Context(), socket, r)
+				if e != nil {
+					return e
+				}
+				return output(cmd, jsonOutput, operation, "", false, response)
 			}
-			return output(cmd, jsonOutput, operation, response)
+			return each(cmd, socket, jsonOutput, r, names)
 		}
 		f := cmd.Flags()
 		switch operation {
@@ -272,7 +286,7 @@ func Command() *cobra.Command {
 				return e
 			}
 			if jsonOutput || !response.OK {
-				return output(cmd, jsonOutput, op, response)
+				return output(cmd, jsonOutput, op, args[0], false, response)
 			}
 			if v == "console" {
 				var path string
@@ -363,13 +377,77 @@ func waitCommand(socket *string, jsonOutput *bool) *cobra.Command {
 	return cmd
 }
 
+// multipleNames are the operations a command can repeat for several names:
+// "vmlab vm stop a b c" sends one request per name.
+var multipleNames = []protocol.Operation{
+	protocol.KernelRemove,
+	protocol.RunClean,
+	protocol.RunCollect,
+	protocol.RunStatus,
+	protocol.TemplateRemove,
+	protocol.VMDestroy,
+	protocol.VMReset,
+	protocol.VMStart,
+	protocol.VMStatus,
+	protocol.VMStop,
+}
+
+// each sends r once for every name, in order. A failure doesn't stop the
+// rest; the command then exits with status 2. Failures are reported with
+// the name when there are several, and field lists are separated by a
+// blank line.
+func each(cmd *cobra.Command, socket string, jsonOutput bool, r protocol.Request, names []string) error {
+	many := len(names) > 1
+	failed, shown := 0, false
+	for _, name := range names {
+		r.Name = name
+		response, e := RPC(cmd.Context(), socket, r)
+		if e != nil {
+			return e
+		}
+		block := r.Operation == protocol.RunStatus || r.Operation == protocol.VMStatus
+		if shown && block && response.OK && !jsonOutput {
+			if _, e = fmt.Fprintln(cmd.OutOrStdout()); e != nil {
+				return e
+			}
+		}
+		e = output(cmd, jsonOutput, r.Operation, name, many, response)
+		var exit *ExitError
+		switch {
+		case errors.As(e, &exit):
+			failed++
+		case e != nil:
+			return e
+		default:
+			shown = true
+		}
+	}
+	switch {
+	case failed == 0:
+		return nil
+	case !many:
+		return &ExitError{2, fmt.Errorf("request failed")}
+	}
+	return &ExitError{2, fmt.Errorf("%d of %d requests failed", failed, len(names))}
+}
+
 // output prints a response and turns a failure into exit status 2. A
-// failure's message goes to stderr, except with --json, where the response
-// is the output, and for host doctor, whose failed checks are its report.
-func output(cmd *cobra.Command, jsonOutput bool, operation protocol.Operation, r protocol.Response) error {
+// success without data names what it acted on. With several names, a
+// failure is prefixed with its name. A failure's message goes to stderr,
+// except with --json, where the response is the output, and for host
+// doctor, whose failed checks are its report.
+func output(cmd *cobra.Command, jsonOutput bool, operation protocol.Operation, name string, many bool, r protocol.Response) error {
 	if !r.OK && !jsonOutput && operation != protocol.HostDoctor {
-		_, _ = fmt.Fprintln(cmd.ErrOrStderr(), "vmlab:", printable(r.Message))
+		message := printable(r.Message)
+		if many {
+			message = printable(name) + ": " + message
+		}
+		_, _ = fmt.Fprintln(cmd.ErrOrStderr(), "vmlab:", message)
 		return &ExitError{2, fmt.Errorf("%s", r.Message)}
+	}
+	if r.OK && !jsonOutput && name != "" && (len(r.Data) == 0 || string(r.Data) == "null") {
+		_, e := fmt.Fprintf(cmd.OutOrStdout(), "%s: %s\n", printable(r.Message), printable(name))
+		return e
 	}
 	if e := render(cmd.OutOrStdout(), jsonOutput, operation, r); e != nil {
 		return e

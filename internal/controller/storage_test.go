@@ -100,7 +100,12 @@ func TestFileStorageRollbackAndConfinement(t *testing.T) {
 		if err := os.Mkdir(c.path("vms", "broken"), 0700); err != nil {
 			t.Fatal(err)
 		}
-		if _, err := c.create(protocol.Request{Name: "broken", Template: "base", Kernel: "debug", Share9P: true}); err == nil {
+		if _, err := c.create(protocol.Request{
+			Name:     "broken",
+			Template: "base",
+			Kernel:   "debug",
+			Share9P:  true,
+		}); err == nil {
 			t.Fatal("expected state publication failure")
 		}
 		if exists(c.filePath("vms", "broken")) || exists(c.share("broken")) {
@@ -314,7 +319,11 @@ func TestImageRecovery(t *testing.T) {
 			v := createTest(t, c, "case", false, true)
 			c.Config.DryRun = false
 			mountpoint := filepath.Join(c.runtime(v.Name), "mount")
-			r := &imageRunner{images: map[string]string{"md7": v.Disk, "md8": "/some/other/image"}, mounts: map[string]string{}, fail: scenario.fail}
+			r := &imageRunner{
+				images: map[string]string{"md7": v.Disk, "md8": "/some/other/image"},
+				mounts: map[string]string{},
+				fail:   scenario.fail,
+			}
 			if scenario.mount == "owned" {
 				r.mounts["/dev/md7p2"] = mountpoint
 			}
@@ -373,7 +382,11 @@ func TestFileCollectionPreservesEvidence(t *testing.T) {
 			writeTest(t, v.DumpDevice, "original crash dump")
 			c.Config.DryRun = false
 			c.Clock = fakeClock{}
-			r := &imageRunner{fail: scenario.fail, extract: scenario.extract, original: v.DumpDevice}
+			r := &imageRunner{
+				fail:     scenario.fail,
+				extract:  scenario.extract,
+				original: v.DumpDevice,
+			}
 			c.Runner = r
 			out, err := c.collect(v.Name)
 			if (err == nil) != scenario.success {
@@ -594,7 +607,11 @@ func TestFileStorageKeepsUnregisteredImages(t *testing.T) {
 			writeTest(t, path, "preexisting data")
 			var err error
 			if kind == "vm" {
-				_, err = c.create(protocol.Request{Name: "orphan", Template: "base", Kernel: "debug"})
+				_, err = c.create(protocol.Request{
+					Name:     "orphan",
+					Template: "base",
+					Kernel:   "debug",
+				})
 			} else {
 				_, err = c.importTemplate(protocol.Request{Name: "orphan", Source: filepath.Join(dir, "base.raw")})
 			}

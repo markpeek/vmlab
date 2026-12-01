@@ -20,11 +20,19 @@ func (f fakeGroups) memberGroups() ([]int, error)            { return f.list, ni
 
 func TestSocketPermissionError(t *testing.T) {
 	cause := syscall.EACCES
-	e := socketPermissionError("/run/control.sock", cause, fakeGroups{gid: 1005, process: []int{1001}, list: []int{1001, 1005}})
+	e := socketPermissionError("/run/control.sock", cause, fakeGroups{
+		gid:     1005,
+		process: []int{1001},
+		list:    []int{1001, 1005},
+	})
 	if !errors.Is(e, syscall.EACCES) || !strings.Contains(e.Error(), "newgrp vmlab") {
 		t.Fatal(e)
 	}
-	e = socketPermissionError("/run/control.sock", cause, fakeGroups{gid: 1005, process: []int{1001}, list: []int{1001}})
+	e = socketPermissionError("/run/control.sock", cause, fakeGroups{
+		gid:     1005,
+		process: []int{1001},
+		list:    []int{1001},
+	})
 	if !strings.Contains(e.Error(), "ask an administrator") || strings.Contains(e.Error(), "newgrp") {
 		t.Fatal(e)
 	}

@@ -15,7 +15,11 @@ func TestRestrictedExecutable(t *testing.T) {
 	if _, e := Run(Options{Status: filepath.Join(t.TempDir(), "exit.json"), Command: []string{"/bin/true"}}); e == nil {
 		t.Fatal("accepted arbitrary command")
 	}
-	if _, e := Run(Options{Status: filepath.Join(t.TempDir(), "exit.json"), QMPEvents: "/x", Command: []string{BhyveProgram}}); e == nil {
+	if _, e := Run(Options{
+		Status:    filepath.Join(t.TempDir(), "exit.json"),
+		QMPEvents: "/x",
+		Command:   []string{BhyveProgram},
+	}); e == nil {
 		t.Fatal("accepted QMP events for bhyve")
 	}
 }
@@ -107,7 +111,11 @@ func TestRebootNeedsMarker(t *testing.T) {
 			t.Error(c, got)
 		}
 	}
-	if _, e := Run(Options{Status: filepath.Join(t.TempDir(), "s"), Reboots: 1, Command: []string{BhyveProgram}}); e == nil {
+	if _, e := Run(Options{
+		Status:  filepath.Join(t.TempDir(), "s"),
+		Reboots: 1,
+		Command: []string{BhyveProgram},
+	}); e == nil {
 		t.Fatal("accepted reboots without a marker disk")
 	}
 }
@@ -129,7 +137,11 @@ func TestStoppedRunIsNotRestarted(t *testing.T) {
 	if e := rebooted.Run(); e != nil {
 		t.Fatal(e)
 	}
-	o := Options{Reboots: 1, RebootDisk: disk, Command: []string{BhyveProgram}}
+	o := Options{
+		Reboots:    1,
+		RebootDisk: disk,
+		Command:    []string{BhyveProgram},
+	}
 	mark()
 	if ok, e := allowReboot(o, rebooted, &reasons{}, 0); !ok || e != nil {
 		t.Fatal("a marked reboot was refused", ok, e)

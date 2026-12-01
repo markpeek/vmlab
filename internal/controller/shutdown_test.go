@@ -41,7 +41,14 @@ func TestShutdownDoesNotCancelARunningRequest(t *testing.T) {
 		}
 		return r.Run(cmdCtx, p, args, in)
 	})
-	response := c.Handle(ctx, protocol.Request{Version: protocol.Version, Operation: protocol.VMCreate, Name: "busy", Template: "base", Kernel: "debug", NoSSHKey: true})
+	response := c.Handle(ctx, protocol.Request{
+		Version:   protocol.Version,
+		Operation: protocol.VMCreate,
+		Name:      "busy",
+		Template:  "base",
+		Kernel:    "debug",
+		NoSSHKey:  true,
+	})
 	if response.OK {
 		t.Fatal("the failing clone succeeded")
 	}
@@ -121,7 +128,11 @@ func TestGarbageCollectionStopsAtUnreadableRuns(t *testing.T) {
 func TestKernelRemoveKeepsAnUncollectedBoot(t *testing.T) {
 	dir, _, c := testController(t)
 	seed(t, c, dir)
-	if _, e := c.registerKernel(protocol.Request{Name: "other", Source: filepath.Join(dir, "symbols"), Kind: model.KernelKindBundle}); e != nil {
+	if _, e := c.registerKernel(protocol.Request{
+		Name:   "other",
+		Source: filepath.Join(dir, "symbols"),
+		Kind:   model.KernelKindBundle,
+	}); e != nil {
 		t.Fatal(e)
 	}
 	v := createTest(t, c, "crashed", false, true)

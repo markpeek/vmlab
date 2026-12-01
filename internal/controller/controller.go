@@ -80,7 +80,15 @@ func New(cfg config.Config, r runner.Runner) (*Controller, error) {
 			return nil, e
 		}
 	}
-	c := &Controller{Config: cfg, Runner: r, Statistics: nativeStats{}, Clock: realClock{}, ProxyProbe: probeProxy, VMMMaxCPUs: vmmMaxCPUs, ctx: context.Background()}
+	c := &Controller{
+		Config:     cfg,
+		Runner:     r,
+		Statistics: nativeStats{},
+		Clock:      realClock{},
+		ProxyProbe: probeProxy,
+		VMMMaxCPUs: vmmMaxCPUs,
+		ctx:        context.Background(),
+	}
 	hostOS, hostArch := hostSystem(cfg)
 	c.hostArch, c.platform = hostArch, newPlatform(c, hostOS)
 	c.Processes = c.platform.processes(r)
@@ -176,7 +184,23 @@ func (c *Controller) dispatch(r protocol.Request) (any, string, error) {
 		v, e := c.exportRun(r.Name)
 		return v, "run exported", e
 	case protocol.RunStart:
-		r = protocol.Request{Name: r.Name, Template: r.Template, Kernel: r.Kernel, Build: r.Build, ModuleDirs: r.ModuleDirs, Kind: r.Kind, KernelArgs: r.KernelArgs, DumpMethod: r.DumpMethod, GuestDebug: r.GuestDebug, TPM: r.TPM, PublicKey: r.PublicKey, NoSSHKey: r.NoSSHKey, Memory: r.Memory, CPUs: r.CPUs, Disposable: true}
+		r = protocol.Request{
+			Name:       r.Name,
+			Kind:       r.Kind,
+			ModuleDirs: r.ModuleDirs,
+			Template:   r.Template,
+			Kernel:     r.Kernel,
+			Build:      r.Build,
+			CPUs:       r.CPUs,
+			Memory:     r.Memory,
+			Disposable: true,
+			DumpMethod: r.DumpMethod,
+			KernelArgs: r.KernelArgs,
+			GuestDebug: r.GuestDebug,
+			TPM:        r.TPM,
+			PublicKey:  r.PublicKey,
+			NoSSHKey:   r.NoSSHKey,
+		}
 		if _, e := c.create(r); e != nil {
 			return nil, "", e
 		}
@@ -417,7 +441,11 @@ func (c *Controller) doctor() []protocol.DoctorCheck {
 	checks = append(checks, optionalBinary("analyzer:kgdb", c.Config.KGDB), optionalBinary("analyzer:crash", c.Config.Crash))
 	if c.Config.Firmware != "" {
 		s, e := os.Stat(c.Config.Firmware)
-		checks = append(checks, protocol.DoctorCheck{Name: "firmware", OK: e == nil && s.Mode().IsRegular(), Detail: c.Config.Firmware})
+		checks = append(checks, protocol.DoctorCheck{
+			Name:   "firmware",
+			OK:     e == nil && s.Mode().IsRegular(),
+			Detail: c.Config.Firmware,
+		})
 	}
 	checks = append(checks, c.sshKeysCheck())
 	checks = append(checks, c.tpmCheck(), c.kernelStoreCheck())
@@ -433,10 +461,18 @@ func (c *Controller) doctor() []protocol.DoctorCheck {
 		if e != nil {
 			detail = e.Error()
 		}
-		return append(checks, protocol.DoctorCheck{Name: "file-storage", OK: e == nil, Detail: detail})
+		return append(checks, protocol.DoctorCheck{
+			Name:   "file-storage",
+			OK:     e == nil,
+			Detail: detail,
+		})
 	}
 	_, e := c.run(zfs, "list", "-H", "-o", "name", c.Config.ZFSRoot)
-	return append(checks, protocol.DoctorCheck{Name: "zfs-root", OK: e == nil, Detail: c.Config.ZFSRoot})
+	return append(checks, protocol.DoctorCheck{
+		Name:   "zfs-root",
+		OK:     e == nil,
+		Detail: c.Config.ZFSRoot,
+	})
 }
 func (c *Controller) create(r protocol.Request) (v model.VM, err error) {
 	for _, s := range []string{r.Name, r.Template} {
@@ -463,7 +499,11 @@ func (c *Controller) create(r protocol.Request) (v model.VM, err error) {
 	}
 	// A build's first generation is taken now, so a problem with the tree
 	// shows at creation.
-	pending := model.VM{Name: r.Name, Kernel: named, Build: build}
+	pending := model.VM{
+		Name:   r.Name,
+		Kernel: named,
+		Build:  build,
+	}
 	var kern model.Kernel
 	if build != nil {
 		if exists(c.generationDir(r.Name)) {
@@ -495,7 +535,15 @@ func (c *Controller) create(r protocol.Request) (v model.VM, err error) {
 	if e != nil {
 		return v, e
 	}
-	if e := c.checkFeatures(model.VM{HypervisorName: guest.hypervisor, ArchName: guest.arch, Emulated: guest.emulated, Share9P: r.Share9P, Passthrough: r.Passthrough, TPM: tpm, GDBPort: r.GDBPort}); e != nil {
+	if e := c.checkFeatures(model.VM{
+		HypervisorName: guest.hypervisor,
+		ArchName:       guest.arch,
+		Emulated:       guest.emulated,
+		Passthrough:    r.Passthrough,
+		Share9P:        r.Share9P,
+		GDBPort:        r.GDBPort,
+		TPM:            tpm,
+	}); e != nil {
 		return v, e
 	}
 	if e := c.validateDevices(r.Passthrough, r.Share9P, r.GDBPort); e != nil {
@@ -519,7 +567,13 @@ func (c *Controller) create(r protocol.Request) (v model.VM, err error) {
 	if cpus == 0 {
 		return v, fmt.Errorf("cpus must be positive")
 	}
-	if e := c.checkLimits(model.VM{Name: r.Name, CPUs: cpus, Memory: mem, HypervisorName: guest.hypervisor, Emulated: guest.emulated}, ""); e != nil {
+	if e := c.checkLimits(model.VM{
+		Name:           r.Name,
+		HypervisorName: guest.hypervisor,
+		Emulated:       guest.emulated,
+		CPUs:           cpus,
+		Memory:         mem,
+	}, ""); e != nil {
 		return v, e
 	}
 	used, e := store.List[model.VM](c.stateDir("vms"))
@@ -579,8 +633,43 @@ func (c *Controller) create(r protocol.Request) (v model.VM, err error) {
 			}
 		}
 	}()
-	v = model.VM{Record: model.NewRecord(), Name: r.Name, Template: r.Template, Kernel: pending.Kernel, Build: pending.Build, Generation: pending.Generation, StorageBackend: v.StorageBackend, Dataset: v.Dataset, Disk: v.Disk, DumpDataset: v.DumpDataset, DumpDevice: v.DumpDevice, Memory: mem, CPUs: cpus, ConsoleUnit: unit, Tap: fmt.Sprintf("tap%d", tap), Address: address, Disposable: r.Disposable, Passthrough: append([]string{}, r.Passthrough...), Share9P: r.Share9P, GDBPort: r.GDBPort, Phase: model.Created, CreatedAt: c.now(),
-		GuestOSName: guest.os, HypervisorName: guest.hypervisor, ProvisionMode: guest.provisioning, MAC: macFor(tap), KernelArgs: r.KernelArgs, DumpMethod: guest.dumpMethod, RootDevice: t.RootDevice, GuestDebug: r.GuestDebug, TPM: tpm, Emulated: guest.emulated, PublicKey: publicKey, NoSSHKey: r.NoSSHKey, Owner: c.caller()}
+	v = model.VM{
+		Record:         model.NewRecord(),
+		Name:           r.Name,
+		Owner:          c.caller(),
+		Disposable:     r.Disposable,
+		CreatedAt:      c.now(),
+		Template:       r.Template,
+		GuestOSName:    guest.os,
+		HypervisorName: guest.hypervisor,
+		Emulated:       guest.emulated,
+		ProvisionMode:  guest.provisioning,
+		Kernel:         pending.Kernel,
+		Build:          pending.Build,
+		Generation:     pending.Generation,
+		KernelArgs:     r.KernelArgs,
+		RootDevice:     t.RootDevice,
+		GuestDebug:     r.GuestDebug,
+		CPUs:           cpus,
+		Memory:         mem,
+		StorageBackend: v.StorageBackend,
+		Dataset:        v.Dataset,
+		Disk:           v.Disk,
+		DumpDataset:    v.DumpDataset,
+		DumpDevice:     v.DumpDevice,
+		DumpMethod:     guest.dumpMethod,
+		Tap:            fmt.Sprintf("tap%d", tap),
+		MAC:            macFor(tap),
+		Address:        address,
+		PublicKey:      publicKey,
+		NoSSHKey:       r.NoSSHKey,
+		ConsoleUnit:    unit,
+		Passthrough:    append([]string{}, r.Passthrough...),
+		Share9P:        r.Share9P,
+		GDBPort:        r.GDBPort,
+		TPM:            tpm,
+		Phase:          model.Created,
+	}
 	if guest.arch != model.AMD64 {
 		v.ArchName = guest.arch
 	}

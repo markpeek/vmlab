@@ -88,13 +88,23 @@ func seed(t *testing.T, c *Controller, dir string) {
 	}
 	writeTest(t, filepath.Join(dir, "symbols/kernel"), "kernel")
 	writeTest(t, filepath.Join(dir, "symbols/kernel.debug"), "debug")
-	if _, e := c.registerKernel(protocol.Request{Name: "debug", Source: filepath.Join(dir, "symbols"), Kind: model.KernelKindBundle}); e != nil {
+	if _, e := c.registerKernel(protocol.Request{
+		Name:   "debug",
+		Source: filepath.Join(dir, "symbols"),
+		Kind:   model.KernelKindBundle,
+	}); e != nil {
 		t.Fatal(e)
 	}
 }
 func createTest(t *testing.T, c *Controller, name string, share, disposable bool) model.VM {
 	t.Helper()
-	v, e := c.create(protocol.Request{Name: name, Template: "base", Kernel: "debug", Share9P: share, Disposable: disposable})
+	v, e := c.create(protocol.Request{
+		Name:       name,
+		Template:   "base",
+		Kernel:     "debug",
+		Disposable: disposable,
+		Share9P:    share,
+	})
 	if e != nil {
 		t.Fatal(e)
 	}
@@ -126,7 +136,14 @@ func TestCreateRecordsTheCallerAsOwner(t *testing.T) {
 	seed(t, c, dir)
 	uid := uint32(os.Getuid())
 	ctx := peer.NewContext(context.Background(), peer.Identity{UID: uid, GIDs: []uint32{uint32(os.Getgid())}})
-	response := c.Handle(ctx, protocol.Request{Version: protocol.Version, Operation: protocol.VMCreate, Name: "owned", Template: "base", Kernel: "debug", Disposable: true})
+	response := c.Handle(ctx, protocol.Request{
+		Version:    protocol.Version,
+		Operation:  protocol.VMCreate,
+		Name:       "owned",
+		Template:   "base",
+		Kernel:     "debug",
+		Disposable: true,
+	})
 	if !response.OK {
 		t.Fatal(response.Message)
 	}
@@ -170,7 +187,12 @@ func TestNinePShareIsConfinedToVMState(t *testing.T) {
 func TestRejectsPassthroughOutsideAllowlist(t *testing.T) {
 	dir, _, c := testController(t)
 	seed(t, c, dir)
-	if _, e := c.create(protocol.Request{Name: "case", Template: "base", Kernel: "debug", Passthrough: []string{"0/1/0"}}); e == nil {
+	if _, e := c.create(protocol.Request{
+		Name:        "case",
+		Template:    "base",
+		Kernel:      "debug",
+		Passthrough: []string{"0/1/0"},
+	}); e == nil {
 		t.Fatal("accepted passthrough")
 	}
 }
@@ -200,7 +222,12 @@ func TestBhyveDebugServerIsLoopbackOnly(t *testing.T) {
 	dir, _, c := testController(t)
 	seed(t, c, dir)
 	port := uint16(2345)
-	v, e := c.create(protocol.Request{Name: "debugger", Template: "base", Kernel: "debug", GDBPort: &port})
+	v, e := c.create(protocol.Request{
+		Name:     "debugger",
+		Template: "base",
+		Kernel:   "debug",
+		GDBPort:  &port,
+	})
 	if e != nil {
 		t.Fatal(e)
 	}
@@ -209,7 +236,12 @@ func TestBhyveDebugServerIsLoopbackOnly(t *testing.T) {
 		t.Fatal(args)
 	}
 	port = 22
-	if _, e = c.create(protocol.Request{Name: "bad", Template: "base", Kernel: "debug", GDBPort: &port}); e == nil {
+	if _, e = c.create(protocol.Request{
+		Name:     "bad",
+		Template: "base",
+		Kernel:   "debug",
+		GDBPort:  &port,
+	}); e == nil {
 		t.Fatal("accepted privileged GDB port")
 	}
 }
@@ -266,7 +298,11 @@ func TestSymbolImportSymlinks(t *testing.T) {
 	if e := os.Symlink("kernel", filepath.Join(source, "alias.ko")); e != nil {
 		t.Fatal(e)
 	}
-	if _, e := c.registerKernel(protocol.Request{Name: "unsafe", Source: source, Kind: model.KernelKindBundle}); e == nil {
+	if _, e := c.registerKernel(protocol.Request{
+		Name:   "unsafe",
+		Source: source,
+		Kind:   model.KernelKindBundle,
+	}); e == nil {
 		t.Fatal("accepted symbol symlink")
 	}
 	if e := os.Remove(filepath.Join(source, "alias.ko")); e != nil {
@@ -275,7 +311,11 @@ func TestSymbolImportSymlinks(t *testing.T) {
 	if e := os.Symlink(source, filepath.Join(source, "machine")); e != nil {
 		t.Fatal(e)
 	}
-	s, e := c.registerKernel(protocol.Request{Name: "compat", Source: source, Kind: model.KernelKindBuild})
+	s, e := c.registerKernel(protocol.Request{
+		Name:   "compat",
+		Source: source,
+		Kind:   model.KernelKindBuild,
+	})
 	if e != nil || len(s.Files) != 2 {
 		t.Fatal(s, e)
 	}
@@ -390,12 +430,23 @@ func TestImportConfinement(t *testing.T) {
 func TestDryRunLifecycle(t *testing.T) {
 	dir, r, c := testController(t)
 	seed(t, c, dir)
-	response := c.Handle(context.Background(), protocol.Request{Version: protocol.Version, Operation: protocol.RunStart, Name: "case", Template: "base", Kernel: "debug"})
+	response := c.Handle(context.Background(), protocol.Request{
+		Version:   protocol.Version,
+		Operation: protocol.RunStart,
+		Name:      "case",
+		Template:  "base",
+		Kernel:    "debug",
+	})
 	if !response.OK {
 		t.Fatal(response.Message)
 	}
 	for _, op := range []protocol.Operation{protocol.RunStatus, protocol.VMReset, protocol.VMConsole, protocol.VMLogs, protocol.VMStop, protocol.RunClean} {
-		response = c.Handle(context.Background(), protocol.Request{Version: protocol.Version, Operation: op, Name: "case", Lines: 200})
+		response = c.Handle(context.Background(), protocol.Request{
+			Version:   protocol.Version,
+			Operation: op,
+			Name:      "case",
+			Lines:     200,
+		})
 		if !response.OK {
 			t.Fatal(op, response.Message)
 		}
@@ -533,7 +584,11 @@ func TestCreateRollback(t *testing.T) {
 	seed(t, c, dir)
 	r := &failingRunner{fail: "clone"}
 	c.Runner = r
-	if _, e := c.create(protocol.Request{Name: "failed", Template: "base", Kernel: "debug"}); e == nil {
+	if _, e := c.create(protocol.Request{
+		Name:     "failed",
+		Template: "base",
+		Kernel:   "debug",
+	}); e == nil {
 		t.Fatal("failure ignored")
 	}
 	if exists(c.path("vms", "failed")) {
@@ -564,7 +619,11 @@ func TestHostInitIsScopedAndRequiresConfirmation(t *testing.T) {
 	if len(r.records) != 0 {
 		t.Fatal("unconfirmed initialization ran commands")
 	}
-	if response := c.Handle(context.Background(), protocol.Request{Version: protocol.Version, Operation: protocol.HostInit, Confirm: true}); !response.OK {
+	if response := c.Handle(context.Background(), protocol.Request{
+		Version:   protocol.Version,
+		Operation: protocol.HostInit,
+		Confirm:   true,
+	}); !response.OK {
 		t.Fatal(response.Message)
 	}
 	last := r.records[len(r.records)-1]
@@ -709,10 +768,19 @@ func TestAnalyzeRejectsEscapingSymbolName(t *testing.T) {
 	seed(t, c, dir)
 	v := createTest(t, c, "forged", false, true)
 	run := filepath.Join(c.Config.ArtifactRoot, v.Name+"-99999")
-	if e := store.Write(filepath.Join(run, "collection.json"), collectionRecord{Record: model.NewRecord(), SavecoreOK: true, Verified: true, ClearOK: true}); e != nil {
+	if e := store.Write(filepath.Join(run, "collection.json"), collectionRecord{
+		Record:     model.NewRecord(),
+		SavecoreOK: true,
+		Verified:   true,
+		ClearOK:    true,
+	}); e != nil {
 		t.Fatal(e)
 	}
-	forged := model.Kernel{Record: model.NewRecord(), Name: "forged", Files: []model.KernelFile{{Path: "../../../elsewhere/kernel.debug", SHA256: strings.Repeat("a", 64)}}}
+	forged := model.Kernel{
+		Record: model.NewRecord(),
+		Name:   "forged",
+		Files:  []model.KernelFile{{Path: "../../../elsewhere/kernel.debug", SHA256: strings.Repeat("a", 64)}},
+	}
 	if e := store.Write(filepath.Join(run, "kernel.json"), forged); e != nil {
 		t.Fatal(e)
 	}
@@ -851,7 +919,13 @@ func TestCreateRejectsDeviceAndPortClashes(t *testing.T) {
 	c.Config.AllowedPassthrough = []string{"0/1/0", "0/2/0"}
 	port := uint16(2345)
 	request := func(name string, pci []string, gdb *uint16) protocol.Request {
-		return protocol.Request{Name: name, Template: "base", Kernel: "debug", Passthrough: pci, GDBPort: gdb}
+		return protocol.Request{
+			Name:        name,
+			Template:    "base",
+			Kernel:      "debug",
+			Passthrough: pci,
+			GDBPort:     gdb,
+		}
 	}
 	if _, e := c.create(request("first", []string{"0/1/0"}, &port)); e != nil {
 		t.Fatal(e)
@@ -891,7 +965,11 @@ func TestCreateKeepsLeftoverDataset(t *testing.T) {
 			c.Runner = r
 			var e error
 			if operation == "vm" {
-				_, e = c.create(protocol.Request{Name: "orphan", Template: "base", Kernel: "debug"})
+				_, e = c.create(protocol.Request{
+					Name:     "orphan",
+					Template: "base",
+					Kernel:   "debug",
+				})
 			} else {
 				_, e = c.importTemplate(protocol.Request{Name: "orphan", Source: filepath.Join(dir, "base.raw")})
 			}
@@ -960,11 +1038,19 @@ func TestCreateSkipsHostTaps(t *testing.T) {
 	seed(t, c, dir)
 	c.Config.DryRun = false
 	c.Runner = &hostNetwork{interfaces: []string{"igc0", "bridge99", "tap0", "tap2"}}
-	first, e := c.create(protocol.Request{Name: "first", Template: "base", Kernel: "debug"})
+	first, e := c.create(protocol.Request{
+		Name:     "first",
+		Template: "base",
+		Kernel:   "debug",
+	})
 	if e != nil || first.Tap != "tap1" || first.Address != "192.0.2.11" {
 		t.Fatal(first.Tap, first.Address, e)
 	}
-	second, e := c.create(protocol.Request{Name: "second", Template: "base", Kernel: "debug"})
+	second, e := c.create(protocol.Request{
+		Name:     "second",
+		Template: "base",
+		Kernel:   "debug",
+	})
 	if e != nil || second.Tap != "tap3" {
 		t.Fatal(second.Tap, e)
 	}

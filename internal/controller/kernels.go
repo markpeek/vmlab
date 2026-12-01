@@ -191,7 +191,13 @@ func (c *Controller) selectFiles(src kernelSource) (files []sourceFile, release 
 	}
 	add := func(root *os.Root, base string, copies []kernelCopy, role string) {
 		for _, f := range copies {
-			files = append(files, sourceFile{from: f.from, to: f.to, role: role, key: base + "/" + f.from, root: root})
+			files = append(files, sourceFile{
+				from: f.from,
+				to:   f.to,
+				role: role,
+				key:  base + "/" + f.from,
+				root: root,
+			})
 		}
 	}
 	if src.guestOS == model.Linux {
@@ -261,7 +267,13 @@ func (c *Controller) selectFiles(src kernelSource) (files []sourceFile, release 
 				}
 				to = "lib/modules/" + release + "/extra/" + name
 			}
-			files = append(files, sourceFile{from: p, to: to, role: role, key: source + "/" + p, root: root})
+			files = append(files, sourceFile{
+				from: p,
+				to:   to,
+				role: role,
+				key:  source + "/" + p,
+				root: root,
+			})
 			return nil
 		})
 		if e != nil {
@@ -333,7 +345,12 @@ func (c *Controller) takeKernel(src kernelSource, cache statCache) (model.Kernel
 				Hash string  `json:"hash"`
 			}{key, hash}
 		}
-		k.Files = append(k.Files, model.KernelFile{Path: filepath.FromSlash(f.to), SHA256: hash, Bytes: uint64(info.Size()), Role: f.role})
+		k.Files = append(k.Files, model.KernelFile{
+			Path:   filepath.FromSlash(f.to),
+			SHA256: hash,
+			Bytes:  uint64(info.Size()),
+			Role:   f.role,
+		})
 	}
 	arch := ""
 	for _, f := range k.Files {
@@ -499,7 +516,12 @@ func (c *Controller) registerKernel(r protocol.Request) (model.Kernel, error) {
 	if exists(c.kernelPath(r.Name)) {
 		return k, fmt.Errorf("kernel %s already exists", r.Name)
 	}
-	if k, e = c.takeKernel(kernelSource{dir: r.Source, kind: kind, guestOS: osName, moduleDirs: r.ModuleDirs}, nil); e != nil {
+	if k, e = c.takeKernel(kernelSource{
+		dir:        r.Source,
+		kind:       kind,
+		guestOS:    osName,
+		moduleDirs: r.ModuleDirs,
+	}, nil); e != nil {
 		return k, e
 	}
 	k.Name = r.Name
@@ -584,7 +606,11 @@ func kernelChoice(r protocol.Request) (named string, build *model.Build, err err
 		return r.Kernel, nil, config.Name(r.Kernel)
 	case r.Build != "":
 		kind, e := kernelKind(r.Kind)
-		return "", &model.Build{Source: r.Build, ModuleDirs: r.ModuleDirs, Kind: kind}, e
+		return "", &model.Build{
+			Source:     r.Build,
+			ModuleDirs: r.ModuleDirs,
+			Kind:       kind,
+		}, e
 	}
 	return "", nil, fmt.Errorf("a VM needs --kernel NAME or --build DIR")
 }
@@ -605,7 +631,12 @@ func (c *Controller) takeGeneration(v *model.VM, guestOS string) (model.Kernel, 
 	if b, e := os.ReadFile(cachePath); e == nil {
 		_ = json.Unmarshal(b, &cache)
 	}
-	k, e := c.takeKernel(kernelSource{dir: v.Build.Source, kind: v.Build.Kind, guestOS: guestOS, moduleDirs: v.Build.ModuleDirs}, cache)
+	k, e := c.takeKernel(kernelSource{
+		dir:        v.Build.Source,
+		kind:       v.Build.Kind,
+		guestOS:    guestOS,
+		moduleDirs: v.Build.ModuleDirs,
+	}, cache)
 	if e != nil {
 		return k, false, e
 	}
@@ -933,9 +964,17 @@ func (c *Controller) storeBytes() (uint64, error) {
 func (c *Controller) kernelStoreCheck() protocol.DoctorCheck {
 	n, e := c.storeBytes()
 	if e != nil {
-		return protocol.DoctorCheck{Name: "kernel-store", OK: false, Detail: e.Error()}
+		return protocol.DoctorCheck{
+			Name:   "kernel-store",
+			OK:     false,
+			Detail: e.Error(),
+		}
 	}
-	return protocol.DoctorCheck{Name: "kernel-store", OK: true, Detail: fmt.Sprintf("%.1f GiB in %s; generations_retain = %d", float64(n)/(1<<30), c.storeDir(), c.Config.GenerationsRetain)}
+	return protocol.DoctorCheck{
+		Name:   "kernel-store",
+		OK:     true,
+		Detail: fmt.Sprintf("%.1f GiB in %s; generations_retain = %d", float64(n)/(1<<30), c.storeDir(), c.Config.GenerationsRetain),
+	}
 }
 
 // usage reports each kernel's size, the bytes only it holds, and its users.

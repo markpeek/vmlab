@@ -69,12 +69,36 @@ func TestGoldenLifecycles(t *testing.T) {
 		seed  func(*testing.T, *Controller, string)
 		vm    protocol.Request
 	}{
-		{"bhyve-zfs-freebsd", testController, seed, protocol.Request{Template: "base", Kernel: "debug", GDBPort: &port, TPM: model.TPMSwtpm}},
+		{"bhyve-zfs-freebsd", testController, seed, protocol.Request{
+			Template: "base",
+			Kernel:   "debug",
+			TPM:      model.TPMSwtpm,
+			GDBPort:  &port,
+		}},
 		{"bhyve-file-freebsd", goldenFileController, seed, protocol.Request{Template: "base", Kernel: "debug"}},
-		{"bhyve-zfs-linux", testController, seedLinux, protocol.Request{Template: "debian", Kernel: "linux-debug", Share9P: true}},
-		{"qemu-zfs-linux", qemuZFS, seedLinux, protocol.Request{Template: "debian", Kernel: "linux-debug", Share9P: true, GDBPort: &port, TPM: model.TPMSwtpm}},
-		{"qemu-file-linux-kdump", qemuFile, seedLinux, protocol.Request{Template: "debian", Kernel: "linux-debug", DumpMethod: model.DumpKdump, KernelArgs: "nokaslr"}},
-		{"emulated-zfs-arm64", emulatedController, seedARM64, protocol.Request{Template: "arm", Kernel: "arm-debug", GDBPort: &port}},
+		{"bhyve-zfs-linux", testController, seedLinux, protocol.Request{
+			Template: "debian",
+			Kernel:   "linux-debug",
+			Share9P:  true,
+		}},
+		{"qemu-zfs-linux", qemuZFS, seedLinux, protocol.Request{
+			Template: "debian",
+			Kernel:   "linux-debug",
+			TPM:      model.TPMSwtpm,
+			Share9P:  true,
+			GDBPort:  &port,
+		}},
+		{"qemu-file-linux-kdump", qemuFile, seedLinux, protocol.Request{
+			Template:   "debian",
+			Kernel:     "linux-debug",
+			DumpMethod: model.DumpKdump,
+			KernelArgs: "nokaslr",
+		}},
+		{"emulated-zfs-arm64", emulatedController, seedARM64, protocol.Request{
+			Template: "arm",
+			Kernel:   "arm-debug",
+			GDBPort:  &port,
+		}},
 		{"qemu-zfs-freebsd", qemuZFS, seed, protocol.Request{Template: "base", Kernel: "debug"}},
 		{"bhyve-zfs-i386", testController, seedI386, protocol.Request{Template: "x86", Kernel: "x86-debug"}},
 	} {
@@ -107,7 +131,11 @@ func TestGoldenLifecycles(t *testing.T) {
 			}
 			fmt.Fprintf(&out, "== argv\n%s\n", argv)
 			for _, op := range []protocol.Operation{protocol.VMReset} {
-				response := c.Handle(context.Background(), protocol.Request{Version: protocol.Version, Operation: op, Name: "case"})
+				response := c.Handle(context.Background(), protocol.Request{
+					Version:   protocol.Version,
+					Operation: op,
+					Name:      "case",
+				})
 				fmt.Fprintf(&out, "== %s %v %s\n", op, response.OK, response.Message)
 			}
 			v, e = c.stop("case", false)
@@ -277,7 +305,12 @@ func TestGoldenGuestDecisions(t *testing.T) {
 			fmt.Fprintf(&out, "%s %s provisioning=%s dumps=%v\n", hypervisor, guest, defaultProvisioning(map[string]string{"bhyve": model.FreeBSD, "qemu": model.Linux}[hypervisor], guest), dumpMethods(hypervisor, guest))
 			for _, mode := range []string{"", model.ProvisionMount, model.ProvisionSeed} {
 				for _, dump := range []string{"", model.DumpDisk, model.DumpGuestMemory, model.DumpKdump} {
-					e := validateGuest(model.VM{HypervisorName: hypervisor, GuestOSName: guest, ProvisionMode: mode, DumpMethod: dump})
+					e := validateGuest(model.VM{
+						GuestOSName:    guest,
+						HypervisorName: hypervisor,
+						ProvisionMode:  mode,
+						DumpMethod:     dump,
+					})
 					fmt.Fprintf(&out, " mode=%s dump=%s: %v\n", mode, dump, e)
 				}
 			}

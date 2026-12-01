@@ -18,7 +18,11 @@ import (
 func seedI386(t *testing.T, c *Controller, dir string) {
 	t.Helper()
 	seed(t, c, dir)
-	if _, e := c.importTemplate(protocol.Request{Name: "x86", Source: filepath.Join(dir, "base.raw"), Arch: model.I386}); e != nil {
+	if _, e := c.importTemplate(protocol.Request{
+		Name:   "x86",
+		Source: filepath.Join(dir, "base.raw"),
+		Arch:   model.I386,
+	}); e != nil {
 		t.Fatal(e)
 	}
 	if k, e := registerKernel(c, t, dir, "x86-debug", machineI386, machineI386, machineI386); e != nil || k.Arch() != model.I386 {
@@ -29,7 +33,12 @@ func seedI386(t *testing.T, c *Controller, dir string) {
 func TestI386GuestsBootWithBhyveload(t *testing.T) {
 	dir, _, c := testController(t)
 	seedI386(t, c, dir)
-	v, e := c.create(protocol.Request{Name: "x86", Template: "x86", Kernel: "x86-debug", Disposable: true})
+	v, e := c.create(protocol.Request{
+		Name:       "x86",
+		Template:   "x86",
+		Kernel:     "x86-debug",
+		Disposable: true,
+	})
 	if e != nil {
 		t.Fatal(e)
 	}
@@ -52,7 +61,11 @@ func TestI386GuestsBootWithBhyveload(t *testing.T) {
 	if flags := c.engineFor(amd).supervisorFlags(amd); len(flags) != 0 {
 		t.Fatal("an amd64 guest got the loader:", flags)
 	}
-	if _, e = c.create(protocol.Request{Name: "amd-on-x86", Template: "x86", Kernel: "debug"}); e == nil || !strings.Contains(e.Error(), "is for i386 but kernel debug is for amd64") {
+	if _, e = c.create(protocol.Request{
+		Name:     "amd-on-x86",
+		Template: "x86",
+		Kernel:   "debug",
+	}); e == nil || !strings.Contains(e.Error(), "is for i386 but kernel debug is for amd64") {
 		t.Fatal(e)
 	}
 }
@@ -81,8 +94,21 @@ func TestI386GuestsNeedBhyve(t *testing.T) {
 		t.Fatal(got)
 	}
 	for name, v := range map[string]model.VM{
-		"qemu":     {Name: "x", GuestOSName: model.FreeBSD, HypervisorName: config.QEMU, ProvisionMode: model.ProvisionSeed, ArchName: model.I386},
-		"emulated": {Name: "x", GuestOSName: model.FreeBSD, HypervisorName: config.QEMU, ProvisionMode: model.ProvisionSeed, ArchName: model.I386, Emulated: true},
+		"qemu": {
+			Name:           "x",
+			GuestOSName:    model.FreeBSD,
+			HypervisorName: config.QEMU,
+			ArchName:       model.I386,
+			ProvisionMode:  model.ProvisionSeed,
+		},
+		"emulated": {
+			Name:           "x",
+			GuestOSName:    model.FreeBSD,
+			HypervisorName: config.QEMU,
+			ArchName:       model.I386,
+			Emulated:       true,
+			ProvisionMode:  model.ProvisionSeed,
+		},
 	} {
 		if e := validateGuest(v); e == nil {
 			t.Error("accepted an i386 guest on", name)
@@ -108,7 +134,11 @@ func (r splitlockRunner) Run(ctx context.Context, p string, args []string, in []
 func TestI386GuestsRefuseSplitlockForce(t *testing.T) {
 	dir, r, c := testController(t)
 	seedI386(t, c, dir)
-	if _, e := c.create(protocol.Request{Name: "x86", Template: "x86", Kernel: "x86-debug"}); e != nil {
+	if _, e := c.create(protocol.Request{
+		Name:     "x86",
+		Template: "x86",
+		Kernel:   "x86-debug",
+	}); e != nil {
 		t.Fatal(e)
 	}
 	createTest(t, c, "amd", false, false)

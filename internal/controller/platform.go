@@ -111,7 +111,11 @@ func binaryChecks(paths ...string) []protocol.DoctorCheck {
 	checks := []protocol.DoctorCheck{}
 	for _, p := range paths {
 		ok := regularFile(p)
-		checks = append(checks, protocol.DoctorCheck{Name: "binary:" + p, OK: ok, Detail: map[bool]string{true: "present", false: "missing"}[ok]})
+		checks = append(checks, protocol.DoctorCheck{
+			Name:   "binary:" + p,
+			OK:     ok,
+			Detail: map[bool]string{true: "present", false: "missing"}[ok],
+		})
 	}
 	return checks
 }
@@ -120,9 +124,17 @@ func binaryChecks(paths ...string) []protocol.DoctorCheck {
 // is reported but does not fail the doctor.
 func optionalBinary(name, p string) protocol.DoctorCheck {
 	if regularFile(p) {
-		return protocol.DoctorCheck{Name: name, OK: true, Detail: p}
+		return protocol.DoctorCheck{
+			Name:   name,
+			OK:     true,
+			Detail: p,
+		}
 	}
-	return protocol.DoctorCheck{Name: name, OK: true, Detail: p + " not installed; analysis on this host is unavailable"}
+	return protocol.DoctorCheck{
+		Name:   name,
+		OK:     true,
+		Detail: p + " not installed; analysis on this host is unavailable",
+	}
 }
 
 // deviceChecks reports whether character devices exist.
@@ -131,7 +143,11 @@ func deviceChecks(paths ...string) []protocol.DoctorCheck {
 	for _, dev := range paths {
 		info, e := os.Stat(dev)
 		ok := e == nil && info.Mode()&os.ModeCharDevice != 0
-		checks = append(checks, protocol.DoctorCheck{Name: "device:" + dev, OK: ok, Detail: map[bool]string{true: "present", false: "missing"}[ok]})
+		checks = append(checks, protocol.DoctorCheck{
+			Name:   "device:" + dev,
+			OK:     ok,
+			Detail: map[bool]string{true: "present", false: "missing"}[ok],
+		})
 	}
 	return checks
 }

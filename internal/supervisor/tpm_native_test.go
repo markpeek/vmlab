@@ -131,7 +131,11 @@ func TestNativeTPMStatePersistsAndPCRsReset(t *testing.T) {
 	tpm := nativeTPM(t)
 	for _, mode := range []string{"first", "second"} {
 		status := filepath.Join(t.TempDir(), "exit.json")
-		code, e := runChild(context.Background(), Options{Status: status, TPM: &tpm, Command: hypervisorCommand(t, mode, tpm)}, make(chan os.Signal))
+		code, e := runChild(context.Background(), Options{
+			Status:  status,
+			TPM:     &tpm,
+			Command: hypervisorCommand(t, mode, tpm),
+		}, make(chan os.Signal))
 		log, _ := os.ReadFile(tpm.Log)
 		if e != nil || code != 0 {
 			t.Fatal(mode, code, e, string(log))
@@ -148,7 +152,11 @@ func TestNativeTPMStatePersistsAndPCRsReset(t *testing.T) {
 func TestNativeTPMKilled(t *testing.T) {
 	tpm := nativeTPM(t)
 	status := filepath.Join(t.TempDir(), "exit.json")
-	code, e := runChild(context.Background(), Options{Status: status, TPM: &tpm, Command: []string{"/bin/sh", "-c", `kill -9 $(cat "$0"); for i in $(seq 50); do [ -e "$1" ] && exit 1; sleep 0.1; done; exit 9`, tpm.PIDFile, tpm.ExitedMarker}}, make(chan os.Signal))
+	code, e := runChild(context.Background(), Options{
+		Status:  status,
+		TPM:     &tpm,
+		Command: []string{"/bin/sh", "-c", `kill -9 $(cat "$0"); for i in $(seq 50); do [ -e "$1" ] && exit 1; sleep 0.1; done; exit 9`, tpm.PIDFile, tpm.ExitedMarker},
+	}, make(chan os.Signal))
 	if e != nil || code != 1 {
 		t.Fatal(code, e)
 	}
@@ -163,7 +171,11 @@ func TestNativeTPMStartupFailure(t *testing.T) {
 	tpm := nativeTPM(t)
 	tpm.State = filepath.Join(tpm.State, "missing")
 	status := filepath.Join(t.TempDir(), "exit.json")
-	if _, e := runChild(context.Background(), Options{Status: status, TPM: &tpm, Command: []string{"/usr/bin/true"}}, make(chan os.Signal)); e == nil {
+	if _, e := runChild(context.Background(), Options{
+		Status:  status,
+		TPM:     &tpm,
+		Command: []string{"/usr/bin/true"},
+	}, make(chan os.Signal)); e == nil {
 		t.Fatal("ran without a TPM")
 	}
 	var record model.ExitRecord
@@ -267,10 +279,15 @@ func TestNativeTPMNormalQEMUExit(t *testing.T) {
 	events := filepath.Join(filepath.Dir(tpm.Socket), "qmp")
 	signals := make(chan os.Signal, 1)
 	go func() { time.Sleep(4 * time.Second); signals <- syscall.SIGTERM }()
-	code, e := runChild(context.Background(), Options{Status: status, TPM: &tpm, QMPEvents: events, Command: []string{program,
-		"-machine", "q35,accel=tcg", "-display", "none", "-nodefaults", "-no-user-config", "-S",
-		"-qmp", "unix:" + events + ",server=on,wait=off",
-		"-chardev", "socket,id=chrtpm,path=" + tpm.Socket, "-tpmdev", "emulator,id=tpm0,chardev=chrtpm", "-device", "tpm-crb,tpmdev=tpm0"}}, signals)
+	code, e := runChild(context.Background(), Options{
+		Status:    status,
+		QMPEvents: events,
+		TPM:       &tpm,
+		Command: []string{program,
+			"-machine", "q35,accel=tcg", "-display", "none", "-nodefaults", "-no-user-config", "-S",
+			"-qmp", "unix:" + events + ",server=on,wait=off",
+			"-chardev", "socket,id=chrtpm,path=" + tpm.Socket, "-tpmdev", "emulator,id=tpm0,chardev=chrtpm", "-device", "tpm-crb,tpmdev=tpm0"},
+	}, signals)
 	if e != nil || code != 0 {
 		t.Fatal(code, e)
 	}

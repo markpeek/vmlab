@@ -45,13 +45,21 @@ func registerKernel(c *Controller, t *testing.T, dir, name string, machines ...b
 			writeTest(t, filepath.Join(dir, name, file), elfHeader(machines[i]))
 		}
 	}
-	return c.registerKernel(protocol.Request{Name: name, Source: filepath.Join(dir, name), Kind: model.KernelKindBundle})
+	return c.registerKernel(protocol.Request{
+		Name:   name,
+		Source: filepath.Join(dir, name),
+		Kind:   model.KernelKindBundle,
+	})
 }
 
 func seedARM64(t *testing.T, c *Controller, dir string) {
 	t.Helper()
 	seed(t, c, dir)
-	if _, e := c.importTemplate(protocol.Request{Name: "arm", Source: filepath.Join(dir, "base.raw"), Arch: model.ARM64}); e != nil {
+	if _, e := c.importTemplate(protocol.Request{
+		Name:   "arm",
+		Source: filepath.Join(dir, "base.raw"),
+		Arch:   model.ARM64,
+	}); e != nil {
 		t.Fatal(e)
 	}
 	if s, e := registerKernel(c, t, dir, "arm-debug", machineARM64, machineARM64, machineARM64); e != nil || s.Arch() != model.ARM64 {
@@ -82,20 +90,44 @@ func TestTemplateArchitecture(t *testing.T) {
 	dir, _, c := testController(t)
 	writeTest(t, filepath.Join(dir, "x.raw"), "disk")
 	for arch, want := range map[string]string{"sparc": "unsupported architecture"} {
-		if _, e := c.importTemplate(protocol.Request{Name: "x", Source: filepath.Join(dir, "x.raw"), Arch: arch}); e == nil || !strings.Contains(e.Error(), want) {
+		if _, e := c.importTemplate(protocol.Request{
+			Name:   "x",
+			Source: filepath.Join(dir, "x.raw"),
+			Arch:   arch,
+		}); e == nil || !strings.Contains(e.Error(), want) {
 			t.Fatal(arch, e)
 		}
 	}
-	if _, e := c.importTemplate(protocol.Request{Name: "x", Source: filepath.Join(dir, "x.raw"), Arch: model.ARM64, GuestOS: model.Linux, RootDevice: "/dev/vda1"}); e == nil || !strings.Contains(e.Error(), "must be FreeBSD") {
+	if _, e := c.importTemplate(protocol.Request{
+		Name:       "x",
+		Source:     filepath.Join(dir, "x.raw"),
+		GuestOS:    model.Linux,
+		Arch:       model.ARM64,
+		RootDevice: "/dev/vda1",
+	}); e == nil || !strings.Contains(e.Error(), "must be FreeBSD") {
 		t.Fatal(e)
 	}
-	if _, e := c.importTemplate(protocol.Request{Name: "x", Source: filepath.Join(dir, "x.raw"), Arch: model.I386, GuestOS: model.Linux, RootDevice: "/dev/vda1"}); e == nil || !strings.Contains(e.Error(), "must be FreeBSD") {
+	if _, e := c.importTemplate(protocol.Request{
+		Name:       "x",
+		Source:     filepath.Join(dir, "x.raw"),
+		GuestOS:    model.Linux,
+		Arch:       model.I386,
+		RootDevice: "/dev/vda1",
+	}); e == nil || !strings.Contains(e.Error(), "must be FreeBSD") {
 		t.Fatal(e)
 	}
-	if v, e := c.importTemplate(protocol.Request{Name: "x86", Source: filepath.Join(dir, "x.raw"), Arch: model.I386}); e != nil || v.ArchName != model.I386 {
+	if v, e := c.importTemplate(protocol.Request{
+		Name:   "x86",
+		Source: filepath.Join(dir, "x.raw"),
+		Arch:   model.I386,
+	}); e != nil || v.ArchName != model.I386 {
 		t.Fatal(v, e)
 	}
-	if v, e := c.importTemplate(protocol.Request{Name: "x", Source: filepath.Join(dir, "x.raw"), Arch: model.AMD64}); e != nil || v.ArchName != "" {
+	if v, e := c.importTemplate(protocol.Request{
+		Name:   "x",
+		Source: filepath.Join(dir, "x.raw"),
+		Arch:   model.AMD64,
+	}); e != nil || v.ArchName != "" {
 		t.Fatal(v, e)
 	}
 }
@@ -103,7 +135,11 @@ func TestTemplateArchitecture(t *testing.T) {
 func TestEmulationNeedsAdministrator(t *testing.T) {
 	dir, _, c := testController(t)
 	seedARM64(t, c, dir)
-	_, e := c.create(protocol.Request{Name: "arm", Template: "arm", Kernel: "arm-debug"})
+	_, e := c.create(protocol.Request{
+		Name:     "arm",
+		Template: "arm",
+		Kernel:   "arm-debug",
+	})
 	if e == nil || !strings.Contains(e.Error(), "allow_emulation") {
 		t.Fatal(e)
 	}
@@ -120,7 +156,12 @@ func TestBhyveAndEmulatedVMsShareAHost(t *testing.T) {
 	dir, r, c := emulatedController(t)
 	seedARM64(t, c, dir)
 	native := createTest(t, c, "native", false, true)
-	arm, e := c.create(protocol.Request{Name: "arm", Template: "arm", Kernel: "arm-debug", Disposable: true})
+	arm, e := c.create(protocol.Request{
+		Name:       "arm",
+		Template:   "arm",
+		Kernel:     "arm-debug",
+		Disposable: true,
+	})
 	if e != nil {
 		t.Fatal(e)
 	}
@@ -185,14 +226,23 @@ func TestEmulatedVMsRefuseFeatures(t *testing.T) {
 			t.Fatal(e)
 		}
 	}
-	v, e := c.create(protocol.Request{Name: "arm", Template: "arm", Kernel: "arm-debug", Disposable: true})
+	v, e := c.create(protocol.Request{
+		Name:       "arm",
+		Template:   "arm",
+		Kernel:     "arm-debug",
+		Disposable: true,
+	})
 	if e != nil {
 		t.Fatal(e)
 	}
 	if _, e = c.start("arm"); e != nil {
 		t.Fatal(e)
 	}
-	response := c.Handle(t.Context(), protocol.Request{Version: protocol.Version, Operation: protocol.VMStats, Name: "arm"})
+	response := c.Handle(t.Context(), protocol.Request{
+		Version:   protocol.Version,
+		Operation: protocol.VMStats,
+		Name:      "arm",
+	})
 	if response.OK || !strings.Contains(response.Message, "emulated") {
 		t.Fatal(response)
 	}
@@ -219,8 +269,17 @@ func TestEmulatedVMsRefuseFeatures(t *testing.T) {
 func TestRunnableExplainsForeignVMs(t *testing.T) {
 	_, _, c := testController(t)
 	for want, v := range map[string]model.VM{
-		"created for qemu; this host runs bhyve": {Name: "x", HypervisorName: config.QEMU, ProvisionMode: model.ProvisionSeed},
-		"allow_emulation":                        {Name: "x", HypervisorName: config.QEMU, ArchName: model.ARM64, Emulated: true},
+		"created for qemu; this host runs bhyve": {
+			Name:           "x",
+			HypervisorName: config.QEMU,
+			ProvisionMode:  model.ProvisionSeed,
+		},
+		"allow_emulation": {
+			Name:           "x",
+			HypervisorName: config.QEMU,
+			ArchName:       model.ARM64,
+			Emulated:       true,
+		},
 	} {
 		if e := c.runnable(v); e == nil || !strings.Contains(e.Error(), want) {
 			t.Fatal(want, e)
@@ -231,7 +290,12 @@ func TestRunnableExplainsForeignVMs(t *testing.T) {
 		t.Fatal(e)
 	}
 	q.Config.AllowEmulation = true
-	if e := q.runnable(model.VM{Name: "x", HypervisorName: config.QEMU, ArchName: model.ARM64, Emulated: true}); e == nil || !strings.Contains(e.Error(), "needs a FreeBSD host") {
+	if e := q.runnable(model.VM{
+		Name:           "x",
+		HypervisorName: config.QEMU,
+		ArchName:       model.ARM64,
+		Emulated:       true,
+	}); e == nil || !strings.Contains(e.Error(), "needs a FreeBSD host") {
 		t.Fatal(e)
 	}
 	c.hostArch = model.ARM64

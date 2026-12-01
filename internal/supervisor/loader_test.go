@@ -15,22 +15,50 @@ import (
 
 func TestLoaderValidation(t *testing.T) {
 	status := filepath.Join(t.TempDir(), "exit.json")
-	good := Loader{Memory: "2G", Console: "/dev/nmdm3A", Disk: "/dev/zvol/tank/vmlab/vms/x/disk"}
+	good := Loader{
+		Memory:  "2G",
+		Console: "/dev/nmdm3A",
+		Disk:    "/dev/zvol/tank/vmlab/vms/x/disk",
+	}
 	if e := good.validate(); e != nil {
 		t.Fatal(e)
 	}
 	for _, bad := range []Loader{
-		{Memory: "2G -h /", Console: good.Console, Disk: good.Disk},
-		{Memory: good.Memory, Console: "/dev/nmdm3B", Disk: good.Disk},
-		{Memory: good.Memory, Console: "/dev/tty", Disk: good.Disk},
-		{Memory: good.Memory, Console: good.Console, Disk: "disk"},
-		{Memory: good.Memory, Console: good.Console, Disk: "/a/../disk"},
+		{
+			Memory:  "2G -h /",
+			Console: good.Console,
+			Disk:    good.Disk,
+		},
+		{
+			Memory:  good.Memory,
+			Console: "/dev/nmdm3B",
+			Disk:    good.Disk,
+		},
+		{
+			Memory:  good.Memory,
+			Console: "/dev/tty",
+			Disk:    good.Disk,
+		},
+		{
+			Memory:  good.Memory,
+			Console: good.Console,
+			Disk:    "disk",
+		},
+		{
+			Memory:  good.Memory,
+			Console: good.Console,
+			Disk:    "/a/../disk",
+		},
 	} {
 		if e := bad.validate(); e == nil {
 			t.Error("accepted", bad)
 		}
 	}
-	if _, e := Run(Options{Status: status, Loader: &good, Command: []string{"/usr/bin/qemu-system-x86_64"}}); e == nil || !strings.Contains(e.Error(), "only to bhyve") {
+	if _, e := Run(Options{
+		Status:  status,
+		Loader:  &good,
+		Command: []string{"/usr/bin/qemu-system-x86_64"},
+	}); e == nil || !strings.Contains(e.Error(), "only to bhyve") {
 		t.Fatal(e)
 	}
 }
@@ -54,9 +82,17 @@ func fakeLoader(t *testing.T, code string) string {
 func TestLoaderRunsBeforeEachRun(t *testing.T) {
 	log := fakeLoader(t, "0")
 	status := filepath.Join(t.TempDir(), "exit.json")
-	l := &Loader{Memory: "1G", Console: "/dev/nmdm0A", Disk: "/d"}
+	l := &Loader{
+		Memory:  "1G",
+		Console: "/dev/nmdm0A",
+		Disk:    "/d",
+	}
 	// The hypervisor sees the loader's work, and the VM name is its last argument.
-	code, e := runChild(context.Background(), Options{Status: status, Loader: l, Command: []string{"/bin/sh", "-c", "test -s " + log, "case"}}, make(chan os.Signal))
+	code, e := runChild(context.Background(), Options{
+		Status:  status,
+		Loader:  l,
+		Command: []string{"/bin/sh", "-c", "test -s " + log, "case"},
+	}, make(chan os.Signal))
 	if e != nil || code != 0 {
 		t.Fatal(code, e)
 	}
@@ -70,8 +106,16 @@ func TestLoaderFailureEndsTheRun(t *testing.T) {
 	fakeLoader(t, "2")
 	status := filepath.Join(t.TempDir(), "exit.json")
 	ran := filepath.Join(t.TempDir(), "ran")
-	l := &Loader{Memory: "1G", Console: "/dev/nmdm0A", Disk: "/d"}
-	code, e := runChild(context.Background(), Options{Status: status, Loader: l, Command: []string{"/usr/bin/touch", ran}}, make(chan os.Signal))
+	l := &Loader{
+		Memory:  "1G",
+		Console: "/dev/nmdm0A",
+		Disk:    "/d",
+	}
+	code, e := runChild(context.Background(), Options{
+		Status:  status,
+		Loader:  l,
+		Command: []string{"/usr/bin/touch", ran},
+	}, make(chan os.Signal))
 	if e == nil || code != 125 || !strings.Contains(e.Error(), "bhyveload") {
 		t.Fatal(code, e)
 	}
@@ -100,8 +144,16 @@ func TestStopWhileLoading(t *testing.T) {
 	signals := make(chan os.Signal, 1)
 	go func() { time.Sleep(200 * time.Millisecond); signals <- syscall.SIGTERM }()
 	start := time.Now()
-	l := &Loader{Memory: "1G", Console: "/dev/nmdm0A", Disk: "/d"}
-	code, e := runChild(context.Background(), Options{Status: status, Loader: l, Command: []string{"/usr/bin/touch", ran}}, signals)
+	l := &Loader{
+		Memory:  "1G",
+		Console: "/dev/nmdm0A",
+		Disk:    "/d",
+	}
+	code, e := runChild(context.Background(), Options{
+		Status:  status,
+		Loader:  l,
+		Command: []string{"/usr/bin/touch", ran},
+	}, signals)
 	if e != nil || code != 0 || time.Since(start) > 4*time.Second {
 		t.Fatal(code, e, time.Since(start))
 	}

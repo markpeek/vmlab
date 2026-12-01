@@ -49,7 +49,11 @@ func (h *linuxPlatform) doctor() []protocol.DoctorCheck {
 	}
 	checks := append(binaryChecks(paths...), deviceChecks("/dev/net/tun")...)
 	bridge := exists("/sys/module/bridge") || exists(filepath.Join("/sys/class/net", c.Config.Bridge))
-	checks = append(checks, protocol.DoctorCheck{Name: "kernel:bridge", OK: true, Detail: map[bool]string{true: "available", false: "not loaded; loaded on demand when the lab bridge is created"}[bridge]})
+	checks = append(checks, protocol.DoctorCheck{
+		Name:   "kernel:bridge",
+		OK:     true,
+		Detail: map[bool]string{true: "available", false: "not loaded; loaded on demand when the lab bridge is created"}[bridge],
+	})
 	// Host forwarding and bridge netfilter change how lab traffic is
 	// handled; they are reported, not fixed.
 	for name, p := range map[string]string{"sysctl:ip_forward": "/proc/sys/net/ipv4/ip_forward", "sysctl:bridge-nf-call-iptables": "/proc/sys/net/bridge/bridge-nf-call-iptables"} {
@@ -64,7 +68,11 @@ func (h *linuxPlatform) doctor() []protocol.DoctorCheck {
 		case value == "1":
 			detail = "1: firewall rules apply to bridged lab traffic"
 		}
-		checks = append(checks, protocol.DoctorCheck{Name: name, OK: true, Detail: detail})
+		checks = append(checks, protocol.DoctorCheck{
+			Name:   name,
+			OK:     true,
+			Detail: detail,
+		})
 	}
 	for _, dev := range c.Config.AllowedPassthrough {
 		checks = append(checks, vfioCheck("/sys/bus/pci/devices", dev))
@@ -79,13 +87,29 @@ func vfioCheck(sysfs, dev string) protocol.DoctorCheck {
 	name := "passthrough:" + dev
 	switch {
 	case e != nil && os.IsNotExist(e) && !exists(filepath.Join(sysfs, dev)):
-		return protocol.DoctorCheck{Name: name, OK: false, Detail: "device not present"}
+		return protocol.DoctorCheck{
+			Name:   name,
+			OK:     false,
+			Detail: "device not present",
+		}
 	case e != nil:
-		return protocol.DoctorCheck{Name: name, OK: false, Detail: "not bound to a driver; bind it to vfio-pci"}
+		return protocol.DoctorCheck{
+			Name:   name,
+			OK:     false,
+			Detail: "not bound to a driver; bind it to vfio-pci",
+		}
 	case filepath.Base(driver) != "vfio-pci":
-		return protocol.DoctorCheck{Name: name, OK: false, Detail: "bound to " + filepath.Base(driver) + "; bind it to vfio-pci"}
+		return protocol.DoctorCheck{
+			Name:   name,
+			OK:     false,
+			Detail: "bound to " + filepath.Base(driver) + "; bind it to vfio-pci",
+		}
 	}
-	return protocol.DoctorCheck{Name: name, OK: true, Detail: "bound to vfio-pci"}
+	return protocol.DoctorCheck{
+		Name:   name,
+		OK:     true,
+		Detail: "bound to vfio-pci",
+	}
 }
 
 type ipLink struct {

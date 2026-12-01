@@ -12,7 +12,11 @@ import (
 )
 
 func request(op protocol.Operation, name string) protocol.Request {
-	return protocol.Request{Version: protocol.Version, Operation: op, Name: name}
+	return protocol.Request{
+		Version:   protocol.Version,
+		Operation: op,
+		Name:      name,
+	}
 }
 
 func TestCreateEnforcesLimits(t *testing.T) {
@@ -46,7 +50,11 @@ func TestCreateEnforcesLimits(t *testing.T) {
 	}
 	// hw.vmm.maxcpu applies only to bhyve.
 	c.Config.MaxCPUs = 0
-	if e := c.checkLimits(model.VM{CPUs: 8, Memory: "2G", HypervisorName: config.QEMU}, ""); e != nil {
+	if e := c.checkLimits(model.VM{
+		HypervisorName: config.QEMU,
+		CPUs:           8,
+		Memory:         "2G",
+	}, ""); e != nil {
 		t.Fatal(e)
 	}
 }

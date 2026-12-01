@@ -48,10 +48,18 @@ func fakeWaiter(release string, vms []model.VM, ssh []sshResult) (*waiter, *time
 
 func TestWait(t *testing.T) {
 	created := model.VM{Name: "case", Phase: model.Created}
-	running := model.VM{Name: "case", Phase: model.Running, Address: "192.0.2.10"}
+	running := model.VM{
+		Name:    "case",
+		Address: "192.0.2.10",
+		Phase:   model.Running,
+	}
 	panicked := running
 	panicked.GuestState = "guest-panicked"
-	stopped := model.VM{Name: "case", Phase: model.Stopped, ExitReason: model.ExitReboot}
+	stopped := model.VM{
+		Name:       "case",
+		Phase:      model.Stopped,
+		ExitReason: model.ExitReboot,
+	}
 	refused := sshResult{text: "connect to host 192.0.2.10 port 22: Connection refused"}
 	denied := sshResult{text: "root@192.0.2.10: Permission denied (publickey)."}
 	dropped := sshResult{text: "kex_exchange_identification: read: Connection reset by peer"}
@@ -214,7 +222,7 @@ func TestPublicKeyDefaults(t *testing.T) {
 }
 
 func TestSSHOptions(t *testing.T) {
-	vm := model.VM{Phase: model.Running, Address: "192.0.2.10"}
+	vm := model.VM{Address: "192.0.2.10", Phase: model.Running}
 	_, args, e := RemoteArgs("ssh", vm, Remote{Options: []string{"ConnectTimeout=3", "LogLevel=DEBUG1"}}, nil)
 	if e != nil || slices.Index(args, "ConnectTimeout=3") > slices.Index(args, "ConnectTimeout=10") || slices.Index(args, "LogLevel=DEBUG1") > slices.Index(args, "LogLevel=ERROR") {
 		t.Fatal(args, e)

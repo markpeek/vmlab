@@ -190,7 +190,12 @@ func (c *Controller) tpmDevice(v model.VM) *model.TPMDevice {
 		return nil
 	}
 	t := c.tpmOptions(v)
-	d := &model.TPMDevice{Type: v.TPM, StateDir: t.State, Socket: t.Socket, Log: t.Log}
+	d := &model.TPMDevice{
+		Type:     v.TPM,
+		StateDir: t.State,
+		Socket:   t.Socket,
+		Log:      t.Log,
+	}
 	if pid, ok := c.tpmPID(v); ok {
 		d.PID = &pid
 	}

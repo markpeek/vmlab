@@ -16,7 +16,7 @@ import (
 )
 
 func TestRemoteArguments(t *testing.T) {
-	vm := model.VM{Phase: model.Running, Address: "192.0.2.10"}
+	vm := model.VM{Address: "192.0.2.10", Phase: model.Running}
 	p, args, e := RemoteArgs("ssh", vm, Remote{Identity: "/keys/private"}, []string{"uname", "-a"})
 	if e != nil || p != "/usr/bin/ssh" || !slices.Equal(args[len(args)-4:], []string{"--", "root@192.0.2.10", "uname", "-a"}) {
 		t.Fatal(p, args, e)
@@ -147,13 +147,69 @@ func TestVMListShowsUnloadableVMs(t *testing.T) {
 func TestVMListTable(t *testing.T) {
 	pid, exit, reboot, failed := uint32(42), int32(1), int32(0), int32(4)
 	data, e := json.Marshal([]model.VM{
-		{Name: "alpha", Phase: model.Running, PID: &pid, Address: "192.0.2.10", Template: "base", Kernel: "debug"},
-		{Name: "beta", Phase: model.Stopped, ExitStatus: &exit, Address: "192.0.2.11", Template: "base", Kernel: "debug", GuestOSName: model.Linux, HypervisorName: config.QEMU},
-		{Name: "delta", Phase: model.Stopped, ExitStatus: &exit, ExitReason: model.ExitPoweroff, Address: "192.0.2.13", Template: "base", Kernel: "debug"},
-		{Name: "old", Phase: model.Stopped, ExitStatus: &reboot, Address: "192.0.2.14", Template: "base", Kernel: "debug"},
-		{Name: "broken", Phase: model.Stopped, ExitStatus: &failed, ExitReason: model.ExitError, Address: "192.0.2.15", Template: "base", Kernel: "debug"},
-		{Name: "panicked", Phase: model.Collected, ExitStatus: &reboot, ExitReason: model.ExitReboot, Address: "192.0.2.16", Template: "base", Kernel: "debug"},
-		{Name: "gamma", Phase: model.Created, Address: "192.0.2.12", Template: "arm", Kernel: "arm-debug", HypervisorName: config.QEMU, ArchName: model.ARM64, Emulated: true},
+		{
+			Name:     "alpha",
+			Template: "base",
+			Kernel:   "debug",
+			Address:  "192.0.2.10",
+			Phase:    model.Running,
+			PID:      &pid,
+		},
+		{
+			Name:           "beta",
+			Template:       "base",
+			GuestOSName:    model.Linux,
+			HypervisorName: config.QEMU,
+			Kernel:         "debug",
+			Address:        "192.0.2.11",
+			Phase:          model.Stopped,
+			ExitStatus:     &exit,
+		},
+		{
+			Name:       "delta",
+			Template:   "base",
+			Kernel:     "debug",
+			Address:    "192.0.2.13",
+			Phase:      model.Stopped,
+			ExitStatus: &exit,
+			ExitReason: model.ExitPoweroff,
+		},
+		{
+			Name:       "old",
+			Template:   "base",
+			Kernel:     "debug",
+			Address:    "192.0.2.14",
+			Phase:      model.Stopped,
+			ExitStatus: &reboot,
+		},
+		{
+			Name:       "broken",
+			Template:   "base",
+			Kernel:     "debug",
+			Address:    "192.0.2.15",
+			Phase:      model.Stopped,
+			ExitStatus: &failed,
+			ExitReason: model.ExitError,
+		},
+		{
+			Name:       "panicked",
+			Template:   "base",
+			Kernel:     "debug",
+			Address:    "192.0.2.16",
+			Phase:      model.Collected,
+			ExitStatus: &reboot,
+			ExitReason: model.ExitReboot,
+		},
+		{
+			Name:           "gamma",
+			Template:       "arm",
+			HypervisorName: config.QEMU,
+			ArchName:       model.ARM64,
+			Emulated:       true,
+			Kernel:         "arm-debug",
+			Address:        "192.0.2.12",
+			Phase:          model.Created,
+		},
 	})
 	if e != nil {
 		t.Fatal(e)
@@ -186,7 +242,13 @@ func TestArchitecturesLine(t *testing.T) {
 }
 
 func TestKernelTables(t *testing.T) {
-	list := []kernelUse{{Kernel: model.Kernel{Name: "generic-15", Files: make([]model.KernelFile, 3)}, Bytes: 3 << 20, UniqueBytes: 1 << 20, VMs: []string{"a", "b"}, Runs: 2}}
+	list := []kernelUse{{
+		Kernel:      model.Kernel{Name: "generic-15", Files: make([]model.KernelFile, 3)},
+		Bytes:       3 << 20,
+		UniqueBytes: 1 << 20,
+		VMs:         []string{"a", "b"},
+		Runs:        2,
+	}}
 	var out bytes.Buffer
 	if e := render(&out, false, protocol.KernelList, protocol.Success("kernels", list)); e != nil {
 		t.Fatal(e)
@@ -195,7 +257,19 @@ func TestKernelTables(t *testing.T) {
 	if out.String() != want {
 		t.Fatalf("got\n%s", out.String())
 	}
-	gens := []kernelUse{{Kernel: model.Kernel{Name: "dev#2", Generation: 2, CreatedAt: 0, Files: make([]model.KernelFile, 4), Changed: []string{"kernel", "kernel.debug"}, NewBytes: 100 << 20}, Current: true, Booted: true, PinnedAs: []string{"good"}}}
+	gens := []kernelUse{{
+		Kernel: model.Kernel{
+			Name:       "dev#2",
+			Generation: 2,
+			CreatedAt:  0,
+			Files:      make([]model.KernelFile, 4),
+			Changed:    []string{"kernel", "kernel.debug"},
+			NewBytes:   100 << 20,
+		},
+		Current:  true,
+		Booted:   true,
+		PinnedAs: []string{"good"},
+	}}
 	out.Reset()
 	if e := render(&out, false, protocol.VMGenerations, protocol.Success("generations", gens)); e != nil {
 		t.Fatal(e)
@@ -204,7 +278,12 @@ func TestKernelTables(t *testing.T) {
 		t.Fatal(out.String())
 	}
 	out.Reset()
-	built := model.Kernel{Name: "dev#2", Files: []model.KernelFile{{Bytes: 3 << 20}, {Bytes: 1 << 20}}, Changed: []string{"a", "b", "c", "d", "e", "f", "g", "h", "i"}, NewBytes: 1 << 20}
+	built := model.Kernel{
+		Name:     "dev#2",
+		Files:    []model.KernelFile{{Bytes: 3 << 20}, {Bytes: 1 << 20}},
+		Changed:  []string{"a", "b", "c", "d", "e", "f", "g", "h", "i"},
+		NewBytes: 1 << 20,
+	}
 	if e := render(&out, false, protocol.VMBuild, protocol.Success("new generation dev#2", built)); e != nil || out.String() != "new generation dev#2\ndev#2: 2 files, 4M, 1M new; changed: a, b, c, d, e, f, g, h and 1 more\n" {
 		t.Fatal(out.String(), e)
 	}

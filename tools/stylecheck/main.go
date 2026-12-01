@@ -5,6 +5,10 @@
 //     fallthrough, lists its cases, and the values within each case, in
 //     alphabetical order, with default last. Only such switches can be
 //     reordered without changing what they do.
+//   - literal: a keyed struct literal with three or more fields puts each
+//     field on its own line.
+//   - order: a keyed literal of a struct type defined in this module lists
+//     its fields in the order the type declares them.
 //
 // It loads the module's packages, tests included, for FreeBSD and Linux and
 // with the lab build tag, so every file is checked. With -fix it rewrites
@@ -19,6 +23,7 @@ import (
 	"flag"
 	"fmt"
 	"go/ast"
+	"go/format"
 	"go/token"
 	"go/types"
 	"os"
@@ -38,6 +43,7 @@ type edit struct {
 
 func main() {
 	fix := flag.Bool("fix", false, "rewrite files instead of reporting")
+	flag.BoolVar(&checkTests, "tests", true, "also check _test.go files")
 	flag.Parse()
 	root := "."
 	if flag.NArg() > 0 {
@@ -50,16 +56,18 @@ func main() {
 	if !*fix {
 		os.Exit(run(root, false))
 	}
-	// An edit to an outer switch is computed from the file before the edits
-	// to switches inside it, and replaces them, so fix again until nothing
-	// is left.
-	for range 5 {
+	// Each pass makes only the outermost of nested edits, so fix again until
+	// nothing is left.
+	for range 10 {
 		if run(root, true) == 0 {
 			return
 		}
 	}
-	fail(fmt.Errorf("switches still out of order after five passes"))
+	fail(fmt.Errorf("problems left after ten passes"))
 }
+
+// checkTests includes _test.go files.
+var checkTests bool
 
 // run checks the module under root, and returns how many problems it found
 // (with fix, how many files it rewrote).
@@ -85,7 +93,7 @@ func run(root string, fix bool) int {
 		for _, pkg := range pkgs {
 			for _, file := range pkg.Syntax {
 				name := pkg.Fset.File(file.Pos()).Name()
-				if seen[name] {
+				if seen[name] || !checkTests && strings.HasSuffix(name, "_test.go") {
 					continue
 				}
 				seen[name] = true
@@ -94,6 +102,12 @@ func run(root string, fix bool) int {
 					fail(e)
 				}
 				p, ed := checkSwitches(pkg.Fset, file, pkg.TypesInfo, src)
+				problems[name] = append(problems[name], p...)
+				edits[name] = append(edits[name], ed...)
+				p, ed = checkLiterals(pkg.Fset, file, pkg.TypesInfo, src)
+				problems[name] = append(problems[name], p...)
+				edits[name] = append(edits[name], ed...)
+				p, ed = checkFieldOrder(pkg.Fset, file, pkg.TypesInfo, src)
 				problems[name] = append(problems[name], p...)
 				edits[name] = append(edits[name], ed...)
 			}
@@ -133,17 +147,190 @@ func fail(e error) {
 	os.Exit(2)
 }
 
-// apply makes edits, which don't overlap, to a file.
+// apply makes edits to a file, then formats it. An edit inside another is
+// left for the next pass: the outer one was computed from the original text.
 func apply(name string, edits []edit) error {
 	src, e := os.ReadFile(name)
 	if e != nil {
 		return e
 	}
-	slices.SortFunc(edits, func(a, b edit) int { return b.start - a.start })
-	for _, ed := range edits {
-		src = append(src[:ed.start:ed.start], append([]byte(ed.text), src[ed.end:]...)...)
+	out, e := applyEdits(src, edits)
+	if e != nil {
+		return fmt.Errorf("%s: %w", name, e)
 	}
-	return os.WriteFile(name, src, 0644)
+	return os.WriteFile(name, out, 0644)
+}
+
+func applyEdits(src []byte, edits []edit) ([]byte, error) {
+	// Of two edits to the same text, as when a literal breaks two rules,
+	// the first is made and the other is left for the next pass.
+	var outer []edit
+	for i, ed := range edits {
+		inside := false
+		for j, o := range edits {
+			same := o.start == ed.start && o.end == ed.end
+			if j != i && o.start <= ed.start && ed.end <= o.end && (!same || j < i) {
+				inside = true
+				break
+			}
+		}
+		if !inside {
+			outer = append(outer, ed)
+		}
+	}
+	slices.SortFunc(outer, func(a, b edit) int { return b.start - a.start })
+	out := slices.Clone(src)
+	for _, ed := range outer {
+		out = append(out[:ed.start:ed.start], append([]byte(ed.text), out[ed.end:]...)...)
+	}
+	return format.Source(out)
+}
+
+// checkLiterals reports, and returns the edits that split, keyed struct
+// literals of three or more fields that put two fields on a line, or the
+// first on the line of the opening brace. A literal with comments inside is
+// reported but not rewritten, so no comment is lost.
+func checkLiterals(fset *token.FileSet, file *ast.File, info *types.Info, src []byte) ([]string, []edit) {
+	var problems []string
+	var edits []edit
+	offset := func(p token.Pos) int { return fset.Position(p).Offset }
+	line := func(p token.Pos) int { return fset.Position(p).Line }
+	ast.Inspect(file, func(n ast.Node) bool {
+		lit, ok := n.(*ast.CompositeLit)
+		if !ok || len(lit.Elts) < 3 || !isStruct(info, lit) {
+			return true
+		}
+		for _, el := range lit.Elts {
+			if _, keyed := el.(*ast.KeyValueExpr); !keyed {
+				return true
+			}
+		}
+		packed := line(lit.Elts[0].Pos()) == line(lit.Lbrace)
+		for i := 1; i < len(lit.Elts); i++ {
+			packed = packed || line(lit.Elts[i].Pos()) == line(lit.Elts[i-1].End())
+		}
+		if !packed {
+			return true
+		}
+		problems = append(problems, fmt.Sprintf("%d: put each of the %d fields on its own line", line(lit.Lbrace), len(lit.Elts)))
+		for _, cg := range file.Comments {
+			if cg.Pos() > lit.Lbrace && cg.End() < lit.Rbrace {
+				return true
+			}
+		}
+		var b strings.Builder
+		b.WriteString("{\n")
+		for _, el := range lit.Elts {
+			b.Write(src[offset(el.Pos()):offset(el.End())])
+			b.WriteString(",\n")
+		}
+		b.WriteString("}")
+		edits = append(edits, edit{start: offset(lit.Lbrace), end: offset(lit.Rbrace) + 1, text: b.String()})
+		return true
+	})
+	return problems, edits
+}
+
+// checkFieldOrder reports, and returns the edits that reorder, keyed
+// literals of this module's struct types whose fields aren't in declaration
+// order. A literal with comments inside is reported but not rewritten.
+func checkFieldOrder(fset *token.FileSet, file *ast.File, info *types.Info, src []byte) ([]string, []edit) {
+	var problems []string
+	var edits []edit
+	offset := func(p token.Pos) int { return fset.Position(p).Offset }
+	ast.Inspect(file, func(n ast.Node) bool {
+		lit, ok := n.(*ast.CompositeLit)
+		if !ok || len(lit.Elts) < 2 {
+			return true
+		}
+		st, ok := moduleStruct(info, lit)
+		if !ok {
+			return true
+		}
+		index := map[string]int{}
+		for i := range st.NumFields() {
+			index[st.Field(i).Name()] = i
+		}
+		order := make([]int, len(lit.Elts))
+		for i, el := range lit.Elts {
+			kv, ok := el.(*ast.KeyValueExpr)
+			if !ok {
+				return true
+			}
+			key, ok := kv.Key.(*ast.Ident)
+			if !ok {
+				return true
+			}
+			order[i] = index[key.Name]
+		}
+		if slices.IsSorted(order) {
+			return true
+		}
+		problems = append(problems, fmt.Sprintf("%d: list the fields in the order %s declares them", fset.Position(lit.Lbrace).Line, typeName(info, lit)))
+		for _, cg := range file.Comments {
+			if cg.Pos() > lit.Lbrace && cg.End() < lit.Rbrace {
+				return true
+			}
+		}
+		elts := slices.Clone(lit.Elts)
+		slices.SortStableFunc(elts, func(a, b ast.Expr) int {
+			return index[a.(*ast.KeyValueExpr).Key.(*ast.Ident).Name] - index[b.(*ast.KeyValueExpr).Key.(*ast.Ident).Name]
+		})
+		texts := make([]string, len(elts))
+		for i, el := range elts {
+			texts[i] = string(src[offset(el.Pos()):offset(el.End())])
+		}
+		text := "{" + strings.Join(texts, ", ") + "}"
+		if fset.Position(lit.Lbrace).Line != fset.Position(lit.Rbrace).Line {
+			text = "{\n" + strings.Join(texts, ",\n") + ",\n}"
+		}
+		edits = append(edits, edit{start: offset(lit.Lbrace), end: offset(lit.Rbrace) + 1, text: text})
+		return true
+	})
+	return problems, edits
+}
+
+// moduleStruct returns the struct type lit builds when this module defines
+// it: a named type from a vmlab package, or a struct type written out here.
+func moduleStruct(info *types.Info, lit *ast.CompositeLit) (*types.Struct, bool) {
+	tv, ok := info.Types[lit]
+	if !ok {
+		return nil, false
+	}
+	t := tv.Type
+	if p, ok := t.Underlying().(*types.Pointer); ok {
+		t = p.Elem()
+	}
+	st, ok := t.Underlying().(*types.Struct)
+	if !ok {
+		return nil, false
+	}
+	if named, ok := t.(*types.Named); ok {
+		pkg := named.Obj().Pkg()
+		if pkg == nil || pkg.Path() != "vmlab" && !strings.HasPrefix(pkg.Path(), "vmlab/") {
+			return nil, false
+		}
+	}
+	return st, true
+}
+
+func typeName(info *types.Info, lit *ast.CompositeLit) string {
+	return types.TypeString(info.Types[lit].Type, func(p *types.Package) string { return p.Name() })
+}
+
+// isStruct reports whether lit builds a struct, directly or through a
+// pointer, as an element of a slice or map literal with the type elided.
+func isStruct(info *types.Info, lit *ast.CompositeLit) bool {
+	tv, ok := info.Types[lit]
+	if !ok {
+		return false
+	}
+	t := tv.Type.Underlying()
+	if p, ok := t.(*types.Pointer); ok {
+		t = p.Elem().Underlying()
+	}
+	_, ok = t.(*types.Struct)
+	return ok
 }
 
 // checkSwitches reports, and returns the edits that sort, the reorderable

@@ -261,7 +261,11 @@ func Serve(parent context.Context, listener net.Listener, reader io.ReadCloser, 
 				_ = conn.Close()
 				continue
 			}
-			s := &session{conn: conn, queue: make(chan []byte, 64), done: make(chan struct{})}
+			s := &session{
+				conn:  conn,
+				queue: make(chan []byte, 64),
+				done:  make(chan struct{}),
+			}
 			b.active = s
 			b.mu.Unlock()
 			sessions.Add(1)

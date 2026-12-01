@@ -233,7 +233,13 @@ func syncDirectory(path string) error {
 }
 
 func (c *Controller) importDisk(name, source, size string, in *os.File) (t model.Template, err error) {
-	t = model.Template{Record: model.NewRecord(), StorageBackend: c.Config.StorageBackend, Name: name, Source: source, CreatedAt: c.now()}
+	t = model.Template{
+		Record:         model.NewRecord(),
+		Name:           name,
+		Source:         source,
+		CreatedAt:      c.now(),
+		StorageBackend: c.Config.StorageBackend,
+	}
 	if c.Config.StorageBackend == config.StorageFile {
 		if err = c.initFileStorage(); err != nil {
 			return t, err

@@ -77,7 +77,11 @@ func startTPM(t TPM) (*tpmProcess, error) {
 	if e := cmd.Start(); e != nil {
 		return nil, fmt.Errorf("%w: %w", errTPM, e)
 	}
-	p := &tpmProcess{t: t, cmd: cmd, done: make(chan struct{})}
+	p := &tpmProcess{
+		t:    t,
+		cmd:  cmd,
+		done: make(chan struct{}),
+	}
 	go func() { _ = cmd.Wait(); close(p.done) }()
 	for i := 0; i < 100; i++ {
 		select {

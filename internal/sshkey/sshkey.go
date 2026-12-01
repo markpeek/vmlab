@@ -70,7 +70,11 @@ func Parse(line string) (Key, error) {
 	if !utf8.ValidString(comment) || strings.ContainsFunc(comment, func(r rune) bool { return r != ' ' && !unicode.IsPrint(r) }) {
 		return Key{}, fmt.Errorf("public key comment must be printable UTF-8")
 	}
-	return Key{Type: fields[0], Blob: blob, Comment: comment}, nil
+	return Key{
+		Type:    fields[0],
+		Blob:    blob,
+		Comment: comment,
+	}, nil
 }
 
 // ParseFile validates an authorized_keys-style file of keys, one per line.

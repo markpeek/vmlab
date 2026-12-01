@@ -109,7 +109,11 @@ func penaltyDrop(text string) bool {
 // newWaiter waits for the named VM through the controller socket.
 func newWaiter(socket, name string, remote Remote) waiter {
 	call := func(ctx context.Context, operation protocol.Operation, name string, out any) (protocol.Response, error) {
-		response, e := RPC(ctx, socket, protocol.Request{Version: protocol.Version, Operation: operation, Name: name})
+		response, e := RPC(ctx, socket, protocol.Request{
+			Version:   protocol.Version,
+			Operation: operation,
+			Name:      name,
+		})
 		if e == nil && !response.OK {
 			e = errors.New(response.Message)
 		}

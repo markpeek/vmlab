@@ -27,7 +27,12 @@ func (h *bhyveEngine) name() string            { return config.Bhyve }
 func (h *bhyveEngine) program(model.VM) string { return bhyve }
 func (h *bhyveEngine) features(v model.VM) features {
 	// An i386 guest's TPM is untested.
-	return features{share9P: true, passthrough: true, tpm: !loaderBoot(v), stats: true}
+	return features{
+		share9P:     true,
+		passthrough: true,
+		tpm:         !loaderBoot(v),
+		stats:       true,
+	}
 }
 
 // loaderBoot reports whether bhyveload loads v's kernel instead of UEFI
@@ -40,13 +45,22 @@ func loaderBoot(v model.VM) bool {
 func (h *bhyveEngine) doctor() []protocol.DoctorCheck {
 	checks := binaryChecks(bhyve, bhyvectl, bhyveload)
 	if runtime.GOOS != "freebsd" {
-		checks = append(checks, protocol.DoctorCheck{Name: "host-os", OK: false, Detail: "bhyve requires a FreeBSD host; this is " + runtime.GOOS})
+		checks = append(checks, protocol.DoctorCheck{
+			Name:   "host-os",
+			OK:     false,
+			Detail: "bhyve requires a FreeBSD host; this is " + runtime.GOOS,
+		})
 	}
 	return append(checks, h.c.kernelChecks("vmm", "nmdm")...)
 }
 
 func (h *bhyveEngine) capabilities() protocol.Capabilities {
-	return protocol.Capabilities{Hypervisor: config.Bhyve, GuestOS: []string{model.FreeBSD, model.Linux}, DumpMethods: []string{model.DumpDisk, model.DumpKdump}, GDBStub: true}
+	return protocol.Capabilities{
+		Hypervisor:  config.Bhyve,
+		GuestOS:     []string{model.FreeBSD, model.Linux},
+		DumpMethods: []string{model.DumpDisk, model.DumpKdump},
+		GDBStub:     true,
+	}
 }
 
 func (h *bhyveEngine) args(v model.VM) ([]string, error) {

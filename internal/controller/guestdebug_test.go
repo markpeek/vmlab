@@ -38,7 +38,13 @@ func TestMountedGuestGetsDebugFilesOnlyOnRequest(t *testing.T) {
 		t.Fatal("default start must install kernel, remove the delivered debug file, and keep others")
 	}
 
-	v, e = c.create(protocol.Request{Name: "debugging", Template: "base", Kernel: "debug", Disposable: true, GuestDebug: true})
+	v, e = c.create(protocol.Request{
+		Name:       "debugging",
+		Template:   "base",
+		Kernel:     "debug",
+		Disposable: true,
+		GuestDebug: true,
+	})
 	if e != nil || !v.GuestDebug {
 		t.Fatal(v, e)
 	}
@@ -75,7 +81,13 @@ func TestSeedPayloadCarriesDebugFilesOnlyOnRequest(t *testing.T) {
 func TestGuestDebugIsRefusedForLinuxGuests(t *testing.T) {
 	dir, _, c := qemuController(t, "zfs")
 	seedLinux(t, c, dir)
-	_, e := c.create(protocol.Request{Name: "linux", Template: "debian", Kernel: "linux-debug", Disposable: true, GuestDebug: true})
+	_, e := c.create(protocol.Request{
+		Name:       "linux",
+		Template:   "debian",
+		Kernel:     "linux-debug",
+		Disposable: true,
+		GuestDebug: true,
+	})
 	if e == nil || !strings.Contains(e.Error(), "only to FreeBSD guests") {
 		t.Fatal(e)
 	}

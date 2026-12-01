@@ -68,7 +68,11 @@ func (c *Controller) collect(name string) (string, error) {
 	if e != nil {
 		return "", e
 	}
-	record := collectionRecord{Record: model.NewRecord(), Method: method, CollectedAt: stamp}
+	record := collectionRecord{
+		Record:      model.NewRecord(),
+		Method:      method,
+		CollectedAt: stamp,
+	}
 	var extractErr, verifyErr, clearErr error
 	switch method {
 	case model.DumpGuestMemory:
@@ -371,7 +375,11 @@ func (c *Controller) snapshotModule(dir, path string, requireDebug bool) (model.
 		id += "-" + dh[:16]
 	}
 	dest := filepath.Join(dir, "modules", id)
-	m = model.AnalysisModule{Source: source, Module: filepath.Join(dest, filepath.Base(source)), ModuleSHA256: mh}
+	m = model.AnalysisModule{
+		Source:       source,
+		Module:       filepath.Join(dest, filepath.Base(source)),
+		ModuleSHA256: mh,
+	}
 	targets := []string{m.Module}
 	if debug {
 		m.DebugSource, m.Debug, m.DebugSHA256 = source+".debug", filepath.Join(dest, filepath.Base(source)+".debug"), dh
@@ -413,7 +421,11 @@ func (c *Controller) extraModules(dir string, files []kernelFile, explicit map[s
 		if e := os.MkdirAll(dest, 0750); e != nil {
 			return nil, e
 		}
-		m := model.AnalysisModule{Source: f.rel, Module: filepath.Join(dest, name), ModuleSHA256: path.Base(f.abs)}
+		m := model.AnalysisModule{
+			Source:       f.rel,
+			Module:       filepath.Join(dest, name),
+			ModuleSHA256: path.Base(f.abs),
+		}
 		if e := copyFile(f.abs, m.Module); e != nil && !os.IsExist(e) {
 			return nil, e
 		}

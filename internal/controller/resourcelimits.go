@@ -81,7 +81,13 @@ func sizeString(n uint64) string {
 
 // limits reports the resource limits and defaults for host doctor.
 func (c *Controller) limits() protocol.Limits {
-	l := protocol.Limits{DefaultCPUs: c.Config.DefaultCPUs, DefaultMemory: c.Config.DefaultMemory, MaxCPUs: c.Config.MaxCPUs, MaxMemory: c.Config.MaxMemory, MaxRunningMemory: c.Config.MaxRunningMemory}
+	l := protocol.Limits{
+		DefaultCPUs:      c.Config.DefaultCPUs,
+		DefaultMemory:    c.Config.DefaultMemory,
+		MaxCPUs:          c.Config.MaxCPUs,
+		MaxMemory:        c.Config.MaxMemory,
+		MaxRunningMemory: c.Config.MaxRunningMemory,
+	}
 	if c.Config.Hypervisor == config.Bhyve {
 		if n, ok := c.VMMMaxCPUs(); ok {
 			l.VMMMaxCPUs = n

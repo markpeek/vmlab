@@ -63,7 +63,11 @@ func Dial(ctx context.Context, path string) (*Client, error) {
 // Handshake unless they obtained the client from Dial.
 func New(conn net.Conn) *Client {
 	limited := &io.LimitedReader{R: conn, N: MaxMessage}
-	return &Client{conn: conn, limited: limited, dec: json.NewDecoder(limited)}
+	return &Client{
+		conn:    conn,
+		limited: limited,
+		dec:     json.NewDecoder(limited),
+	}
 }
 
 func (c *Client) Close() error { return c.conn.Close() }

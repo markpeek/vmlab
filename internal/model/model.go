@@ -73,28 +73,36 @@ func osOrDefault(s string) string {
 
 type Template struct {
 	Record
-	StorageBackend string `json:"storage_backend,omitempty"`
-	Disk           string `json:"disk,omitempty"`
-	Name           string `json:"name"`
-	Dataset        string `json:"dataset"`
-	Snapshot       string `json:"snapshot"`
-	Source         string `json:"source"`
-	Bytes          uint64 `json:"bytes"`
-	CreatedAt      uint64 `json:"created_at"`
-	GuestOSName    string `json:"guest_os,omitempty"`
+	Name string `json:"name"`
+
+	// The guest it holds.
+	GuestOSName string `json:"guest_os,omitempty"`
+	// ArchName is the guest architecture; absent means amd64.
+	ArchName string `json:"arch,omitempty"`
 	// RootDevice is the Linux root= argument for direct kernel boot.
 	RootDevice string `json:"root_device,omitempty"`
 	// TPM is the TPM VMs created from this template get unless they ask
 	// for none: TPMSwtpm or empty.
 	TPM string `json:"tpm,omitempty"`
-	// ArchName is the guest architecture; absent means amd64.
-	ArchName string `json:"arch,omitempty"`
+
+	// Where it came from.
+	Source    string `json:"source"`
+	Bytes     uint64 `json:"bytes"`
+	CreatedAt uint64 `json:"created_at"`
+
+	// Where it is stored.
+	StorageBackend string `json:"storage_backend,omitempty"`
+	Dataset        string `json:"dataset"`
+	Snapshot       string `json:"snapshot"`
+	Disk           string `json:"disk,omitempty"`
 }
 
 func (t Template) GuestOS() string { return osOrDefault(t.GuestOSName) }
 func (t Template) Arch() string    { return archOrDefault(t.ArchName) }
 
 // KernelFile is a file of a kernel, stored in the content store by its hash.
+// Its fields' order is part of every kernel's manifest hash (manifestHash
+// hashes their JSON), so never reorder, rename or retag them.
 type KernelFile struct {
 	Path   string `json:"path"`
 	SHA256 string `json:"sha256"`
@@ -121,18 +129,25 @@ type Kernel struct {
 	Name       string `json:"name"`
 	VM         string `json:"vm,omitempty"`
 	Generation uint32 `json:"generation,omitempty"`
+
+	// What it is for.
+	GuestOSName string `json:"guest_os,omitempty"`
+	// ArchName is the architecture of the kernel; absent means amd64.
+	ArchName string `json:"arch,omitempty"`
+	// Release is the Linux kernel release (uname -r) of the modules.
+	Release string `json:"release,omitempty"`
+
+	// Where it came from.
 	SourceKind string `json:"source_kind"`
 	Source     string `json:"source"`
 	// ModuleDirs are the out-of-tree module directories it was taken from.
-	ModuleDirs     []string     `json:"module_dirs,omitempty"`
+	ModuleDirs []string `json:"module_dirs,omitempty"`
+	CreatedAt  uint64   `json:"created_at"`
+
+	// Its files.
 	Files          []KernelFile `json:"files"`
 	ManifestSHA256 string       `json:"manifest_sha256"`
-	CreatedAt      uint64       `json:"created_at"`
-	GuestOSName    string       `json:"guest_os,omitempty"`
-	// Release is the Linux kernel release (uname -r) of the modules.
-	Release string `json:"release,omitempty"`
-	// ArchName is the architecture of the kernel; absent means amd64.
-	ArchName string `json:"arch,omitempty"`
+
 	// Changed and NewBytes describe a generation against the one before it.
 	Changed  []string `json:"changed,omitempty"`
 	NewBytes uint64   `json:"new_bytes,omitempty"`
@@ -166,65 +181,62 @@ const (
 
 type VM struct {
 	Record
-	StorageBackend string `json:"storage_backend,omitempty"`
-	Name           string `json:"name"`
+	Name string `json:"name"`
+	// Owner is the user whose request created the VM, from the control
+	// socket's peer credentials. VMs created before vmlab recorded it have
+	// none.
+	Owner      *Owner `json:"owner,omitempty"`
+	Disposable bool   `json:"disposable"`
+	CreatedAt  uint64 `json:"created_at"`
+
+	// The guest and how it runs.
 	Template       string `json:"template"`
+	GuestOSName    string `json:"guest_os,omitempty"`
+	HypervisorName string `json:"hypervisor,omitempty"`
+	// ArchName is the guest architecture; absent means amd64. Emulated is
+	// set when the VM runs without hardware virtualization.
+	ArchName      string `json:"arch,omitempty"`
+	Emulated      bool   `json:"emulated,omitempty"`
+	ProvisionMode string `json:"provisioning,omitempty"`
+
+	// What it boots.
 	// Kernel is the named kernel the VM boots; Build, when set instead, is
 	// the tree it follows, and Generation the generation it boots.
-	Kernel         string   `json:"kernel,omitempty"`
-	Build          *Build   `json:"build,omitempty"`
-	Generation     uint32   `json:"generation,omitempty"`
-	Booted         *Boot    `json:"booted,omitempty"`
-	Dataset        string   `json:"dataset"`
-	Disk           string   `json:"disk"`
-	DumpDataset    string   `json:"dump_dataset"`
-	DumpDevice     string   `json:"dump_device"`
-	Memory         string   `json:"memory"`
-	CPUs           uint16   `json:"cpus"`
-	ConsoleUnit    uint16   `json:"console_unit"`
-	Tap            string   `json:"tap"`
-	Address        string   `json:"address"`
-	Disposable     bool     `json:"disposable"`
-	Passthrough    []string `json:"passthrough"`
-	Share9P        bool     `json:"share_9p"`
-	GDBPort        *uint16  `json:"gdb_port"`
-	Phase          Phase    `json:"phase"`
-	PID            *uint32  `json:"pid"`
-	CreatedAt      uint64   `json:"created_at"`
-	StartedAt      *uint64  `json:"started_at"`
-	StoppedAt      *uint64  `json:"stopped_at"`
-	ExitStatus     *int32   `json:"exit_status"`
-	GuestOSName    string   `json:"guest_os,omitempty"`
-	HypervisorName string   `json:"hypervisor,omitempty"`
-	ProvisionMode  string   `json:"provisioning,omitempty"`
-	MAC            string   `json:"mac,omitempty"`
-	KernelArgs     string   `json:"kernel_args,omitempty"`
-	RootDevice     string   `json:"root_device,omitempty"`
-	Seed           string   `json:"seed,omitempty"`
-	Payload        string   `json:"payload,omitempty"`
-	ExitReason     string   `json:"exit_reason,omitempty"`
-	DumpMethod     string   `json:"dump_method,omitempty"`
+	Kernel     string `json:"kernel,omitempty"`
+	Build      *Build `json:"build,omitempty"`
+	Generation uint32 `json:"generation,omitempty"`
+	Booted     *Boot  `json:"booted,omitempty"`
+	KernelArgs string `json:"kernel_args,omitempty"`
+	RootDevice string `json:"root_device,omitempty"`
+	// GuestDebug installs the kernel's .debug files in the guest too.
+	// Without it they stay on the host, where kgdb reads them.
+	GuestDebug bool `json:"guest_debug,omitempty"`
+
+	// Resources.
+	CPUs   uint16 `json:"cpus"`
+	Memory string `json:"memory"`
+
+	// Disks and crash capture.
+	StorageBackend string `json:"storage_backend,omitempty"`
+	Dataset        string `json:"dataset"`
+	Disk           string `json:"disk"`
+	DumpDataset    string `json:"dump_dataset"`
+	DumpDevice     string `json:"dump_device"`
+	DumpMethod     string `json:"dump_method,omitempty"`
+
+	// Seed provisioning: the seed and payload disks.
+	Seed    string `json:"seed,omitempty"`
+	Payload string `json:"payload,omitempty"`
 	// PayloadManifest identifies the kernel delivered on the payload disk;
 	// PayloadInstalled is the manifest a guest has already installed, so a
 	// later start needs no installation reboot.
 	PayloadManifest  string `json:"payload_manifest,omitempty"`
 	PayloadInstalled string `json:"payload_installed,omitempty"`
-	// GuestState is the hypervisor's view of a running guest, such as
-	// "guest-panicked" for a QEMU guest paused by pvpanic.
-	GuestState string `json:"guest_state,omitempty"`
-	// GuestDebug installs the kernel's .debug files in the guest too.
-	// Without it they stay on the host, where kgdb reads them.
-	GuestDebug bool `json:"guest_debug,omitempty"`
-	// TPM is the VM's TPM 2.0: TPMSwtpm or empty for none. Its state
-	// persists across starts and is destroyed with the VM.
-	TPM string `json:"tpm,omitempty"`
-	// TPMDevice describes the TPM's files and process. It is reported by
-	// status and never trusted from a stored record.
-	TPMDevice *TPMDevice `json:"tpm_device,omitempty"`
-	// ArchName is the guest architecture; absent means amd64. Emulated is
-	// set when the VM runs without hardware virtualization.
-	ArchName string `json:"arch,omitempty"`
-	Emulated bool   `json:"emulated,omitempty"`
+
+	// Network and access.
+	Tap     string `json:"tap"`
+	MAC     string `json:"mac,omitempty"`
+	Address string `json:"address"`
 	// PublicKey is the SSH public key of the user who created the VM, which
 	// every start writes to the guest with the host's ssh_authorized_keys.
 	PublicKey string `json:"public_key,omitempty"`
@@ -232,10 +244,29 @@ type VM struct {
 	// authorized_keys alone while no key reaches it. Otherwise vmlab owns the
 	// file and every start rewrites it, so a removed key is revoked.
 	NoSSHKey bool `json:"no_ssh_key,omitempty"`
-	// Owner is the user whose request created the VM, from the control
-	// socket's peer credentials. VMs created before vmlab recorded it have
-	// none.
-	Owner *Owner `json:"owner,omitempty"`
+
+	// Devices.
+	ConsoleUnit uint16   `json:"console_unit"`
+	Passthrough []string `json:"passthrough"`
+	Share9P     bool     `json:"share_9p"`
+	GDBPort     *uint16  `json:"gdb_port"`
+	// TPM is the VM's TPM 2.0: TPMSwtpm or empty for none. Its state
+	// persists across starts and is destroyed with the VM.
+	TPM string `json:"tpm,omitempty"`
+
+	// Runtime state.
+	Phase Phase   `json:"phase"`
+	PID   *uint32 `json:"pid"`
+	// GuestState is the hypervisor's view of a running guest, such as
+	// "guest-panicked" for a QEMU guest paused by pvpanic.
+	GuestState string  `json:"guest_state,omitempty"`
+	StartedAt  *uint64 `json:"started_at"`
+	StoppedAt  *uint64 `json:"stopped_at"`
+	ExitStatus *int32  `json:"exit_status"`
+	ExitReason string  `json:"exit_reason,omitempty"`
+	// TPMDevice describes the TPM's files and process. It is reported by
+	// status and never trusted from a stored record.
+	TPMDevice *TPMDevice `json:"tpm_device,omitempty"`
 	// Problem is why vm list couldn't load this VM's record; the other
 	// fields are then empty. It is reported, never stored.
 	Problem string `json:"problem,omitempty"`

@@ -68,29 +68,56 @@ func DefaultHypervisor() string {
 }
 
 type Config struct {
-	HelperRoot         string   `toml:"helper_root"`
-	SocketPath         string   `toml:"socket_path"`
-	StateRoot          string   `toml:"state_root"`
-	ArtifactRoot       string   `toml:"artifact_root"`
-	ZFSRoot            string   `toml:"zfs_root"`
-	StorageBackend     string   `toml:"storage_backend"`
-	StorageRoot        string   `toml:"storage_root"`
-	Hypervisor         string   `toml:"hypervisor"`
-	QEMUBinary         string   `toml:"qemu_binary"`
-	Swtpm              string   `toml:"swtpm,omitempty"`
-	Bridge             string   `toml:"bridge"`
-	LabCIDR            string   `toml:"lab_cidr"`
-	Firmware           string   `toml:"firmware"`
-	FirmwareVars       string   `toml:"firmware_vars"`
-	KGDB               string   `toml:"kgdb"`
-	Crash              string   `toml:"crash"`
-	SSHAuthorizedKeys  string   `toml:"ssh_authorized_keys,omitempty"`
-	DumpSize           string   `toml:"dump_size"`
-	DefaultMemory      string   `toml:"default_memory"`
-	DefaultCPUs        uint16   `toml:"default_cpus"`
-	SocketGroup        string   `toml:"socket_group"`
+	// Paths and the control socket.
+	HelperRoot   string `toml:"helper_root"`
+	SocketPath   string `toml:"socket_path"`
+	SocketGroup  string `toml:"socket_group"`
+	StateRoot    string `toml:"state_root"`
+	ArtifactRoot string `toml:"artifact_root"`
+
+	// Hypervisor and firmware.
+	Hypervisor   string `toml:"hypervisor"`
+	Firmware     string `toml:"firmware"`
+	FirmwareVars string `toml:"firmware_vars"`
+	QEMUBinary   string `toml:"qemu_binary"`
+
+	// Storage.
+	StorageBackend string `toml:"storage_backend"`
+	ZFSRoot        string `toml:"zfs_root"`
+	StorageRoot    string `toml:"storage_root"`
+
+	// Network.
+	Bridge  string `toml:"bridge"`
+	LabCIDR string `toml:"lab_cidr"`
+
+	// VM defaults and limits.
+	DefaultMemory string `toml:"default_memory"`
+	DefaultCPUs   uint16 `toml:"default_cpus"`
+	DumpSize      string `toml:"dump_size"`
+	// MaxCPUs and MaxMemory limit one VM, and MaxRunningMemory the memory
+	// of all running VMs together. Unset means no limit.
+	MaxCPUs           uint16 `toml:"max_cpus,omitempty"`
+	MaxMemory         string `toml:"max_memory,omitempty"`
+	MaxRunningMemory  string `toml:"max_running_memory,omitempty"`
+	SSHAuthorizedKeys string `toml:"ssh_authorized_keys,omitempty"`
+
+	// What lab users may use.
 	AllowedImportRoots []string `toml:"allowed_import_roots"`
 	AllowedPassthrough []string `toml:"allowed_passthrough"`
+
+	// Kernels.
+	// GenerationsRetain is how many of a VM's newest generations are kept
+	// besides its current and last-booted ones.
+	GenerationsRetain int `toml:"generations_retain"`
+	// BuildMaxBytes limits the files of one kernel, as a size like "4G".
+	BuildMaxBytes string `toml:"build_max_bytes"`
+
+	// Crash analysis and devices.
+	KGDB  string `toml:"kgdb"`
+	Crash string `toml:"crash"`
+	Swtpm string `toml:"swtpm,omitempty"`
+
+	// Guest package access.
 	// GuestProxy is the HTTP proxy guests use for package downloads, on the
 	// bridge address: http://GATEWAY:PORT. The administrator runs it.
 	GuestProxy string `toml:"guest_proxy,omitempty"`
@@ -100,6 +127,8 @@ type Config struct {
 	// GuestProxyAptHTTP switches Debian archive sources in Linux guests from
 	// https to http so the proxy can cache them; apt still checks signatures.
 	GuestProxyAptHTTP bool `toml:"guest_proxy_apt_http"`
+
+	// arm64 emulation.
 	// AllowEmulation lets guests of another architecture run under QEMU's
 	// software emulation, which is not a security boundary.
 	AllowEmulation bool `toml:"allow_emulation"`
@@ -108,17 +137,9 @@ type Config struct {
 	ARM64QEMUBinary   string `toml:"arm64_qemu_binary,omitempty"`
 	ARM64Firmware     string `toml:"arm64_firmware,omitempty"`
 	ARM64FirmwareVars string `toml:"arm64_firmware_vars,omitempty"`
-	// GenerationsRetain is how many of a VM's newest generations are kept
-	// besides its current and last-booted ones.
-	GenerationsRetain int `toml:"generations_retain"`
-	// BuildMaxBytes limits the files of one kernel, as a size like "4G".
-	BuildMaxBytes string `toml:"build_max_bytes"`
-	DryRun        bool   `toml:"dry_run"`
-	// MaxCPUs and MaxMemory limit one VM, and MaxRunningMemory the memory
-	// of all running VMs together. Unset means no limit.
-	MaxCPUs          uint16 `toml:"max_cpus,omitempty"`
-	MaxMemory        string `toml:"max_memory,omitempty"`
-	MaxRunningMemory string `toml:"max_running_memory,omitempty"`
+
+	// Testing.
+	DryRun bool `toml:"dry_run"`
 }
 
 // normalizeEmulation fills the emulator settings left unset.
@@ -222,7 +243,20 @@ func (c Config) ProbeURL() string {
 }
 
 func Default() Config {
-	return Config{HelperRoot: "/usr/local/libexec", SocketPath: DefaultSocket, StateRoot: "/var/db/vmlab", ZFSRoot: "zroot/vmlab", Bridge: "bridge99", LabCIDR: "192.0.2.0/24", DumpSize: defaultDumpSize, DefaultMemory: "2G", DefaultCPUs: defaultGuestCPUs, SocketGroup: "vmlab", AllowedImportRoots: []string{"/usr/obj", "/var/tmp/vmlab-imports"}, AllowedPassthrough: []string{}}
+	return Config{
+		HelperRoot:         "/usr/local/libexec",
+		SocketPath:         DefaultSocket,
+		SocketGroup:        "vmlab",
+		StateRoot:          "/var/db/vmlab",
+		ZFSRoot:            "zroot/vmlab",
+		Bridge:             "bridge99",
+		LabCIDR:            "192.0.2.0/24",
+		DefaultMemory:      "2G",
+		DefaultCPUs:        defaultGuestCPUs,
+		DumpSize:           defaultDumpSize,
+		AllowedImportRoots: []string{"/usr/obj", "/var/tmp/vmlab-imports"},
+		AllowedPassthrough: []string{},
+	}
 }
 func Load(path string) (Config, error) {
 	b, e := os.ReadFile(path)

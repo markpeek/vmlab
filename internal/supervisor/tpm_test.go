@@ -92,11 +92,24 @@ func fakeTPM(t *testing.T) TPM {
 	if e = os.Mkdir(state, 0700); e != nil {
 		t.Fatal(e)
 	}
-	return TPM{Program: self, State: state, Socket: filepath.Join(dir, "s"), Log: filepath.Join(dir, "log"), PIDFile: filepath.Join(dir, "pid"), ExitedMarker: filepath.Join(dir, "exited")}
+	return TPM{
+		Program:      self,
+		State:        state,
+		Socket:       filepath.Join(dir, "s"),
+		Log:          filepath.Join(dir, "log"),
+		PIDFile:      filepath.Join(dir, "pid"),
+		ExitedMarker: filepath.Join(dir, "exited"),
+	}
 }
 
 func TestTPMArguments(t *testing.T) {
-	tpm := TPM{Program: "/usr/local/bin/swtpm", State: "/s", Socket: "/r/sock", Log: "/r/log", PIDFile: "/r/pid"}
+	tpm := TPM{
+		Program: "/usr/local/bin/swtpm",
+		State:   "/s",
+		Socket:  "/r/sock",
+		Log:     "/r/log",
+		PIDFile: "/r/pid",
+	}
 	if got := strings.Join(tpm.Arguments(), " "); got != "socket --tpm2 --tpmstate dir=/s --log file=/r/log --pid file=/r/pid --server type=unixio,path=/r/sock --flags not-need-init" {
 		t.Fatal(got)
 	}
@@ -106,11 +119,19 @@ func TestTPMArguments(t *testing.T) {
 	}
 	tpm.ExitedMarker = "/r/exited"
 	tpm.Program = "/bin/sh"
-	if _, e := Run(Options{Status: "/x/exit.json", TPM: &tpm, Command: []string{BhyveProgram}}); e == nil || !strings.Contains(e.Error(), "only runs swtpm") {
+	if _, e := Run(Options{
+		Status:  "/x/exit.json",
+		TPM:     &tpm,
+		Command: []string{BhyveProgram},
+	}); e == nil || !strings.Contains(e.Error(), "only runs swtpm") {
 		t.Fatal(e)
 	}
 	tpm.Program, tpm.Socket = "/usr/local/bin/swtpm", "/r/a,b"
-	if _, e := Run(Options{Status: "/x/exit.json", TPM: &tpm, Command: []string{BhyveProgram}}); e == nil || !strings.Contains(e.Error(), "commas") {
+	if _, e := Run(Options{
+		Status:  "/x/exit.json",
+		TPM:     &tpm,
+		Command: []string{BhyveProgram},
+	}); e == nil || !strings.Contains(e.Error(), "commas") {
 		t.Fatal(e)
 	}
 }
@@ -120,7 +141,11 @@ func TestTPMArguments(t *testing.T) {
 func TestTPMRunsAroundHypervisor(t *testing.T) {
 	tpm := fakeTPM(t)
 	status := filepath.Join(t.TempDir(), "exit.json")
-	code, e := runChild(context.Background(), Options{Status: status, TPM: &tpm, Command: []string{"/bin/sh", "-c", `test -S "$0"`, tpm.Socket}}, make(chan os.Signal))
+	code, e := runChild(context.Background(), Options{
+		Status:  status,
+		TPM:     &tpm,
+		Command: []string{"/bin/sh", "-c", `test -S "$0"`, tpm.Socket},
+	}, make(chan os.Signal))
 	if e != nil || code != 0 {
 		t.Fatal("hypervisor started before the TPM socket", code, e)
 	}
@@ -144,7 +169,11 @@ func TestTPMExitIsTheExitReason(t *testing.T) {
 	// The hypervisor sees the marker the supervisor writes, then exits as
 	// bhyve does when its TPM goes away.
 	script := `for i in $(seq 50); do [ -e "$0" ] && exit 1; sleep 0.1; done; exit 9`
-	code, e := runChild(context.Background(), Options{Status: status, TPM: &tpm, Command: []string{"/bin/sh", "-c", script, marker}}, make(chan os.Signal))
+	code, e := runChild(context.Background(), Options{
+		Status:  status,
+		TPM:     &tpm,
+		Command: []string{"/bin/sh", "-c", script, marker},
+	}, make(chan os.Signal))
 	if e != nil || code != 1 {
 		t.Fatal(code, e)
 	}
@@ -163,7 +192,11 @@ func TestTPMControlChannelShutdown(t *testing.T) {
 		t.Setenv("FAKE_SWTPM_EXIT_AFTER", "200ms")
 		t.Setenv("FAKE_SWTPM_EXIT_CODE", code)
 		status := filepath.Join(t.TempDir(), "exit.json")
-		if _, e := runChild(context.Background(), Options{Status: status, TPM: &tpm, Command: []string{"/bin/sleep", "1"}}, make(chan os.Signal)); e != nil {
+		if _, e := runChild(context.Background(), Options{
+			Status:  status,
+			TPM:     &tpm,
+			Command: []string{"/bin/sleep", "1"},
+		}, make(chan os.Signal)); e != nil {
 			t.Fatal(e)
 		}
 		var record model.ExitRecord
@@ -183,7 +216,11 @@ func TestTPMStartupFailure(t *testing.T) {
 		t.Fatal(e)
 	}
 	status := filepath.Join(t.TempDir(), "exit.json")
-	if _, e := runChild(context.Background(), Options{Status: status, TPM: &tpm, Command: []string{"/bin/true"}}, make(chan os.Signal)); e == nil {
+	if _, e := runChild(context.Background(), Options{
+		Status:  status,
+		TPM:     &tpm,
+		Command: []string{"/bin/true"},
+	}, make(chan os.Signal)); e == nil {
 		t.Fatal("ran without a TPM")
 	}
 	var record model.ExitRecord

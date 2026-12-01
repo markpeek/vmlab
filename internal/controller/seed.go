@@ -157,7 +157,13 @@ func writeModuleArchive(dest, prefix string, files []kernelFile) (err error) {
 		}
 		info, e := in.Stat()
 		if e == nil {
-			e = tw.WriteHeader(&tar.Header{Typeflag: tar.TypeReg, Name: strings.TrimPrefix(m.rel, prefix), Mode: 0644, Size: info.Size(), Format: tar.FormatPAX})
+			e = tw.WriteHeader(&tar.Header{
+				Typeflag: tar.TypeReg,
+				Name:     strings.TrimPrefix(m.rel, prefix),
+				Mode:     0644,
+				Size:     info.Size(),
+				Format:   tar.FormatPAX,
+			})
 		}
 		if e == nil {
 			_, e = io.Copy(tw, in)

@@ -183,7 +183,12 @@ func locateSector(r io.ReaderAt, size, sector int64) (Dump, error) {
 	if !bytes.Equal(lb, b) {
 		return Dump{}, fmt.Errorf("kernel dump leading and trailing headers differ")
 	}
-	return Dump{Header: h, Trailer: trailer, Data: leader + sector + int64(h.KeySize), Extent: int64(extent)}, nil
+	return Dump{
+		Header:  h,
+		Trailer: trailer,
+		Data:    leader + sector + int64(h.KeySize),
+		Extent:  int64(extent),
+	}, nil
 }
 
 func deviceSize(f *os.File) (int64, error) {

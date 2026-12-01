@@ -118,7 +118,12 @@ func TestKernelsShareStoredFiles(t *testing.T) {
 	}
 	// A kernel a VM boots can't be removed; once the VM is gone it can, and
 	// only the files no other kernel lists go.
-	if _, e = c.create(protocol.Request{Name: "uses", Template: "base", Kernel: "one", Disposable: true}); e != nil {
+	if _, e = c.create(protocol.Request{
+		Name:       "uses",
+		Template:   "base",
+		Kernel:     "one",
+		Disposable: true,
+	}); e != nil {
 		t.Fatal(e)
 	}
 	if e = c.removeKernel("one"); e == nil || !strings.Contains(e.Error(), "used by uses") {
@@ -167,12 +172,22 @@ func TestIncompleteBuildsAreRefused(t *testing.T) {
 	writeTest(t, filepath.Join(q, "bzImage"), string(bz))
 	writeTest(t, filepath.Join(q, "vmlinux"), "vmlinux")
 	writeTest(t, filepath.Join(q, "lib/modules/6.12.0/kernel/x.ko"), "ko")
-	if _, e := c.registerKernel(protocol.Request{Name: "linux", Source: q, Kind: model.KernelKindBundle, GuestOS: model.Linux}); e == nil || !strings.Contains(e.Error(), "bzImage is release 6.1.0-old") {
+	if _, e := c.registerKernel(protocol.Request{
+		Name:    "linux",
+		Source:  q,
+		Kind:    model.KernelKindBundle,
+		GuestOS: model.Linux,
+	}); e == nil || !strings.Contains(e.Error(), "bzImage is release 6.1.0-old") {
 		t.Fatal(e)
 	}
 	copy(bz[0x300:], "6.12.0 (builder@host) #1\x00")
 	writeTest(t, filepath.Join(q, "bzImage"), string(bz))
-	if k, e := c.registerKernel(protocol.Request{Name: "linux", Source: q, Kind: model.KernelKindBundle, GuestOS: model.Linux}); e != nil || k.Release != "6.12.0" {
+	if k, e := c.registerKernel(protocol.Request{
+		Name:    "linux",
+		Source:  q,
+		Kind:    model.KernelKindBundle,
+		GuestOS: model.Linux,
+	}); e != nil || k.Release != "6.12.0" {
 		t.Fatal(k.Release, e)
 	}
 }
@@ -183,7 +198,12 @@ func TestBuildGenerations(t *testing.T) {
 	c.Config.GenerationsRetain = 2
 	tree := filepath.Join(dir, "obj")
 	writeKernelTree(t, tree, "1", "if_a.ko")
-	v, e := c.create(protocol.Request{Name: "dev", Template: "base", Build: tree, Disposable: true})
+	v, e := c.create(protocol.Request{
+		Name:       "dev",
+		Template:   "base",
+		Build:      tree,
+		Disposable: true,
+	})
 	if e != nil || v.Build == nil || v.Generation != 1 || v.Kernel != "" {
 		t.Fatalf("%+v %v", v, e)
 	}
@@ -239,7 +259,11 @@ func TestBuildGenerations(t *testing.T) {
 		t.Fatal(e)
 	}
 	// Pinning keeps a generation's files under a name.
-	pinned, e := c.pinGeneration(protocol.Request{Name: "dev", Generation: &two, Kernel: "dev-good"})
+	pinned, e := c.pinGeneration(protocol.Request{
+		Name:       "dev",
+		Kernel:     "dev-good",
+		Generation: &two,
+	})
 	if e != nil || pinned.Name != "dev-good" || pinned.VM != "" {
 		t.Fatalf("%+v %v", pinned, e)
 	}
@@ -296,7 +320,15 @@ func TestSetKernelChecksTheGuest(t *testing.T) {
 	if e != nil || v.Kernel != "debug" || v.Build != nil {
 		t.Fatal("a refused change was kept", v, e)
 	}
-	for _, r := range []protocol.Request{{Name: "case"}, {Name: "case", Kernel: "debug", Build: dir}, {Name: "case", Kernel: "debug", ModuleDirs: []string{dir}}} {
+	for _, r := range []protocol.Request{{Name: "case"}, {
+		Name:   "case",
+		Kernel: "debug",
+		Build:  dir,
+	}, {
+		Name:       "case",
+		ModuleDirs: []string{dir},
+		Kernel:     "debug",
+	}} {
 		if _, e := c.setKernel(r); e == nil {
 			t.Fatal("accepted", r)
 		}
@@ -315,7 +347,13 @@ func TestOutOfTreeModules(t *testing.T) {
 	if e := os.Remove(filepath.Join(mods, "kernel.debug")); e != nil {
 		t.Fatal(e)
 	}
-	v, e := c.create(protocol.Request{Name: "dev", Template: "base", Build: tree, ModuleDirs: []string{mods}, Disposable: true})
+	v, e := c.create(protocol.Request{
+		Name:       "dev",
+		ModuleDirs: []string{mods},
+		Template:   "base",
+		Build:      tree,
+		Disposable: true,
+	})
 	if e != nil {
 		t.Fatal(e)
 	}
@@ -390,10 +428,18 @@ func TestOutOfTreeModules(t *testing.T) {
 	}
 	// A module also in the kernel's tree, or in two directories, is refused.
 	writeKernelTree(t, filepath.Join(dir, "clash"), "1", "if_a.ko")
-	if _, e = c.registerKernel(protocol.Request{Name: "clash", Source: tree, ModuleDirs: []string{filepath.Join(dir, "clash")}}); e == nil || !strings.Contains(e.Error(), "also in the kernel's tree") {
+	if _, e = c.registerKernel(protocol.Request{
+		Name:       "clash",
+		Source:     tree,
+		ModuleDirs: []string{filepath.Join(dir, "clash")},
+	}); e == nil || !strings.Contains(e.Error(), "also in the kernel's tree") {
 		t.Fatal(e)
 	}
-	if _, e = c.registerKernel(protocol.Request{Name: "twice", Source: tree, ModuleDirs: []string{mods, mods}}); e == nil || !strings.Contains(e.Error(), "is in both") {
+	if _, e = c.registerKernel(protocol.Request{
+		Name:       "twice",
+		Source:     tree,
+		ModuleDirs: []string{mods, mods},
+	}); e == nil || !strings.Contains(e.Error(), "is in both") {
 		t.Fatal(e)
 	}
 }
@@ -403,7 +449,12 @@ func TestLinuxOutOfTreeModules(t *testing.T) {
 	seedLinux(t, c, dir)
 	mods := filepath.Join(dir, "linux-extra")
 	writeTest(t, filepath.Join(mods, "probe.ko"), "probe")
-	k, e := c.registerKernel(protocol.Request{Name: "with-extra", Source: filepath.Join(dir, "linux-build"), GuestOS: model.Linux, ModuleDirs: []string{mods}})
+	k, e := c.registerKernel(protocol.Request{
+		Name:       "with-extra",
+		Source:     filepath.Join(dir, "linux-build"),
+		ModuleDirs: []string{mods},
+		GuestOS:    model.Linux,
+	})
 	if e != nil {
 		t.Fatal(e)
 	}
@@ -444,7 +495,15 @@ func TestMigrationFromSymbolSets(t *testing.T) {
 	dir, r, c := testController(t)
 	// The layout of releases with symbol sets.
 	state := c.Config.StateRoot
-	files := []model.KernelFile{{Path: "kernel", SHA256: hashOf("old kernel"), Bytes: 10}, {Path: "kernel.debug", SHA256: hashOf("old debug"), Bytes: 9}}
+	files := []model.KernelFile{{
+		Path:   "kernel",
+		SHA256: hashOf("old kernel"),
+		Bytes:  10,
+	}, {
+		Path:   "kernel.debug",
+		SHA256: hashOf("old debug"),
+		Bytes:  9,
+	}}
 	manifest, e := manifestHash(files)
 	if e != nil {
 		t.Fatal(e)
@@ -496,7 +555,11 @@ func TestMigrationFromSymbolSets(t *testing.T) {
 func TestMigrationStopsOnDamagedSymbolSet(t *testing.T) {
 	_, r, c := testController(t)
 	state := c.Config.StateRoot
-	files := []model.KernelFile{{Path: "kernel", SHA256: hashOf("kernel"), Bytes: 6}}
+	files := []model.KernelFile{{
+		Path:   "kernel",
+		SHA256: hashOf("kernel"),
+		Bytes:  6,
+	}}
 	manifest, _ := manifestHash(files)
 	writeJSON(t, filepath.Join(state, "symbols/bad.json"), map[string]any{"schema_version": 2, "name": "bad", "files": files, "manifest_sha256": manifest})
 	writeTest(t, filepath.Join(state, "symbol-files/bad/kernel"), "changed")
@@ -517,7 +580,13 @@ func TestKernelOperationsThroughHandle(t *testing.T) {
 		r.Version = protocol.Version
 		return c.Handle(context.Background(), r)
 	}
-	if r := call(protocol.Request{Operation: protocol.VMCreate, Name: "dev", Template: "base", Build: tree, Disposable: true}); !r.OK {
+	if r := call(protocol.Request{
+		Operation:  protocol.VMCreate,
+		Name:       "dev",
+		Template:   "base",
+		Build:      tree,
+		Disposable: true,
+	}); !r.OK {
 		t.Fatal(r.Message)
 	}
 	if r := call(protocol.Request{Operation: protocol.VMBuild, Name: "dev"}); !r.OK || !strings.Contains(r.Message, "unchanged") {
@@ -530,7 +599,11 @@ func TestKernelOperationsThroughHandle(t *testing.T) {
 	if r := call(protocol.Request{Operation: protocol.VMGenerations, Name: "dev"}); !r.OK || !strings.Contains(string(r.Data), `"generation":2`) {
 		t.Fatal(r)
 	}
-	if r := call(protocol.Request{Operation: protocol.VMCreate, Name: "neither", Template: "base"}); r.OK || !strings.Contains(r.Message, "--kernel NAME or --build DIR") {
+	if r := call(protocol.Request{
+		Operation: protocol.VMCreate,
+		Name:      "neither",
+		Template:  "base",
+	}); r.OK || !strings.Contains(r.Message, "--kernel NAME or --build DIR") {
 		t.Fatal(r)
 	}
 	if r := call(protocol.Request{Operation: protocol.KernelList}); !r.OK || !strings.Contains(string(r.Data), `"name":"debug"`) {

@@ -633,5 +633,9 @@ func (c *Controller) linuxModulesCheck() protocol.DoctorCheck {
 	} else if t.depmod == "" {
 		detail += "; kernels without modules.dep are left to the seed (no depmod)"
 	}
-	return protocol.DoctorCheck{Name: "linux-modules", OK: true, Detail: detail}
+	return protocol.DoctorCheck{
+		Name:   "linux-modules",
+		OK:     true,
+		Detail: detail,
+	}
 }

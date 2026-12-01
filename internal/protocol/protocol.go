@@ -14,52 +14,59 @@ const Version = 3
 const MaxRequest = 1024 * 1024
 
 type Request struct {
-	Version     int       `json:"version"`
-	Operation   Operation `json:"operation"`
-	Name        string    `json:"name,omitempty"`
-	Source      string    `json:"source,omitempty"`
-	Size        *string   `json:"size,omitempty"`
-	Kind        string    `json:"kind,omitempty"`
-	Template    string    `json:"template,omitempty"`
-	Kernel      string    `json:"kernel,omitempty"`
-	Build       string    `json:"build,omitempty"`
-	ModuleDirs  []string  `json:"module_dirs,omitempty"`
-	Generation  *uint32   `json:"generation,omitempty"`
-	Memory      *string   `json:"memory,omitempty"`
-	CPUs        *uint16   `json:"cpus,omitempty"`
-	Passthrough []string  `json:"passthrough,omitempty"`
-	Share9P     bool      `json:"share_9p,omitempty"`
-	GDBPort     *uint16   `json:"gdb_port,omitempty"`
-	Disposable  bool      `json:"disposable,omitempty"`
-	Confirm     bool      `json:"confirm,omitempty"`
-	Force       bool      `json:"force,omitempty"`
-	Lines       uint64    `json:"lines,omitempty"`
-	Modules     []string  `json:"modules,omitempty"`
+	Version   int       `json:"version"`
+	Operation Operation `json:"operation"`
+	Name      string    `json:"name,omitempty"`
+
+	// Inputs: an image or kernel tree to import or register, or a VM's
+	// build tree.
+	Source     string   `json:"source,omitempty"`
+	Kind       string   `json:"kind,omitempty"`
+	ModuleDirs []string `json:"module_dirs,omitempty"`
+	Size       *string  `json:"size,omitempty"`
 	// GuestOS selects the guest operating system of a template or kernel.
 	GuestOS string `json:"guest_os,omitempty"`
+	// Arch is an imported template's architecture; empty means amd64.
+	Arch string `json:"arch,omitempty"`
 	// RootDevice is the Linux root= argument recorded with a template.
 	RootDevice string `json:"root_device,omitempty"`
-	// KernelArgs are extra Linux kernel arguments for direct kernel boot.
-	KernelArgs string `json:"kernel_args,omitempty"`
+
+	// VM settings, for vm create, run start, vm set and vm set-kernel.
+	Template   string  `json:"template,omitempty"`
+	Kernel     string  `json:"kernel,omitempty"`
+	Build      string  `json:"build,omitempty"`
+	Generation *uint32 `json:"generation,omitempty"`
+	CPUs       *uint16 `json:"cpus,omitempty"`
+	Memory     *string `json:"memory,omitempty"`
+	Disposable bool    `json:"disposable,omitempty"`
 	// DumpMethod selects how a guest crash is captured.
 	DumpMethod string `json:"dump_method,omitempty"`
+	// KernelArgs are extra Linux kernel arguments for direct kernel boot.
+	KernelArgs string `json:"kernel_args,omitempty"`
 	// GuestDebug also installs the kernel's .debug files in a FreeBSD
 	// guest's /boot/kernel, for debugging inside the guest.
 	GuestDebug bool `json:"guest_debug,omitempty"`
 	// TPM selects a VM's TPM at creation ("swtpm" or "none"; empty takes
 	// the template's) or a template's default at import.
-	TPM string `json:"tpm,omitempty"`
-	// Repair lets vm_start run a full fsck on a guest root file system that
-	// the automatic one can't fix.
-	Repair bool `json:"repair,omitempty"`
-	// Arch is an imported template's architecture; empty means amd64.
-	Arch string `json:"arch,omitempty"`
+	TPM         string   `json:"tpm,omitempty"`
+	Passthrough []string `json:"passthrough,omitempty"`
+	Share9P     bool     `json:"share_9p,omitempty"`
+	GDBPort     *uint16  `json:"gdb_port,omitempty"`
 	// PublicKey is the creating user's SSH public key line, added to the
 	// guest's authorized_keys beside ssh_authorized_keys. The client reads
 	// it; the daemon only validates the line.
 	PublicKey string `json:"public_key,omitempty"`
 	// NoSSHKey creates a VM even when no SSH key would reach the guest.
 	NoSSHKey bool `json:"no_ssh_key,omitempty"`
+
+	// Options of other operations.
+	Confirm bool `json:"confirm,omitempty"`
+	Force   bool `json:"force,omitempty"`
+	// Repair lets vm_start run a full fsck on a guest root file system that
+	// the automatic one can't fix.
+	Repair  bool     `json:"repair,omitempty"`
+	Lines   uint64   `json:"lines,omitempty"`
+	Modules []string `json:"modules,omitempty"`
 }
 
 // Operation names a request. Each is a constant below; the JSON value is
@@ -174,7 +181,11 @@ type Response struct {
 }
 
 func Status(ok bool, message string, data any) Response {
-	r := Response{Version: Version, OK: ok, Message: message}
+	r := Response{
+		Version: Version,
+		OK:      ok,
+		Message: message,
+	}
 	if data != nil {
 		b, e := json.Marshal(data)
 		if e != nil {

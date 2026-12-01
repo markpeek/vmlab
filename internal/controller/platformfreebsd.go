@@ -57,7 +57,11 @@ func (c *Controller) kernelChecks(names ...string) []protocol.DoctorCheck {
 	checks := []protocol.DoctorCheck{}
 	for _, name := range names {
 		ok := kernelRegistered(modules, kernelModules[name])
-		checks = append(checks, protocol.DoctorCheck{Name: "kernel:" + name, OK: ok, Detail: map[bool]string{true: "available (built-in or loaded)", false: "not available"}[ok]})
+		checks = append(checks, protocol.DoctorCheck{
+			Name:   "kernel:" + name,
+			OK:     ok,
+			Detail: map[bool]string{true: "available (built-in or loaded)", false: "not available"}[ok],
+		})
 	}
 	return checks
 }

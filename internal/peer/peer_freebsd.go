@@ -23,5 +23,9 @@ func credentials(fd int) (Identity, error) {
 	if n < 0 || n > len(x.Groups) {
 		return Identity{}, fmt.Errorf("invalid xucred group count %d", n)
 	}
-	return Identity{UID: x.Uid, GIDs: append([]uint32{}, x.Groups[:n]...), Partial: n == len(x.Groups)}, nil
+	return Identity{
+		UID:     x.Uid,
+		GIDs:    append([]uint32{}, x.Groups[:n]...),
+		Partial: n == len(x.Groups),
+	}, nil
 }

@@ -23,15 +23,22 @@ func main() {
 		return
 	}
 	var device, serial, socket, logPath string
-	cmd := &cobra.Command{Use: "vmlab-console", Version: "0.1.0", SilenceUsage: true, SilenceErrors: true, Args: cobra.NoArgs, RunE: func(cmd *cobra.Command, _ []string) error {
-		if (device == "") == (serial == "") {
-			return fmt.Errorf("exactly one of --device or --serial-socket is required")
-		}
-		if serial != "" {
-			return console.RunSerialSocket(cmd.Context(), serial, socket, logPath)
-		}
-		return console.Run(cmd.Context(), device, socket, logPath)
-	}}
+	cmd := &cobra.Command{
+		Use:           "vmlab-console",
+		Version:       "0.1.0",
+		SilenceUsage:  true,
+		SilenceErrors: true,
+		Args:          cobra.NoArgs,
+		RunE: func(cmd *cobra.Command, _ []string) error {
+			if (device == "") == (serial == "") {
+				return fmt.Errorf("exactly one of --device or --serial-socket is required")
+			}
+			if serial != "" {
+				return console.RunSerialSocket(cmd.Context(), serial, socket, logPath)
+			}
+			return console.Run(cmd.Context(), device, socket, logPath)
+		},
+	}
 	cmd.SetArgs(args)
 	cmd.Flags().StringVar(&device, "device", "", "nmdm B device (bhyve)")
 	cmd.Flags().StringVar(&serial, "serial-socket", "", "Socket the QEMU serial port connects to")

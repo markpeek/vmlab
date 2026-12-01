@@ -345,7 +345,11 @@ func (c *Controller) startWith(name string, repair bool, generation *uint32) (v 
 	v.ExitStatus = nil
 	v.ExitReason = ""
 	v.GuestState = ""
-	v.Booted = &model.Boot{Kernel: kernel.Name, Manifest: kernel.ManifestSHA256, Release: kernel.Release}
+	v.Booted = &model.Boot{
+		Kernel:   kernel.Name,
+		Manifest: kernel.ManifestSHA256,
+		Release:  kernel.Release,
+	}
 	if e = c.save(v); e != nil {
 		return v, e
 	}

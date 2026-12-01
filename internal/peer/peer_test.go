@@ -131,7 +131,11 @@ func TestAllowPermits(t *testing.T) {
 		{"group member", bob, true},
 		{"numeric group", dave, true},
 		{"not listed", carol, false},
-		{"group from the database when the list is partial", Identity{UID: 1003, GIDs: []uint32{1003}, Partial: true}, true},
+		{"group from the database when the list is partial", Identity{
+			UID:     1003,
+			GIDs:    []uint32{1003},
+			Partial: true,
+		}, true},
 	} {
 		if got := a.Permits(c.id); got != c.want {
 			t.Errorf("%s: got %v, want %v", c.name, got, c.want)

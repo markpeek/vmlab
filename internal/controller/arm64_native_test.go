@@ -75,13 +75,22 @@ func TestNativeEmulatedARM64(t *testing.T) {
 	if e = c.initFileStorage(); e != nil {
 		t.Fatal(e)
 	}
-	if _, e = c.importTemplate(protocol.Request{Name: "arm", Source: image, Arch: model.ARM64}); e != nil {
+	if _, e = c.importTemplate(protocol.Request{
+		Name:   "arm",
+		Source: image,
+		Arch:   model.ARM64,
+	}); e != nil {
 		t.Fatal(e)
 	}
 	if _, e = registerKernel(c, t, dir, "arm-debug", machineARM64, machineARM64); e != nil {
 		t.Fatal(e)
 	}
-	v, e := c.create(protocol.Request{Name: "arm", Template: "arm", Kernel: "arm-debug", Disposable: true})
+	v, e := c.create(protocol.Request{
+		Name:       "arm",
+		Template:   "arm",
+		Kernel:     "arm-debug",
+		Disposable: true,
+	})
 	if e != nil {
 		t.Fatal(e)
 	}

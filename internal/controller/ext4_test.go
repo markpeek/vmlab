@@ -152,7 +152,13 @@ func ext4Fixture(t *testing.T) (*Controller, model.VM, string) {
 	attachLinuxRoot = func(_ *Controller, _ model.VM, p ext4Plan, fn func(string) error) error {
 		return fn(fmt.Sprintf("%s?offset=%d", disk, p.offset))
 	}
-	v := model.VM{Name: "lin", GuestOSName: model.Linux, HypervisorName: config.QEMU, Disk: disk, RootDevice: "/dev/vda1"}
+	v := model.VM{
+		Name:           "lin",
+		GuestOSName:    model.Linux,
+		HypervisorName: config.QEMU,
+		RootDevice:     "/dev/vda1",
+		Disk:           disk,
+	}
 	return c, v, image
 }
 
@@ -363,7 +369,11 @@ func TestInstallLinuxModulesWithoutDepmod(t *testing.T) {
 	}
 	// The kernel's index can't list an out-of-tree module, so the marker is
 	// left out and the seed script reinstalls and indexes the tree at boot.
-	files = append(files, kernelFile{rel: "lib/modules/" + r + "/extra/mine.ko", abs: files[1].abs, role: model.RoleExtra})
+	files = append(files, kernelFile{
+		rel:  "lib/modules/" + r + "/extra/mine.ko",
+		abs:  files[1].abs,
+		role: model.RoleExtra,
+	})
 	k.ManifestSHA256 = strings.Repeat("ef", 32)
 	if text, e := c.writeLinuxModules(v, k, files, false); e != nil || !strings.Contains(text, "indexes its out-of-tree modules at boot") {
 		t.Fatal(text, e)

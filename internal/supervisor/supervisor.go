@@ -396,7 +396,13 @@ func runOnce(ctx context.Context, o Options, signals <-chan os.Signal) (int, *ex
 // status explains it.
 func recordFailure(o Options, code, reboots int, cause error) error {
 	n := int32(code)
-	record := model.ExitRecord{Record: model.NewRecord(), StoppedAt: uint64(time.Now().Unix()), ExitStatus: &n, Reason: model.ExitError, Reboots: reboots}
+	record := model.ExitRecord{
+		Record:     model.NewRecord(),
+		ExitStatus: &n,
+		StoppedAt:  uint64(time.Now().Unix()),
+		Reason:     model.ExitError,
+		Reboots:    reboots,
+	}
 	switch {
 	case errors.Is(cause, errTPM):
 		record.Reason = model.ExitTPM

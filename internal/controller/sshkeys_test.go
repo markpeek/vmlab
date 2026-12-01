@@ -16,7 +16,12 @@ import (
 func TestUserKeysReachGuests(t *testing.T) {
 	dir, _, c := testController(t)
 	seed(t, c, dir)
-	v, e := c.create(protocol.Request{Name: "mine", Template: "base", Kernel: "debug", PublicKey: "  " + userPublicKey + "\n"})
+	v, e := c.create(protocol.Request{
+		Name:      "mine",
+		Template:  "base",
+		Kernel:    "debug",
+		PublicKey: "  " + userPublicKey + "\n",
+	})
 	if e != nil || v.PublicKey != userPublicKey {
 		t.Fatal(v.PublicKey, e)
 	}
@@ -148,12 +153,21 @@ func TestRemovedKeysAreRevoked(t *testing.T) {
 		t.Fatal(e)
 	}
 	hostKeys := c.Config.SSHAuthorizedKeys
-	managed, e := c.create(protocol.Request{Name: "managed", Template: "base", Kernel: "debug"})
+	managed, e := c.create(protocol.Request{
+		Name:     "managed",
+		Template: "base",
+		Kernel:   "debug",
+	})
 	if e != nil {
 		t.Fatal(e)
 	}
 	c.Config.SSHAuthorizedKeys = ""
-	unmanaged, e := c.create(protocol.Request{Name: "unmanaged", Template: "base", Kernel: "debug", NoSSHKey: true})
+	unmanaged, e := c.create(protocol.Request{
+		Name:     "unmanaged",
+		Template: "base",
+		Kernel:   "debug",
+		NoSSHKey: true,
+	})
 	if e != nil || !unmanaged.NoSSHKey {
 		t.Fatal(unmanaged.NoSSHKey, e)
 	}

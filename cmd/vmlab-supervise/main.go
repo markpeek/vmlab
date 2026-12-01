@@ -40,7 +40,13 @@ func main() {
 		_, _ = fmt.Fprintln(os.Stderr, "--status is required")
 		os.Exit(125)
 	}
-	o := supervisor.Options{Status: *status, QMPEvents: *events, Reboots: *reboots, RebootDisk: *rebootDisk, Command: flags.Args()}
+	o := supervisor.Options{
+		Status:     *status,
+		QMPEvents:  *events,
+		Reboots:    *reboots,
+		RebootDisk: *rebootDisk,
+		Command:    flags.Args(),
+	}
 	if tpm.Program != "" {
 		o.TPM = &tpm
 	}

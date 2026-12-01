@@ -84,7 +84,11 @@ type guest struct {
 var kernelArgsRE = regexp.MustCompile(`^[A-Za-z0-9_.,:=/+@-]+( [A-Za-z0-9_.,:=/+@-]+)*$`)
 
 func (c *Controller) guestSettings(r protocol.Request, t model.Template, s model.Kernel) (guest, error) {
-	g := guest{os: t.GuestOS(), arch: t.Arch(), provisioning: defaultProvisioning(c.platform.name(), t.GuestOS())}
+	g := guest{
+		os:           t.GuestOS(),
+		arch:         t.Arch(),
+		provisioning: defaultProvisioning(c.platform.name(), t.GuestOS()),
+	}
 	var e error
 	if g.hypervisor, g.emulated, e = c.selectEngine(g.arch); e != nil {
 		return g, e

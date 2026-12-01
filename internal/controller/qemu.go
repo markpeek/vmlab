@@ -42,7 +42,12 @@ func (h *qemuEngine) program(v model.VM) string {
 // a guest can reach small where emulation is the only barrier, and QEMU
 // reports statistics only for KVM.
 func (h *qemuEngine) features(v model.VM) features {
-	return features{share9P: !v.Emulated, passthrough: !v.Emulated, tpm: !v.Emulated, stats: !v.Emulated}
+	return features{
+		share9P:     !v.Emulated,
+		passthrough: !v.Emulated,
+		tpm:         !v.Emulated,
+		stats:       !v.Emulated,
+	}
 }
 
 // machine is how QEMU runs a VM: its program, UEFI firmware, and machine,
@@ -86,11 +91,19 @@ func (h *qemuEngine) doctor() []protocol.DoctorCheck {
 	c := h.c
 	checks := binaryChecks(c.Config.QEMUBinary)
 	if runtime.GOOS != "linux" {
-		checks = append(checks, protocol.DoctorCheck{Name: "host-os", OK: false, Detail: "qemu with KVM requires a Linux host; this is " + runtime.GOOS})
+		checks = append(checks, protocol.DoctorCheck{
+			Name:   "host-os",
+			OK:     false,
+			Detail: "qemu with KVM requires a Linux host; this is " + runtime.GOOS,
+		})
 	}
 	checks = append(checks, deviceChecks("/dev/kvm")...)
 	checks = append(checks, h.versionCheck("qemu-version", c.Config.QEMUBinary))
-	return append(checks, protocol.DoctorCheck{Name: "firmware-vars", OK: regularFile(c.Config.FirmwareVars), Detail: c.Config.FirmwareVars})
+	return append(checks, protocol.DoctorCheck{
+		Name:   "firmware-vars",
+		OK:     regularFile(c.Config.FirmwareVars),
+		Detail: c.Config.FirmwareVars,
+	})
 }
 
 func (h *qemuEngine) versionCheck(name, program string) protocol.DoctorCheck {
@@ -102,7 +115,11 @@ func (h *qemuEngine) versionCheck(name, program string) protocol.DoctorCheck {
 	} else if !ok {
 		detail = fmt.Sprintf("%s; require %d.%d or later", version, minQEMU[0], minQEMU[1])
 	}
-	return protocol.DoctorCheck{Name: name, OK: e == nil && ok, Detail: detail}
+	return protocol.DoctorCheck{
+		Name:   name,
+		OK:     e == nil && ok,
+		Detail: detail,
+	}
 }
 
 // emulationDoctor checks what emulated guests need.
@@ -110,9 +127,18 @@ func (h *qemuEngine) emulationDoctor() []protocol.DoctorCheck {
 	c := h.c.Config
 	checks := append(binaryChecks(c.ARM64QEMUBinary), h.versionCheck("emulation:arm64", c.ARM64QEMUBinary))
 	for name, p := range map[string]string{"emulation:arm64-firmware": c.ARM64Firmware, "emulation:arm64-firmware-vars": c.ARM64FirmwareVars} {
-		checks = append(checks, protocol.DoctorCheck{Name: name, OK: regularFile(p), Detail: p})
+		checks = append(checks, protocol.DoctorCheck{
+			Name:   name,
+			OK:     regularFile(p),
+			Detail: p,
+		})
 	}
-	return append(checks, protocol.DoctorCheck{Name: "emulation:isolation", OK: true, Warn: true, Detail: "allow_emulation is set: QEMU does not treat emulation as a security boundary; run only trusted kernels in emulated VMs"})
+	return append(checks, protocol.DoctorCheck{
+		Name:   "emulation:isolation",
+		OK:     true,
+		Detail: "allow_emulation is set: QEMU does not treat emulation as a security boundary; run only trusted kernels in emulated VMs",
+		Warn:   true,
+	})
 }
 
 func qemuVersion(out string) (string, bool) {
@@ -127,7 +153,12 @@ func qemuVersion(out string) (string, bool) {
 }
 
 func (h *qemuEngine) capabilities() protocol.Capabilities {
-	return protocol.Capabilities{Hypervisor: config.QEMU, GuestOS: []string{model.FreeBSD, model.Linux}, DumpMethods: []string{model.DumpDisk, model.DumpGuestMemory, model.DumpKdump}, GDBStub: true}
+	return protocol.Capabilities{
+		Hypervisor:  config.QEMU,
+		GuestOS:     []string{model.FreeBSD, model.Linux},
+		DumpMethods: []string{model.DumpDisk, model.DumpGuestMemory, model.DumpKdump},
+		GDBStub:     true,
+	}
 }
 
 // qemuValue escapes a QEMU option value: a comma is written as two commas.
@@ -326,11 +357,19 @@ func qemuStats(name string, raw json.RawMessage, now time.Time) (stats.VMStats, 
 	}
 	sample := stats.SampleTime{Seconds: now.Unix(), Microseconds: int64(now.Nanosecond() / 1000)}
 	for i, r := range result {
-		v := stats.VCPUStats{ID: uint16(i), SampledAt: sample, Counters: []stats.Counter{}}
+		v := stats.VCPUStats{
+			ID:        uint16(i),
+			SampledAt: sample,
+			Counters:  []stats.Counter{},
+		}
 		for j, s := range r.Stats {
 			var n uint64
 			if json.Unmarshal(s.Value, &n) == nil {
-				v.Counters = append(v.Counters, stats.Counter{Index: uint64(j), Description: r.Provider + ":" + s.Name, Value: n})
+				v.Counters = append(v.Counters, stats.Counter{
+					Index:       uint64(j),
+					Description: r.Provider + ":" + s.Name,
+					Value:       n,
+				})
 			}
 		}
 		out.VCPUs = append(out.VCPUs, v)

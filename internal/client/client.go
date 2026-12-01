@@ -63,7 +63,13 @@ func RPC(ctx context.Context, socket string, r protocol.Request) (protocol.Respo
 func Command() *cobra.Command {
 	var socket string
 	var jsonOutput bool
-	root := &cobra.Command{Use: "vmlab", Short: "Disposable kernel-debugging VM labs", Version: "0.1.0", SilenceUsage: true, SilenceErrors: true}
+	root := &cobra.Command{
+		Use:           "vmlab",
+		Short:         "Disposable kernel-debugging VM labs",
+		Version:       "0.1.0",
+		SilenceUsage:  true,
+		SilenceErrors: true,
+	}
 	root.PersistentFlags().StringVar(&socket, "socket", config.DefaultSocket, "Controller socket")
 	root.PersistentFlags().BoolVar(&jsonOutput, "json", false, "Print complete JSON response")
 	groups := map[string]*cobra.Command{}
@@ -263,7 +269,11 @@ func Command() *cobra.Command {
 			if v == "console" {
 				op = protocol.VMConsole
 			}
-			response, e := RPC(cmd.Context(), socket, protocol.Request{Version: protocol.Version, Operation: op, Name: args[0]})
+			response, e := RPC(cmd.Context(), socket, protocol.Request{
+				Version:   protocol.Version,
+				Operation: op,
+				Name:      args[0],
+			})
 			if e != nil {
 				return e
 			}
@@ -346,7 +356,11 @@ func waitCommand(socket *string, jsonOutput *bool) *cobra.Command {
 	var connectTimeout uint16
 	var ssh bool
 	var timeout uint32
-	cmd := &cobra.Command{Use: "wait NAME", Short: "Wait until a VM runs and, with --ssh, its guest accepts commands", Args: cobra.ExactArgs(1)}
+	cmd := &cobra.Command{
+		Use:   "wait NAME",
+		Short: "Wait until a VM runs and, with --ssh, its guest accepts commands",
+		Args:  cobra.ExactArgs(1),
+	}
 	remoteFlags(cmd, &remote, &connectTimeout)
 	cmd.Flags().BoolVar(&ssh, "ssh", false, "Also wait until the guest runs a command over SSH, on the booted kernel's release if it records one")
 	cmd.Flags().Uint32Var(&timeout, "timeout", 300, "Seconds to wait")

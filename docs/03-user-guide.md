@@ -325,10 +325,30 @@ If the client reports `Permission denied`, confirm:
 
 ### FreeBSD templates
 
-On a FreeBSD host, any amd64 UEFI GPT/UFS image works: the controller edits
-its root directly before each start. On a Linux host, the image must contain
-the `vmlab` rc.d hook from `/usr/local/share/vmlab/guest/freebsd` (see its
-README); the hook applies the seed disk and installs a delivered kernel.
+vmlab prepares a FreeBSD guest in one of two ways before each start:
+
+- **Mount**, on a FreeBSD host: the controller mounts the template's UFS
+  root and writes the configuration and kernel into it. Any amd64 UEFI
+  GPT/UFS image works.
+- **Seed**: the controller attaches two small FAT disks, one with the
+  configuration and one with the kernel, and the `vmlab` rc.d hook in the
+  guest applies them at boot. When the kernel changed, the hook installs it
+  and the guest reboots once. The image must contain the hook from
+  `/usr/local/share/vmlab/guest/freebsd` (see its README). The host never
+  mounts the guest's root, and on ZFS storage its disk has `volmode=dev`,
+  so the host doesn't even read its partition table.
+
+`template import` reads the image's partition table and records its root
+file system (`template list` shows it under ROOT). Seed is used for
+ZFS-root templates, which the host can't mount, and for every FreeBSD
+guest on a Linux host; mount for UFS templates on a FreeBSD host.
+`vm create --provisioning seed` chooses seed for a UFS template too.
+Templates imported before vmlab recorded the root file system show `-` and
+use mount; import a ZFS image again to use it.
+
+A ZFS-root VM's kernel must have ZFS: `zfs.ko` among its files, or
+`options ZFS` built in. `vm create` refuses a kernel with neither, since
+the guest couldn't mount its root.
 
 
 Place a raw image below an allowed import root. For example:
@@ -367,8 +387,8 @@ GPT/UFS image with makefs and mkimg, without root. Its images have what vmlab
 needs: a `freebsd-ufs` root labeled `rootfs`, an ESP, and a serial console.
 
 Make an overlay once. It adds the `vmlab` hook, which seed provisioning needs
-on a Linux host and which does nothing on bhyve, and leaves crash dumps to
-vmlab:
+on a Linux host and for a ZFS root on any host (a UFS root on bhyve doesn't
+use it), and leaves crash dumps to vmlab:
 
 ```text
 mkdir -p ~/vmlab-overlay/etc/rc.d ~/vmlab-overlay/etc/rc.conf.d
@@ -415,7 +435,27 @@ Other ways to build an image also work:
 
 Install the hook and turn off `savecore` in either kind, as in
 `/usr/local/share/vmlab/guest/freebsd/README.md`. vmlab only needs a GPT disk
-with a UFS root that boots on the hypervisor.
+that boots on the hypervisor, with a UFS root or, with the hook, a ZFS root.
+
+**A ZFS root.** Add `--freebsd-vm-image/filesystem=zfs` to the bricoler
+command (with `--skip` to reuse an earlier build). Its pool is named
+`zroot`. The overlay above provides the hook, which ZFS roots need on every
+host:
+
+```text
+bricoler --workdir ~/bricoler-work freebsd-vm-image --skip \
+    --freebsd-src-git-checkout/url=/usr/src \
+    --freebsd-vm-image/overlay=$HOME/vmlab-overlay \
+    --freebsd-vm-image/filesystem=zfs
+install -m 0640 ~/bricoler-work/freebsd-vm-image/image.amd64.amd64.img \
+    /var/tmp/vmlab-imports/src-amd64-zfs.raw
+vmlab template import src-amd64-zfs /var/tmp/vmlab-imports/src-amd64-zfs.raw
+```
+
+A seed-provisioned FreeBSD guest's disks are: `vtbd0` root, `vtbd1` dump,
+`vtbd2` seed, `vtbd3` payload, then any data disks. If `vm wait --ssh` times
+out and the serial log has no `vmlab: seed applied` line, the template
+probably lacks the hook; `vm wait` says so.
 
 ### Linux templates
 
@@ -574,6 +614,7 @@ vmlab --json vm stats test-1
 | `--guest-debug` | Also install the `.debug` files in the guest | FreeBSD only; see below. |
 | `--tpm swtpm` or `none` | TPM 2.0 for the guest | Defaults to the template's choice (section 12.1). |
 | `--disk SIZE` | Blank data disk, such as `50G` | Repeatable; see "Data disks" below. |
+| `--provisioning mount` or `seed` | How a FreeBSD guest is prepared | Defaults to seed for ZFS-root templates and on Linux hosts, else mount (section 6). |
 
 `vm set NAME --cpus N --memory SIZE` changes a stopped VM's vCPUs or memory
 for its next start; give either or both. If the administrator lowers a limit,
@@ -606,8 +647,8 @@ done
 ```
 
 They follow the system disk, the dump disk and any seed and payload disks
-in the guest's disk order, so on a FreeBSD guest prepared by mounting they
-are `vtbd2` onward. For example, to run the ZFS test suite on three disks:
+in the guest's disk order, so on a FreeBSD guest they are `vtbd2` onward
+with mount provisioning and `vtbd4` onward with seed. For example, to run the ZFS test suite on three disks:
 
 ```text
 vmlab vm create zfs-1 --template T --kernel K --disposable \
@@ -1188,8 +1229,8 @@ when `guest_proxy` is unset:
 | Linux | `/etc/apt/apt.conf.d/90vmlab-proxy`; a `proxy=` line in `/etc/dnf/dnf.conf` when it exists; `/etc/ssh/sshd_config.d/51-vmlab-proxy.conf` |
 | FreeBSD | the managed block in `/etc/ssh/sshd_config`; `/usr/local/etc/pkg/repos/vmlab-proxy.conf`, which points each repository that uses SRV mirror lookup (`pkg+https://`, which needs DNS) at the same URL over plain `https://` with `mirror_type: "none"`, keeping its branch |
 
-FreeBSD templates used with seed provisioning (FreeBSD guests on QEMU) need
-the current `vmlab` rc.d hook for the pkg override; see
+FreeBSD templates used with seed provisioning need the current `vmlab` rc.d
+hook for the pkg override; see
 `guest/freebsd/README.md`.
 
 Then, for example:

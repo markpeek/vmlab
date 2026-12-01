@@ -69,10 +69,11 @@ owner:      alice
 `},
 		{"templates", protocol.TemplateList, protocol.Success("templates", []model.Template{{
 			Name:      "freebsd-15",
+			RootFS:    model.RootZFS,
 			Source:    "/images/a.raw",
 			Bytes:     6 << 30,
 			CreatedAt: 1796000000,
-		}}), "NAME        GUEST    ARCH   SIZE   TPM  CREATED              SOURCE\nfreebsd-15  freebsd  amd64  6144M  -    2026-11-30 00:53:20  /images/a.raw\n"},
+		}}), "NAME        GUEST    ARCH   ROOT  SIZE   TPM  CREATED              SOURCE\nfreebsd-15  freebsd  amd64  zfs   6144M  -    2026-11-30 00:53:20  /images/a.raw\n"},
 		{"no templates", protocol.TemplateList, protocol.Success("templates", []model.Template{}), "no templates\n"},
 		{"logs", protocol.VMLogs, protocol.Success("VM logs", map[string][]string{
 			"hypervisor": {},

@@ -106,7 +106,14 @@ func (c *Controller) importTemplate(r protocol.Request) (t model.Template, err e
 	if e = config.Size(size); e != nil {
 		return t, e
 	}
-	t, e = c.importDisk(r.Name, source, size, in)
+	rootFS := ""
+	if osName == model.FreeBSD {
+		if rootFS, e = imageRootFS(in, info.Size()); e != nil {
+			return t, e
+		}
+	}
+	// The host never mounts a ZFS root, so its volume needn't be tasted.
+	t, e = c.importDisk(r.Name, source, size, in, rootFS == model.RootZFS)
 	if e != nil {
 		return t, e
 	}
@@ -122,6 +129,7 @@ func (c *Controller) importTemplate(r protocol.Request) (t model.Template, err e
 	if arch != model.AMD64 {
 		t.ArchName = arch
 	}
+	t.RootFS = rootFS
 	t.RootDevice = r.RootDevice
 	if t.TPM, e = tpmType(r.TPM, ""); e != nil {
 		return t, e

@@ -233,3 +233,35 @@ func TestSSHOptions(t *testing.T) {
 		}
 	}
 }
+
+func TestWaitHintsAtAMissingHook(t *testing.T) {
+	seeded := model.VM{
+		Name:          "case",
+		Template:      "zroot-15",
+		ProvisionMode: model.ProvisionSeed,
+		Address:       "192.0.2.10",
+		Phase:         model.Running,
+	}
+	refused := []sshResult{{text: "ssh: connect to host 192.0.2.10 port 22: Connection refused"}}
+	for _, c := range []struct {
+		name   string
+		vm     model.VM
+		serial []string
+		hint   bool
+	}{
+		{"no marker", seeded, []string{"Starting devd."}, true},
+		{"marker", seeded, []string{"vmlab: seed applied"}, false},
+		{"mount", model.VM{
+			Name:    "case",
+			Address: "192.0.2.10",
+			Phase:   model.Running,
+		}, nil, false},
+	} {
+		w, _ := fakeWaiter("", []model.VM{c.vm}, refused)
+		w.serial = func(context.Context) ([]string, error) { return c.serial, nil }
+		_, e := w.wait(context.Background(), true, 10*time.Second)
+		if e == nil || strings.Contains(e.Error(), "vmlab rc.d hook") != c.hint {
+			t.Errorf("%s: %v", c.name, e)
+		}
+	}
+}

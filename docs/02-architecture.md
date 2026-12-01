@@ -565,8 +565,18 @@ interface and PCI identifiers contain only accepted syntax (`B/S/F` for bhyve,
 ## 7. Guest preparation
 
 Before every start, the controller prepares the stopped guest offline. The
-provisioning mode is fixed at creation: `mount` for a FreeBSD guest on bhyve,
-`seed` for every other pairing.
+provisioning mode is fixed at creation: `mount` for a FreeBSD guest with a
+UFS root on bhyve, `seed` for every other pairing, including ZFS-root
+templates. `vm create --provisioning seed` picks seed for a UFS template.
+
+`template import` reads a FreeBSD image's primary GPT (`imageRootFS`, 512-
+or 4096-byte sectors, bounded entry count and size, fuzzed) and records
+`root_fs`: `ufs` for a freebsd-ufs partition, `zfs` for freebsd-zfs without
+one, and nothing otherwise. A ZFS root needs a kernel with ZFS: `zfs.ko`
+among its files, or the `zfs` module's metadata symbol
+(`_mod_metadata_md_zfs`) in the `kernel` file's ELF symbol table, which a
+kernel built with `options ZFS` has. On ZFS storage, seed VMs' system disk
+clones and ZFS-root template volumes have `volmode=dev`.
 
 ### 7.1 Mount provisioning
 
@@ -651,7 +661,8 @@ Notes on e2fsprogs:
 
 | Pairing | Delivery |
 |---|---|
-| FreeBSD on bhyve | copied into `/boot/kernel` by mount provisioning; for i386, bhyveload then loads it |
+| FreeBSD on bhyve, mount | copied into `/boot/kernel` by mount provisioning; for i386, bhyveload then loads it |
+| FreeBSD on bhyve, seed | as on QEMU; seed and payload are functions 3:1 and 3:2, and the supervisor reruns bhyveload (i386) or the firmware for the reboot |
 | FreeBSD on QEMU | payload `boot/kernel/`; the rc.d hook installs it when `MANIFEST` differs and reboots once, which the supervisor allows (`--reboots 1`) |
 | Linux on QEMU | direct kernel boot: `-kernel bzImage [-initrd]` with `root=DEVICE ro console=ttyS0,115200 panic=10`, `crashkernel=256M` for kdump, and any `--kernel-args`; `lib/modules/RELEASE` is written into an ext2/3/4 root before boot (7.3), and the payload carries it for other roots |
 | Linux on bhyve | the guest script installs the payload's kernel and reboots once (steps below); modules as for Linux on QEMU |

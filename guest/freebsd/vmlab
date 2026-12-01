@@ -1,9 +1,10 @@
 #!/bin/sh
 #
-# vmlab guest hook for FreeBSD templates used with seed provisioning, such
-# as FreeBSD guests on a Linux/QEMU host. It applies the configuration on the
-# vmlab seed disk (label CIDATA) and installs a kernel delivered on the
-# payload disk (label VMLABPAYLD), rebooting once into it.
+# vmlab guest hook for FreeBSD templates used with seed provisioning: every
+# FreeBSD guest on a Linux/QEMU host, ZFS-root guests, and guests created with
+# --provisioning seed on bhyve. It applies the configuration on the vmlab seed
+# disk (label CIDATA) and installs a kernel delivered on the payload disk
+# (label VMLABPAYLD), rebooting once into it.
 #
 # Install as /etc/rc.d/vmlab (mode 0555) and enable with: sysrc vmlab_enable=YES
 
@@ -177,6 +178,9 @@ vmlab_start()
 	umount "$mnt"
 	rmdir "$mnt"
 	[ "$changed" = 1 ] && sync
+	# vm wait looks for this line on the serial console to tell a template
+	# without the hook from a slow boot.
+	echo "vmlab: seed applied"
 	# dumpon ran before the root file system was writable; configure the
 	# dump device named in the new settings now.
 	/etc/rc.d/dumpon start
@@ -193,6 +197,11 @@ vmlab_start()
 		echo "vmlab: installing kernel $manifest"
 		# Mark the reboot on the dump disk (vtbd1, sector 0, unused by
 		# dumps) so the host continues the VM; unmarked reboots end it.
+		# The template's zfs.ko doesn't match the new kernel; without one
+		# in the payload, the kernel has ZFS built in or none.
+		if [ ! -e "$pmnt/boot/kernel/zfs.ko" ]; then
+			rm -f /boot/kernel/zfs.ko /boot/kernel/zfs.ko.debug
+		fi
 		cp "$pmnt"/boot/kernel/* /boot/kernel/ &&
 		    install_modules "$pmnt" &&
 		    echo "$manifest" > /boot/kernel/.vmlab-manifest &&

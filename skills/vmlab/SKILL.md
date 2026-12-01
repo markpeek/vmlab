@@ -37,7 +37,10 @@ the same on every host and guest.
 2. Inspect `template list`, `kernel list` and `vm list` (existing VMs and
    their phases). Each record has a `guest_os`
    (absent means `freebsd`). A template and kernel must have the same
-   guest OS. Register missing inputs only from an administrator-approved
+   guest OS. A FreeBSD template's `root_fs` is `ufs` or `zfs`; a `zfs` one
+   boots by seed provisioning and needs a kernel with ZFS (`zfs.ko` or
+   built in). Leave `--provisioning` to its default unless the user asks.
+   Register missing inputs only from an administrator-approved
    import root. When no FreeBSD template matches the user's source tree, offer
    to build one with bricoler (see [commands.md](references/commands.md)).
 3. Start a disposable run with `run start NAME --template TEMPLATE --kernel

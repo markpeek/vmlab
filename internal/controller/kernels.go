@@ -754,6 +754,29 @@ func (c *Controller) checkKernelFits(v model.VM, k model.Kernel) error {
 	case k.Arch() != v.Arch():
 		return fmt.Errorf("kernel %s is for %s but VM %s is %s", k.Name, k.Arch(), v.Name, v.Arch())
 	}
+	return c.checkKernelMountsRoot(v, k)
+}
+
+// checkKernelMountsRoot refuses a kernel without ZFS for a VM whose
+// template has a ZFS root: the guest would install it and fail to mount
+// root. It runs for vm set-kernel and every start, which covers new
+// generations of a build.
+func (c *Controller) checkKernelMountsRoot(v model.VM, k model.Kernel) error {
+	if v.GuestOS() != model.FreeBSD || v.Provisioning() != model.ProvisionSeed {
+		return nil
+	}
+	var t model.Template
+	if e := store.Read(c.path("templates", v.Template), &t); e != nil || t.RootFS != model.RootZFS {
+		// A template that can't be read tells nothing about the root.
+		return nil
+	}
+	ok, e := c.kernelHasZFS(k)
+	if e != nil {
+		return e
+	}
+	if !ok {
+		return fmt.Errorf("kernel %s has no ZFS (no zfs.ko and not built in), so VM %s couldn't mount its ZFS root", k.Name, v.Name)
+	}
 	return nil
 }
 

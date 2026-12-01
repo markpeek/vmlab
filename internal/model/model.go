@@ -35,6 +35,13 @@ const (
 	ProvisionSeed  = "seed"
 )
 
+// Root file systems of FreeBSD templates, from their partition types. Mount
+// provisioning needs RootUFS.
+const (
+	RootUFS = "ufs"
+	RootZFS = "zfs"
+)
+
 // Crash capture methods.
 const (
 	// DumpDisk is a FreeBSD kernel dump to the dedicated dump disk.
@@ -88,6 +95,10 @@ type Template struct {
 	GuestOSName string `json:"guest_os,omitempty"`
 	// ArchName is the guest architecture; absent means amd64.
 	ArchName string `json:"arch,omitempty"`
+	// RootFS is a FreeBSD template's root file system, RootUFS or RootZFS,
+	// read from its GPT at import; empty when unknown, as for templates
+	// imported before vmlab recorded it.
+	RootFS string `json:"root_fs,omitempty"`
 	// RootDevice is the Linux root= argument for direct kernel boot.
 	RootDevice string `json:"root_device,omitempty"`
 	// TPM is the TPM VMs created from this template get unless they ask

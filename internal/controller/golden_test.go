@@ -76,6 +76,11 @@ func TestGoldenLifecycles(t *testing.T) {
 			TPM:       model.TPMSwtpm,
 			GDBPort:   &port,
 		}},
+		{"bhyve-zfs-freebsd-seed", testController, seedZFS, protocol.Request{
+			Template:  "zbase",
+			Kernel:    "zdebug",
+			DataDisks: []string{"1G"},
+		}},
 		{"bhyve-file-freebsd", goldenFileController, seed, protocol.Request{
 			Template:  "base",
 			Kernel:    "debug",

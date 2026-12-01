@@ -113,7 +113,46 @@ func (c *Controller) guestSettings(r protocol.Request, t model.Template, s model
 	if g.os == model.Linux && t.RootDevice == "" {
 		return g, fmt.Errorf("template %s is a Linux guest without a root device; import it with --root-device", t.Name)
 	}
+	if e = c.chooseProvisioning(&g, r.Provisioning, t, s); e != nil {
+		return g, e
+	}
 	return g, validateKernelArgs(r.KernelArgs)
+}
+
+// chooseProvisioning settles how a FreeBSD guest is prepared. A ZFS root
+// can't be mounted from the host, so its template defaults to seed and
+// refuses mount; seed then needs a kernel that can mount ZFS, because the
+// guest replaces /boot/kernel with it.
+func (c *Controller) chooseProvisioning(g *guest, asked string, t model.Template, k model.Kernel) error {
+	if t.RootFS == model.RootZFS {
+		g.provisioning = model.ProvisionSeed
+	}
+	switch asked {
+	case "":
+	case model.ProvisionMount, model.ProvisionSeed:
+		switch {
+		case g.os != model.FreeBSD:
+			return fmt.Errorf("--provisioning applies only to FreeBSD guests; %s guests always use seed", g.os)
+		case asked == model.ProvisionMount && c.platform.name() != model.FreeBSD:
+			return fmt.Errorf("mount provisioning needs a FreeBSD host")
+		case asked == model.ProvisionMount && t.RootFS == model.RootZFS:
+			return fmt.Errorf("template %s has a ZFS root, which the host can't mount; use seed provisioning", t.Name)
+		}
+		g.provisioning = asked
+	default:
+		return fmt.Errorf("provisioning must be %s or %s", model.ProvisionMount, model.ProvisionSeed)
+	}
+	if g.os != model.FreeBSD || g.provisioning != model.ProvisionSeed || t.RootFS != model.RootZFS {
+		return nil
+	}
+	ok, e := c.kernelHasZFS(k)
+	if e != nil {
+		return e
+	}
+	if !ok {
+		return fmt.Errorf("kernel %s has no ZFS (no zfs.ko and not built in), so it can't mount template %s's ZFS root", k.Name, t.Name)
+	}
+	return nil
 }
 
 func validateKernelArgs(s string) error {

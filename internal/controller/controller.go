@@ -187,22 +187,23 @@ func (c *Controller) dispatch(r protocol.Request) (any, string, error) {
 		return v, "run exported", e
 	case protocol.RunStart:
 		r = protocol.Request{
-			Name:       r.Name,
-			Kind:       r.Kind,
-			ModuleDirs: r.ModuleDirs,
-			Template:   r.Template,
-			Kernel:     r.Kernel,
-			Build:      r.Build,
-			CPUs:       r.CPUs,
-			Memory:     r.Memory,
-			Disposable: true,
-			DataDisks:  r.DataDisks,
-			DumpMethod: r.DumpMethod,
-			KernelArgs: r.KernelArgs,
-			GuestDebug: r.GuestDebug,
-			TPM:        r.TPM,
-			PublicKey:  r.PublicKey,
-			NoSSHKey:   r.NoSSHKey,
+			Name:         r.Name,
+			Kind:         r.Kind,
+			ModuleDirs:   r.ModuleDirs,
+			Template:     r.Template,
+			Kernel:       r.Kernel,
+			Build:        r.Build,
+			CPUs:         r.CPUs,
+			Memory:       r.Memory,
+			Disposable:   true,
+			DataDisks:    r.DataDisks,
+			Provisioning: r.Provisioning,
+			DumpMethod:   r.DumpMethod,
+			KernelArgs:   r.KernelArgs,
+			GuestDebug:   r.GuestDebug,
+			TPM:          r.TPM,
+			PublicKey:    r.PublicKey,
+			NoSSHKey:     r.NoSSHKey,
 		}
 		if _, e := c.create(r); e != nil {
 			return nil, "", e
@@ -648,7 +649,8 @@ func (c *Controller) create(r protocol.Request) (v model.VM, err error) {
 	if e != nil {
 		return v, e
 	}
-	v, e = c.createDisks(r.Name, t, data)
+	hidden := guest.os == model.FreeBSD && guest.provisioning == model.ProvisionSeed
+	v, e = c.createDisks(r.Name, t, data, hidden)
 	if e != nil {
 		return v, e
 	}

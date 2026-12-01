@@ -196,8 +196,11 @@ guest.
 | Reboot marker (dump disk sector 0) | supervisor | Grants at most the configured number of restarts (normally 1) and is cleared before use. A run that `vm stop` has signalled is never restarted, so a guest can't answer bhyve's ACPI power button by rebooting with the marker set. |
 | 9p share | host directory `state_root/shares/NAME` (0700) | The barrier is the 0700 `shares/` parent: the guest owns what is inside each share. That mode is set when the directory is created and not rechecked, and permission repair skips the shares tree. The daemon only removes a share, without following symlinks. |
 
-Seed provisioning, used for every pairing except FreeBSD guests on bhyve,
-never mounts a guest root on the host. It writes FAT images built in Go from
+Seed provisioning, used for every pairing except UFS-root FreeBSD guests on
+bhyve, never mounts a guest root on the host. On ZFS storage a seed VM's
+system disk, and a ZFS-root template's volume, have `volmode=dev`, so the
+host's GEOM doesn't taste their partition tables either; a guest pool named
+like the host's (`zroot`) never appears to the host's `zpool import`. It writes FAT images built in Go from
 validated values only. For Linux guests on QEMU, vmlabd also writes the
 kernel's module tree into an ext2/3/4 root with e2fsprogs, as above.
 
@@ -308,8 +311,9 @@ In priority order:
    userspace; a crafted image can still attack it. Root tools also parse
    guest dumps: `savecore` the raw dump device, `kgdb` and `crash` the
    vmcore. Timeouts and output caps bound how long they can be held, not
-   what a crafted input can do to them. FreeBSD guests prepared by seed and
-   guest-memory dumps avoid the file-system parsing; Linux guests on bhyve
+   what a crafted input can do to them. FreeBSD guests prepared by seed
+   (`--provisioning seed`, and every ZFS-root template) and guest-memory
+   dumps avoid the file-system parsing; Linux guests on bhyve
    avoid their root, but capture crashes only by kdump, so the host mounts
    their dump disk.
 4. **GDB stubs are open to every local user.** `--gdb` listens on

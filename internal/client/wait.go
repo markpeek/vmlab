@@ -30,8 +30,10 @@ type waiter struct {
 	status  func(context.Context) (model.VM, protocol.Response, error)
 	release func(context.Context, model.VM) (string, error)
 	ssh     func(context.Context, model.VM) (stdout, stderr string, err error)
-	now     func() time.Time
-	sleep   func(context.Context, time.Duration)
+	// serial returns the end of the VM's serial log, for a timeout's hint.
+	serial func(context.Context) ([]string, error)
+	now    func() time.Time
+	sleep  func(context.Context, time.Duration)
 }
 
 // wait returns once the VM runs and, with ssh, its guest accepts a command.
@@ -92,10 +94,33 @@ func (w waiter) wait(ctx context.Context, ssh bool, timeout time.Duration) (prot
 			return response, ctx.Err()
 		}
 		if w.now().Sub(start)+waitInterval > timeout {
-			return response, fmt.Errorf("VM %s was not ready after %s: %w", vm.Name, timeout, last)
+			return response, fmt.Errorf("VM %s was not ready after %s: %w%s", vm.Name, timeout, last, w.hookHint(ctx, vm, ssh))
 		}
 		w.sleep(ctx, waitInterval)
 	}
+}
+
+// seedMarker is the line the FreeBSD guest hook prints on every boot once it
+// has applied the seed.
+const seedMarker = "vmlab: seed applied"
+
+// hookHint explains a seed-provisioned FreeBSD guest that never became
+// reachable and whose serial log lacks the hook's marker: the usual cause is
+// a template without the vmlab rc.d hook.
+func (w waiter) hookHint(ctx context.Context, vm model.VM, ssh bool) string {
+	if !ssh || w.serial == nil || vm.GuestOS() != model.FreeBSD || vm.Provisioning() != model.ProvisionSeed {
+		return ""
+	}
+	lines, e := w.serial(ctx)
+	if e != nil {
+		return ""
+	}
+	for _, line := range lines {
+		if strings.Contains(line, seedMarker) {
+			return ""
+		}
+	}
+	return fmt.Sprintf("; the serial log has no %q line: does template %s have the vmlab rc.d hook (guest/freebsd/README.md)? Hooks installed before vmlab printed that line don't either", seedMarker, vm.Template)
 }
 
 // penaltyDrop reports an ssh failure that OpenSSH 9.8 and later produce once
@@ -145,6 +170,22 @@ func newWaiter(socket, name string, remote Remote) waiter {
 			cmd.Stdout, cmd.Stderr = &stdout, &stderr
 			e = cmd.Run()
 			return strings.TrimSpace(stdout.String()), strings.TrimSpace(stderr.String()), e
+		},
+		serial: func(ctx context.Context) ([]string, error) {
+			r, e := RPC(ctx, socket, protocol.Request{
+				Version:   protocol.Version,
+				Operation: protocol.VMLogs,
+				Name:      name,
+				Lines:     2000,
+			})
+			if e == nil && !r.OK {
+				e = errors.New(r.Message)
+			}
+			var logs map[string][]string
+			if e == nil {
+				e = json.Unmarshal(r.Data, &logs)
+			}
+			return logs["serial"], e
 		},
 		now: time.Now,
 		sleep: func(ctx context.Context, d time.Duration) {

@@ -586,7 +586,7 @@ func TestFileImportCopiesOpenedImageAfterPathReplacement(t *testing.T) {
 	if err = os.Symlink(outside, path); err != nil {
 		t.Fatal(err)
 	}
-	template, err := c.importDisk("pinned", source, "4096", in)
+	template, err := c.importDisk("pinned", source, "4096", in, false)
 	if err != nil {
 		t.Fatal(err)
 	}

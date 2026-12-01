@@ -11,7 +11,7 @@ import (
 
 // Version is the protocol version. Raise it when a request field is added,
 // removed, renamed or changes meaning, or an operation is renamed or removed;
-// docs/02-architecture.md has the rule. Version 4 added data disks.
+// docs/02-architecture.md has the rule. Version 4 added data disks and provisioning.
 const Version = 4
 const MaxRequest = 1024 * 1024
 
@@ -43,6 +43,9 @@ type Request struct {
 	Disposable bool    `json:"disposable,omitempty"`
 	// DataDisks are the sizes of a new VM's data disks, such as "50G".
 	DataDisks []string `json:"data_disks,omitempty"`
+	// Provisioning chooses how a FreeBSD guest is prepared, mount or seed;
+	// empty takes the default for the template and host.
+	Provisioning string `json:"provisioning,omitempty"`
 	// DumpMethod selects how a guest crash is captured.
 	DumpMethod string `json:"dump_method,omitempty"`
 	// KernelArgs are extra Linux kernel arguments for direct kernel boot.

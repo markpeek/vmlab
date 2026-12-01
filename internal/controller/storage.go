@@ -240,7 +240,10 @@ func syncDirectory(path string) error {
 	return errors.Join(d.Sync(), d.Close())
 }
 
-func (c *Controller) importDisk(name, source, size string, in *os.File) (t model.Template, err error) {
+// importDisk copies the image into the template's storage. With hidden, its
+// ZFS volume has volmode=dev, so the host's GEOM never tastes the guest's
+// partitions.
+func (c *Controller) importDisk(name, source, size string, in *os.File, hidden bool) (t model.Template, err error) {
 	t = model.Template{
 		Record:         model.NewRecord(),
 		Name:           name,
@@ -270,7 +273,11 @@ func (c *Controller) importDisk(name, source, size string, in *os.File) (t model
 	if _, err = c.run(zfs, "create", "-p", "-o", "canmount=off", "-o", "mountpoint=none", c.Config.ZFSRoot+"/templates"); err != nil {
 		return t, err
 	}
-	if _, err = c.run(zfs, "create", "-V", size, t.Dataset); err != nil {
+	create := []string{"create", "-V", size}
+	if hidden {
+		create = append(create, "-o", "volmode=dev")
+	}
+	if _, err = c.run(zfs, append(create, t.Dataset)...); err != nil {
 		return t, err
 	}
 	defer func() {
@@ -366,7 +373,10 @@ func createSparseFile(path, size string) error {
 	return f.Close()
 }
 
-func (c *Controller) createDisks(name string, t model.Template, data []model.DataDisk) (v model.VM, err error) {
+// createDisks makes a VM's system, dump and data disks. With hidden, its
+// system disk clone has volmode=dev: a guest the host never mounts needn't
+// have its partitions tasted.
+func (c *Controller) createDisks(name string, t model.Template, data []model.DataDisk, hidden bool) (v model.VM, err error) {
 	v.Name = name
 	v.DataDisks = data
 	v.StorageBackend = c.Config.StorageBackend
@@ -436,7 +446,11 @@ func (c *Controller) createDisks(name string, t model.Template, data []model.Dat
 			_, _ = c.run(zfs, "destroy", "-r", v.Dataset)
 		}
 	}()
-	if _, err = c.run(zfs, "clone", t.Snapshot, v.Dataset+"/disk"); err != nil {
+	clone := []string{"clone"}
+	if hidden {
+		clone = append(clone, "-o", "volmode=dev")
+	}
+	if _, err = c.run(zfs, append(clone, t.Snapshot, v.Dataset+"/disk")...); err != nil {
 		return v, err
 	}
 	if _, err = c.run(zfs, "create", "-V", c.Config.DumpSize, v.DumpDataset); err != nil {

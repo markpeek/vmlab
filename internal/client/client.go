@@ -172,6 +172,7 @@ func Command() *cobra.Command {
 				break
 			}
 			f.StringVar(&r.KernelArgs, "kernel-args", "", "Extra Linux kernel arguments for direct kernel boot")
+			f.StringVar(&r.Provisioning, "provisioning", "", "FreeBSD guests: mount (the host edits the root) or seed (the template's vmlab hook applies a seed disk); default: seed for ZFS-root templates and on Linux hosts, else mount")
 			f.StringVar(&r.DumpMethod, "dump-method", "", "Crash capture: dump-disk, guest-memory or kdump (default for the guest and host)")
 			f.StringVar(&r.TPM, "tpm", "", "TPM 2.0 device: swtpm (a software TPM per VM) or none (default: the template's)")
 			f.BoolVar(&r.GuestDebug, "guest-debug", false, "Also install the kernel's .debug files in the guest's /boot/kernel (FreeBSD), for debugging inside the guest")

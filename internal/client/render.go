@@ -236,15 +236,18 @@ func renderTemplates(w io.Writer, data json.RawMessage) error {
 		return e
 	}
 	tw := tabwriter.NewWriter(w, 0, 0, 2, ' ', 0)
-	if _, e := fmt.Fprintln(tw, "NAME\tGUEST\tARCH\tSIZE\tTPM\tCREATED\tSOURCE"); e != nil {
+	if _, e := fmt.Fprintln(tw, "NAME\tGUEST\tARCH\tROOT\tSIZE\tTPM\tCREATED\tSOURCE"); e != nil {
 		return e
 	}
 	for _, t := range list {
-		tpm := t.TPM
+		tpm, root := t.TPM, t.RootFS
 		if tpm == "" {
 			tpm = "-"
 		}
-		if _, e := fmt.Fprintf(tw, "%s\t%s\t%s\t%s\t%s\t%s\t%s\n", printable(t.Name), t.GuestOS(), t.Arch(), mib(t.Bytes), tpm, timeLabel(t.CreatedAt), printable(t.Source)); e != nil {
+		if root == "" {
+			root = "-"
+		}
+		if _, e := fmt.Fprintf(tw, "%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\n", printable(t.Name), t.GuestOS(), t.Arch(), printable(root), mib(t.Bytes), tpm, timeLabel(t.CreatedAt), printable(t.Source)); e != nil {
 			return e
 		}
 	}

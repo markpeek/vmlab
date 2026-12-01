@@ -218,7 +218,7 @@ null
 /sbin/zfs snapshot tank/vmlab/templates/base@ready
 /sbin/zfs create -p -o canmount=off -o mountpoint=none tank/vmlab/vms
 /sbin/zfs create -o canmount=off -o mountpoint=none tank/vmlab/vms/case
-/sbin/zfs clone tank/vmlab/templates/base@ready tank/vmlab/vms/case/disk
+/sbin/zfs clone -o volmode=dev tank/vmlab/templates/base@ready tank/vmlab/vms/case/disk
 /sbin/zfs create -V 4G tank/vmlab/vms/case/dump
 /usr/sbin/ip link set dev tap0 master bridge99
 /usr/sbin/ip link set dev tap0 up

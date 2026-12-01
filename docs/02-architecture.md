@@ -854,8 +854,14 @@ logs for offline analysis.
 
 ### 12.1 Protocol and records
 
-- Every socket request and response carries `version: 2`. Any other version
-  is rejected.
+- Every socket request and response carries the protocol `version`
+  (`protocol.Version`; `vmlab --json host doctor` shows it). The daemon
+  checks it before any other field and rejects any version but its own.
+- The version goes up when a request field is added, removed, renamed or
+  changes meaning, or an operation is renamed or removed; strict decoding
+  would otherwise report an unknown field or misread the request. A new
+  operation or a new response field needs no change: an older daemon
+  answers "unknown operation", and older clients ignore the field.
 - A connection carries one newline-terminated request of at most 1 MiB.
 - A VM record's `owner` (`uid`, and `user` as named when recorded) is the
   caller whose request created it. Records from earlier releases have none.

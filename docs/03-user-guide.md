@@ -1255,6 +1255,13 @@ Builds, generations, crash collection and `run analyze` work as for amd64.
 
 ## 13. JSON automation
 
+Without `--json`, commands print a summary for people: one line for a change,
+such as `VM started: dev (pid 4242, address 192.0.2.10, kernel generic-15)`,
+and a table or one field per line for the `list`, `status`, `stats` and `logs`
+commands. That text may change between releases, so scripts use `--json`.
+A failed request prints `vmlab: MESSAGE` on stderr and exits with status 2;
+with `--json` the failed response goes to stdout instead, with `ok: false`.
+
 Place `--json` before or after subcommands because it is a global option:
 
 ```text

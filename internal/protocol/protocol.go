@@ -9,7 +9,9 @@ import (
 	"slices"
 )
 
-// Version 2 adds guest operating systems, Linux boot settings and dump methods.
+// Version is the protocol version. Raise it when a request field is added,
+// removed, renamed or changes meaning, or an operation is renamed or removed;
+// docs/02-architecture.md has the rule. Version 3 added the creator's SSH key.
 const Version = 3
 const MaxRequest = 1024 * 1024
 

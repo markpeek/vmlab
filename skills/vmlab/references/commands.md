@@ -297,6 +297,7 @@ also writes `analysis.json` with `analyzer`, `conclusive` and the module
 hashes. If the analyzer is not installed on the host, `run analyze` fails
 with a message naming the run directory that is ready for offline analysis.
 
-Every response contains `version: 2`, `ok`, `message`, and optional `data`.
+Every response contains the protocol `version`, `ok`, `message`, and optional
+`data`.
 Treat `ok=false` as a stopped workflow and surface `message`; do not parse
 human text to infer success.

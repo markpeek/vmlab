@@ -131,13 +131,7 @@ func Command() *cobra.Command {
 			if e != nil {
 				return e
 			}
-			if e = render(cmd.OutOrStdout(), jsonOutput, operation, response); e != nil {
-				return e
-			}
-			if !response.OK {
-				return &ExitError{2, fmt.Errorf("%s", response.Message)}
-			}
-			return nil
+			return output(cmd, jsonOutput, operation, response)
 		}
 		f := cmd.Flags()
 		switch operation {
@@ -278,13 +272,7 @@ func Command() *cobra.Command {
 				return e
 			}
 			if jsonOutput || !response.OK {
-				if e = render(cmd.OutOrStdout(), jsonOutput, op, response); e != nil {
-					return e
-				}
-				if !response.OK {
-					return &ExitError{2, fmt.Errorf("%s", response.Message)}
-				}
-				return nil
+				return output(cmd, jsonOutput, op, response)
 			}
 			if v == "console" {
 				var path string
@@ -374,61 +362,61 @@ func waitCommand(socket *string, jsonOutput *bool) *cobra.Command {
 	}
 	return cmd
 }
+
+// output prints a response and turns a failure into exit status 2. A
+// failure's message goes to stderr, except with --json, where the response
+// is the output, and for host doctor, whose failed checks are its report.
+func output(cmd *cobra.Command, jsonOutput bool, operation protocol.Operation, r protocol.Response) error {
+	if !r.OK && !jsonOutput && operation != protocol.HostDoctor {
+		_, _ = fmt.Fprintln(cmd.ErrOrStderr(), "vmlab:", printable(r.Message))
+		return &ExitError{2, fmt.Errorf("%s", r.Message)}
+	}
+	if e := render(cmd.OutOrStdout(), jsonOutput, operation, r); e != nil {
+		return e
+	}
+	if !r.OK {
+		return &ExitError{2, fmt.Errorf("%s", r.Message)}
+	}
+	return nil
+}
+
 func render(w io.Writer, jsonOutput bool, operation protocol.Operation, r protocol.Response) error {
 	if jsonOutput {
 		e := json.NewEncoder(w)
 		e.SetIndent("", "  ")
 		return e.Encode(r)
 	}
-	if operation == protocol.VMList && r.OK {
-		return renderVMs(w, r.Data)
-	}
-	if (operation == protocol.KernelList || operation == protocol.VMGenerations) && r.OK {
-		return renderKernels(w, r.Data, operation == protocol.VMGenerations)
-	}
-	if (operation == protocol.KernelRegister || operation == protocol.VMBuild || operation == protocol.VMGenerationPin) && r.OK {
-		return renderKernel(w, r.Message, r.Data)
-	}
 	if operation == protocol.HostDoctor {
-		var d protocol.Doctor
-		if e := json.Unmarshal(r.Data, &d); e != nil {
-			return e
-		}
-		checks := d.Checks
-		if _, e := fmt.Fprintf(w, "%-48s %-6s DETAIL\n", "CHECK", "STATUS"); e != nil {
-			return e
-		}
-		for _, c := range checks {
-			status := "FAIL"
-			if c.OK && c.Warn {
-				status = "WARN"
-			} else if c.OK {
-				status = "PASS"
-			}
-			if _, e := fmt.Fprintf(w, "%-48s %-6s %s\n", c.Name, status, c.Detail); e != nil {
-				return e
-			}
-		}
-		caps := d.Capabilities
-		if _, e := fmt.Fprintf(w, "Hypervisor: %s on %s, storage %s\nGuests: %v\nArchitectures: %v\nDump methods: %v\nAnalyzers: %v\n", caps.Hypervisor, caps.HostOS, caps.Storage, caps.GuestOS, architectures(caps.Architectures), caps.DumpMethods, caps.Analyzers); e != nil {
-			return e
-		}
-		_, e := fmt.Fprintln(w, "Result:", r.Message)
+		return renderDoctor(w, r)
+	}
+	if !r.OK || len(r.Data) == 0 || string(r.Data) == "null" {
+		_, e := fmt.Fprintln(w, printable(r.Message))
 		return e
 	}
-	if _, e := fmt.Fprintln(w, r.Message); e != nil {
-		return e
+	switch operation {
+	case protocol.KernelList, protocol.VMGenerations:
+		return renderKernels(w, r.Data, operation == protocol.VMGenerations)
+	case protocol.KernelRegister, protocol.VMBuild, protocol.VMGenerationPin:
+		return renderKernel(w, r.Message, r.Data)
+	case protocol.RunAnalyze, protocol.RunCollect, protocol.RunExport:
+		return renderPath(w, r)
+	case protocol.RunStart, protocol.VMCreate, protocol.VMReset, protocol.VMSet, protocol.VMSetKernel, protocol.VMStart, protocol.VMStop, protocol.VMTPMReset:
+		return renderVMChange(w, operation, r)
+	case protocol.RunStatus, protocol.VMStatus:
+		return renderStatus(w, r.Data)
+	case protocol.TemplateImport:
+		return renderTemplate(w, r)
+	case protocol.TemplateList:
+		return renderTemplates(w, r.Data)
+	case protocol.VMList:
+		return renderVMs(w, r.Data)
+	case protocol.VMLogs:
+		return renderLogs(w, r.Data)
+	case protocol.VMStats:
+		return renderStats(w, r.Data)
 	}
-	if len(r.Data) > 0 {
-		var value any
-		if e := json.Unmarshal(r.Data, &value); e != nil {
-			return e
-		}
-		enc := json.NewEncoder(w)
-		enc.SetIndent("", "  ")
-		return enc.Encode(value)
-	}
-	return nil
+	_, e := fmt.Fprintln(w, printable(r.Message))
+	return e
 }
 
 // architectures lists how a host runs each guest architecture.

@@ -673,8 +673,13 @@ vmlab vm status test-1
 
 `vm stop` asks for an ACPI poweroff: SIGTERM to the bhyve supervisor, which
 forwards it to bhyve as a power-button press, or QMP `system_powerdown` on
-QEMU. It waits up to 10 seconds (30 for an emulated VM). Request a shutdown
-inside the guest when preserving guest data matters:
+QEMU. It waits up to 10 seconds (30 for an emulated VM) and reports
+`VM stopped`. A VM that isn't running is left alone and the command still
+succeeds, reporting `VM was not running`, so `vm stop a b c` doesn't fail on
+a VM already down. Likewise `vm start` on a running VM reports `VM was
+already running` and succeeds, unless it asks for `--generation` or
+`--repair`, which need a stopped VM. Request a shutdown inside the guest when preserving guest
+data matters:
 
 ```text
 vmlab vm stop test-1

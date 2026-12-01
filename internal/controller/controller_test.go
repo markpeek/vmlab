@@ -440,7 +440,28 @@ func TestDryRunLifecycle(t *testing.T) {
 	if !response.OK {
 		t.Fatal(response.Message)
 	}
-	for _, op := range []protocol.Operation{protocol.RunStatus, protocol.VMReset, protocol.VMConsole, protocol.VMLogs, protocol.VMStop, protocol.RunClean} {
+	// Starting it again succeeds without a second hypervisor, unless the
+	// request asks for something only a start does.
+	again := c.Handle(context.Background(), protocol.Request{
+		Version:   protocol.Version,
+		Operation: protocol.VMStart,
+		Name:      "case",
+	})
+	if !again.OK || again.Message != "VM was already running" {
+		t.Fatalf("start again: %v %q", again.OK, again.Message)
+	}
+	again = c.Handle(context.Background(), protocol.Request{
+		Version:   protocol.Version,
+		Operation: protocol.VMStart,
+		Name:      "case",
+		Repair:    true,
+	})
+	if again.OK || again.Message != "VM case is already running; stop it first" {
+		t.Fatalf("start --repair: %v %q", again.OK, again.Message)
+	}
+	// The second stop finds the VM already down, which succeeds.
+	stops := []string{"VM stopped", "VM was not running"}
+	for _, op := range []protocol.Operation{protocol.RunStatus, protocol.VMReset, protocol.VMConsole, protocol.VMLogs, protocol.VMStop, protocol.VMStop, protocol.RunClean} {
 		response = c.Handle(context.Background(), protocol.Request{
 			Version:   protocol.Version,
 			Operation: op,
@@ -449,6 +470,12 @@ func TestDryRunLifecycle(t *testing.T) {
 		})
 		if !response.OK {
 			t.Fatal(op, response.Message)
+		}
+		if op == protocol.VMStop {
+			if response.Message != stops[0] {
+				t.Fatalf("stop: %q, want %q", response.Message, stops[0])
+			}
+			stops = stops[1:]
 		}
 	}
 	if len(r.Records()) == 0 {

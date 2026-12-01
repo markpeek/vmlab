@@ -173,7 +173,7 @@ func (c *Controller) startWith(name string, repair bool, generation *uint32) (v 
 		return v, e
 	}
 	if v.Phase == model.Running {
-		return v, fmt.Errorf("VM is running")
+		return v, fmt.Errorf("VM %s is already running; stop it first", name)
 	}
 	if e = c.checkSocketPaths(name); e != nil {
 		return v, e

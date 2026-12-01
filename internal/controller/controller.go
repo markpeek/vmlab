@@ -264,6 +264,14 @@ func (c *Controller) dispatch(r protocol.Request) (any, string, error) {
 		v, e := c.setKernel(r)
 		return v, "VM kernel changed", e
 	case protocol.VMStart:
+		// Starting a running VM succeeds, as stopping a stopped one does,
+		// unless the request asks for something only a start can do.
+		if r.Generation == nil && !r.Repair {
+			v, e := c.status(r.Name)
+			if e != nil || v.Phase == model.Running {
+				return v, "VM was already running", e
+			}
+		}
 		v, e := c.startWith(r.Name, r.Repair, r.Generation)
 		return v, "VM started", e
 	case protocol.VMStats:
@@ -280,8 +288,14 @@ func (c *Controller) dispatch(r protocol.Request) (any, string, error) {
 		s, e := c.engineFor(v).stats(v)
 		return s, "VM stats", e
 	case protocol.VMStop:
-		v, e := c.stop(r.Name, r.Force)
-		return v, "stop requested", e
+		v, e := c.status(r.Name)
+		if e != nil || v.Phase != model.Running {
+			// Stopping a VM that isn't running succeeds, so stopping
+			// several VMs doesn't fail on one already down.
+			return v, "VM was not running", e
+		}
+		v, e = c.stop(r.Name, r.Force)
+		return v, "VM stopped", e
 	case protocol.VMTPMReset:
 		v, e := c.resetTPM(r.Name, r.Confirm)
 		return v, "TPM reset to its manufactured state", e

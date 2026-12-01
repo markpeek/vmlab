@@ -137,9 +137,6 @@ func (c *Controller) importTemplate(r protocol.Request) (tmpl model.Template, er
 	return tmpl, store.Write(c.path("templates", r.Name), tmpl)
 }
 func (c *Controller) removeTemplate(r protocol.Request) error {
-	if !r.Confirm {
-		return fmt.Errorf("template removal requires --confirm")
-	}
 	var tmpl model.Template
 	if err := store.Read(c.path("templates", r.Name), &tmpl); err != nil {
 		if errors.Is(err, fs.ErrNotExist) {
@@ -149,6 +146,10 @@ func (c *Controller) removeTemplate(r protocol.Request) error {
 	}
 	if err := c.validateTemplate(tmpl, r.Name); err != nil {
 		return err
+	}
+	// Asked only about a template that exists.
+	if !r.Confirm {
+		return needsConfirm("template removal requires --confirm")
 	}
 	if err := c.removeTemplateDisk(tmpl); err != nil {
 		return err

@@ -1064,6 +1064,9 @@ this order:
 vmlab run clean panic-1
 ```
 
+It refuses a VM made with plain `vm create`, which takes
+`vm destroy NAME --confirm`.
+
 **Collected runs** stay in `artifact_root` until you remove them; `vm destroy`
 and `run clean` never delete them. `run list` shows each with its VM,
 collection time, size (the disk space its files use, after compression, as
@@ -1083,7 +1086,7 @@ the VM exists, and frees kernel-store files no other kernel, generation or
 run keeps. Without `--confirm` it lists what it would remove; in a terminal
 it then asks once (anything but `y`, or Ctrl-C, removes nothing), and
 elsewhere, as in scripts, it exits with status 2. With `--json` it prints
-only the refusal; `run list` with the same
+only the refusal, with `needs_confirm: true`; `run list` with the same
 filters shows what would go. `--all` can't be combined with filters:
 
 ```text
@@ -1388,6 +1391,14 @@ and a table or one field per line for the `list`, `status`, `stats` and `logs`
 commands. That text may change between releases, so scripts use `--json`.
 A failed request prints `vmlab: MESSAGE` on stderr and exits with status 2;
 with `--json` the failed response goes to stdout instead, with `ok: false`.
+
+Commands that destroy what can't be recovered need `--confirm`:
+`vm destroy` of a non-disposable VM, `template remove`, `vm tpm reset` of a
+non-disposable VM, `host init` and `run remove`. In a terminal, a command
+without it asks once instead, naming what it would destroy; anything but
+`y`, or Ctrl-C, changes nothing (exit status 1, or 130 for Ctrl-C).
+Elsewhere, and with `--json`, it fails as above, and the response has
+`needs_confirm: true`.
 
 `vm start`, `vm stop`, `vm reset`, `vm status`, `vm destroy`, `run status`,
 `run collect`, `run clean`, `template remove` and `kernel remove` take

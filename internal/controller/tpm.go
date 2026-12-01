@@ -216,7 +216,7 @@ func (c *Controller) resetTPM(name string, confirm bool) (model.VM, error) {
 	case vm.Phase == model.Running:
 		return vm, fmt.Errorf("stop VM before resetting its TPM")
 	case !vm.Disposable && !confirm:
-		return vm, fmt.Errorf("resetting the TPM of a non-disposable VM requires --confirm")
+		return vm, needsConfirm("resetting the TPM of a non-disposable VM requires --confirm")
 	}
 	if err = c.stopTPM(vm); err != nil {
 		return vm, err

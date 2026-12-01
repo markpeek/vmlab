@@ -5,6 +5,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
 	"net"
 	"os"
@@ -322,7 +323,10 @@ func TestSeveralNamesSendOneRequestEach(t *testing.T) {
 				if r.Name == "b" {
 					response = protocol.Failure(errors.New("no VM named b"))
 				}
-				_ = json.NewEncoder(conn).Encode(response)
+				// x gets no answer, as when the daemon restarts.
+				if r.Name != "x" {
+					_ = json.NewEncoder(conn).Encode(response)
+				}
 			}
 			_ = conn.Close()
 		}
@@ -336,16 +340,34 @@ func TestSeveralNamesSendOneRequestEach(t *testing.T) {
 	if err = cmd.Execute(); !errors.As(err, &exit) || exit.Code != 2 {
 		t.Fatal(err)
 	}
-	close(seen)
 	names := []string{}
-	for name := range seen {
-		names = append(names, name)
+	for range 3 {
+		names = append(names, <-seen)
 	}
 	if !slices.Equal(names, []string{"a", "b", "c"}) {
 		t.Fatal("requests for", names)
 	}
 	if stdout.String() != "VM destroyed: a\nVM destroyed: c\n" || stderr.String() != "vmlab: b: no VM named b\n" {
 		t.Fatalf("stdout %q, stderr %q", stdout.String(), stderr.String())
+	}
+
+	// A request that gets no answer is that name's failure; the rest
+	// still go.
+	stdout.Reset()
+	stderr.Reset()
+	cmd = Command()
+	cmd.SetArgs([]string{"--socket", socket, "vm", "destroy", "a", "x", "c"})
+	cmd.SetOut(&stdout)
+	cmd.SetErr(&stderr)
+	if err = cmd.Execute(); !errors.As(err, &exit) || exit.Code != 2 {
+		t.Fatal(err)
+	}
+	names = names[:0]
+	for range 3 {
+		names = append(names, <-seen)
+	}
+	if !slices.Equal(names, []string{"a", "x", "c"}) || stdout.String() != "VM destroyed: a\nVM destroyed: c\n" || !strings.HasPrefix(stderr.String(), "vmlab: x: ") {
+		t.Fatalf("requests for %v, stdout %q, stderr %q", names, stdout.String(), stderr.String())
 	}
 
 	// --generation names one VM's generation, so it takes one name.
@@ -390,6 +412,7 @@ func TestRunRemovePreviewsAndAsksOnce(t *testing.T) {
 				response := protocol.Success("runs", runs)
 				if r.Operation == protocol.RunRemove && !r.Confirm {
 					response = protocol.Failure(errors.New("run removal requires --confirm"))
+					response.NeedsConfirm = true
 				}
 				_ = json.NewEncoder(conn).Encode(response)
 			}
@@ -453,12 +476,12 @@ func TestRunRemovePreviewsAndAsksOnce(t *testing.T) {
 	if _, _, ops, err = remove(true, "y\n", "--all", "--vm", "t-z"); err == nil || len(ops) != 0 {
 		t.Fatal(err, ops)
 	}
-	// With --json, the daemon's refusal is the answer, never a list that
-	// looks like a success.
+	// With --json, the daemon's refusal is the answer: JSON with
+	// needs_confirm, never a list that looks like a success.
 	out, _, ops, err = remove(false, "", "--json", "--orphaned")
 	var refused protocol.Response
 	if !errors.As(err, &exit) || exit.Code != 2 || !slices.Equal(ops, []protocol.Operation{protocol.RunRemove}) || last.Confirm ||
-		json.Unmarshal([]byte(out), &refused) != nil || refused.OK {
+		json.Unmarshal([]byte(out), &refused) != nil || refused.OK || !refused.NeedsConfirm {
 		t.Fatalf("%v %v %q", err, ops, out)
 	}
 }
@@ -481,5 +504,75 @@ func TestPromptEndsOnInterrupt(t *testing.T) {
 		}
 	case <-time.After(5 * time.Second):
 		t.Fatal("the prompt ignored the interrupt")
+	}
+}
+
+func TestConfirmRefusalsAskInATerminal(t *testing.T) {
+	socket := filepath.Join(t.TempDir(), "s")
+	listener, err := net.Listen("unix", socket)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = listener.Close() }()
+	seen := make(chan protocol.Request, 16)
+	go func() {
+		for {
+			conn, err := listener.Accept()
+			if err != nil {
+				return
+			}
+			var r protocol.Request
+			if json.NewDecoder(conn).Decode(&r) == nil {
+				seen <- r
+				// "kept" isn't disposable; "temp" is.
+				response := protocol.Success("VM destroyed", nil)
+				if r.Name == "kept" && !r.Confirm {
+					response = protocol.Failure(errors.New("non-disposable VM destruction requires --confirm"))
+					response.NeedsConfirm = true
+				}
+				_ = json.NewEncoder(conn).Encode(response)
+			}
+			_ = conn.Close()
+		}
+	}()
+	defer func(saved func() bool) { interactive = saved }(interactive)
+	destroy := func(tty bool, answer string, args ...string) (string, string, []string, error) {
+		interactive = func() bool { return tty }
+		var stdout, stderr bytes.Buffer
+		cmd := Command()
+		cmd.SetArgs(append([]string{"--socket", socket}, args...))
+		cmd.SetIn(strings.NewReader(answer))
+		cmd.SetOut(&stdout)
+		cmd.SetErr(&stderr)
+		err := cmd.Execute()
+		requests := []string{}
+		for len(seen) > 0 {
+			r := <-seen
+			requests = append(requests, fmt.Sprintf("%s:%v", r.Name, r.Confirm))
+		}
+		return stdout.String(), stderr.String(), requests, err
+	}
+	var exit *ExitError
+
+	out, _, requests, err := destroy(true, "yes\n", "vm", "destroy", "kept")
+	if err != nil || !slices.Equal(requests, []string{"kept:false", "kept:true"}) || !strings.Contains(out, "VM kept isn't disposable. Destroy it, with its disks and any 9P share? [y/N] VM destroyed: kept") {
+		t.Fatalf("%v %v %q", err, requests, out)
+	}
+	_, errOut, requests, err := destroy(true, "n\n", "vm", "destroy", "kept")
+	if !errors.As(err, &exit) || exit.Code != 1 || len(requests) != 1 || !strings.Contains(errOut, "nothing changed") {
+		t.Fatalf("%v %v %q", err, requests, errOut)
+	}
+	// Not a terminal, or --json: refused as before, without asking.
+	for _, args := range [][]string{{"vm", "destroy", "kept"}, {"--json", "vm", "destroy", "kept"}} {
+		tty := args[0] == "--json"
+		if _, _, requests, err = destroy(tty, "y\n", args...); !errors.As(err, &exit) || exit.Code != 2 || len(requests) != 1 {
+			t.Fatalf("%v: %v %v", args, err, requests)
+		}
+	}
+	// Several names: only the VM that needs it is asked about; a no skips
+	// it and the rest go ahead.
+	out, _, requests, err = destroy(true, "n\n", "vm", "destroy", "kept", "temp")
+	if !errors.As(err, &exit) || exit.Code != 2 || !slices.Equal(requests, []string{"kept:false", "temp:false"}) || !strings.Contains(out, "VM destroyed: temp") {
+		t.Fatalf("%v %v %q", err, requests, out)
 	}
 }

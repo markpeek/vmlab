@@ -885,6 +885,10 @@ logs for offline analysis.
 - Every socket request and response carries the protocol `version`
   (`protocol.Version`; `vmlab --json host doctor` shows it). The daemon
   checks it before any other field and rejects any version but its own.
+- A refusal that the request's `confirm` would lift (destroying a
+  non-disposable VM, removing a template or runs, resetting a TPM,
+  initializing the host) sets `needs_confirm` in the response; the client
+  asks in a terminal and sends the request again with `confirm`.
 - The version goes up when a request field is added, removed, renamed or
   changes meaning, or an operation is renamed or removed; strict decoding
   would otherwise report an unknown field or misread the request. A new

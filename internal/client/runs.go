@@ -1,26 +1,16 @@
 package client
 
 import (
-	"bufio"
-	"context"
 	"encoding/json"
 	"fmt"
 	"io"
-	"os"
 	"strings"
 	"text/tabwriter"
 
 	"github.com/spf13/cobra"
-	"golang.org/x/term"
 
 	"vmlab/internal/protocol"
 )
-
-// interactive reports whether the client may ask a question: both stdin
-// and stdout are terminals. Tests replace it.
-var interactive = func() bool {
-	return term.IsTerminal(int(os.Stdin.Fd())) && term.IsTerminal(int(os.Stdout.Fd()))
-}
 
 // runSelection holds the flags that pick runs.
 type runSelection struct {
@@ -169,24 +159,6 @@ func previewRemoval(cmd *cobra.Command, socket string, jsonOutput bool, selectio
 	}
 	_, _ = fmt.Fprintln(cmd.ErrOrStderr(), "vmlab: nothing removed")
 	return nil, &ExitError{1, fmt.Errorf("cancelled")}
-}
-
-// ask reads one line of the answer, or returns the context's error when it
-// ends first: the client catches SIGINT by cancelling its context, so a
-// plain read would ignore Ctrl-C until Enter. The read is left behind; the
-// client exits right after.
-func ask(ctx context.Context, in io.Reader) (string, error) {
-	line := make(chan string, 1)
-	go func() {
-		answer, _ := bufio.NewReader(in).ReadString('\n')
-		line <- answer
-	}()
-	select {
-	case answer := <-line:
-		return answer, nil
-	case <-ctx.Done():
-		return "", ctx.Err()
-	}
 }
 
 func plural(n int, noun string) string {

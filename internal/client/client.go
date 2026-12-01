@@ -139,7 +139,7 @@ func Command() *cobra.Command {
 				r.Source, r.Generation, r.Kernel = "", &g, args[2]
 			}
 			if len(names) == 0 {
-				response, err := RPC(cmd.Context(), socket, r)
+				response, err := send(cmd, socket, jsonOutput, r)
 				if err != nil {
 					return err
 				}
@@ -406,7 +406,26 @@ func each(cmd *cobra.Command, socket string, jsonOutput bool, r protocol.Request
 	failed, shown := 0, false
 	for _, name := range names {
 		r.Name = name
-		response, err := RPC(cmd.Context(), socket, r)
+		response, err := send(cmd, socket, jsonOutput, r)
+		// A no to a confirmation skips this name; with one name, it's the
+		// command's outcome.
+		var declined *ExitError
+		if errors.As(err, &declined) && declined.Code == 1 {
+			if !many {
+				return err
+			}
+			failed++
+			continue
+		}
+		// A request that never got an answer, such as while the daemon
+		// restarts, is one name's failure too; only an interrupt ends
+		// the loop.
+		var exit *ExitError
+		if err != nil && many && !errors.As(err, &exit) && cmd.Context().Err() == nil {
+			_, _ = fmt.Fprintf(cmd.ErrOrStderr(), "vmlab: %s: %v\n", name, err)
+			failed++
+			continue
+		}
 		if err != nil {
 			return err
 		}
@@ -417,7 +436,6 @@ func each(cmd *cobra.Command, socket string, jsonOutput bool, r protocol.Request
 			}
 		}
 		err = output(cmd, jsonOutput, r.Operation, name, many, response)
-		var exit *ExitError
 		switch {
 		case errors.As(err, &exit):
 			failed++

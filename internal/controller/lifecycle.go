@@ -403,7 +403,7 @@ func (c *Controller) destroy(name string, confirm bool) error {
 		return fmt.Errorf("stop VM before destroying it")
 	}
 	if !vm.Disposable && !confirm {
-		return fmt.Errorf("non-disposable VM destruction requires --confirm")
+		return needsConfirm("non-disposable VM destruction requires --confirm")
 	}
 	if err = c.stopConsole(name); err != nil {
 		return err

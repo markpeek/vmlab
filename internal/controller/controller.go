@@ -139,7 +139,10 @@ func (c *Controller) Handle(ctx context.Context, r protocol.Request) protocol.Re
 	}
 	data, msg, err := c.dispatch(r)
 	if err != nil {
-		return protocol.Failure(err)
+		response := protocol.Failure(err)
+		var refusal needsConfirm
+		response.NeedsConfirm = errors.As(err, &refusal)
+		return response
 	}
 	if r.Operation == protocol.HostDoctor {
 		ok := true
@@ -180,6 +183,12 @@ func (c *Controller) dispatch(r protocol.Request) (any, string, error) {
 		return v, "run analyzed", err
 	case protocol.RunClean, protocol.VMDestroy:
 		err := c.destroy(r.Name, r.Confirm && r.Operation == protocol.VMDestroy)
+		var refusal needsConfirm
+		if r.Operation == protocol.RunClean && errors.As(err, &refusal) {
+			// run clean never destroys a kept VM, so a yes can't
+			// lift this refusal: point at vm destroy instead.
+			err = fmt.Errorf("VM %s isn't disposable; run clean only destroys VMs made by run start, so use vm destroy %s --confirm", r.Name, r.Name)
+		}
 		return nil, "VM destroyed", err
 	case protocol.RunCollect:
 		v, err := c.collect(r.Name)
@@ -787,7 +796,7 @@ func (c *Controller) helper(program string) string {
 // name or host command is supplied by the requesting client.
 func (c *Controller) initHost(confirm bool) error {
 	if !confirm {
-		return fmt.Errorf("host initialization requires --confirm")
+		return needsConfirm("host initialization requires --confirm")
 	}
 	if c.Config.StorageBackend == config.StorageFile {
 		return c.initFileStorage()
@@ -804,3 +813,10 @@ func (c *Controller) initHost(confirm bool) error {
 	_, err := c.run(zfs, "create", "-p", "-o", "canmount=off", "-o", "mountpoint=none", c.Config.ZFSRoot)
 	return err
 }
+
+// needsConfirm is a refusal that --confirm lifts: the request would destroy
+// or discard something that can't be recovered. Handle marks its response,
+// so a client can ask and send the request again with confirm.
+type needsConfirm string
+
+func (e needsConfirm) Error() string { return string(e) }

@@ -1273,3 +1273,45 @@ func TestMissingRecordsAreNamed(t *testing.T) {
 		}
 	}
 }
+
+func TestRefusalsThatConfirmLiftsAreMarked(t *testing.T) {
+	dir, _, c := testController(t)
+	seed(t, c, dir)
+	createTest(t, c, "kept", false, false)
+	for _, r := range []protocol.Request{
+		{Operation: protocol.VMDestroy, Name: "kept"},
+		{Operation: protocol.TemplateRemove, Name: "base"},
+		{Operation: protocol.HostInit},
+	} {
+		r.Version = protocol.Version
+		if got := c.Handle(context.Background(), r); got.OK || !got.NeedsConfirm {
+			t.Errorf("%s: %+v", r.Operation, got)
+		}
+	}
+	// Other failures aren't, so a client never offers to confirm them.
+	got := c.Handle(context.Background(), protocol.Request{
+		Version:   protocol.Version,
+		Operation: protocol.TemplateRemove,
+		Name:      "nope",
+	})
+	if got.OK || got.NeedsConfirm || got.Message != "no template named nope" {
+		t.Fatalf("%+v", got)
+	}
+}
+
+// run clean never destroys a kept VM, so its refusal isn't one a yes could
+// lift: it names vm destroy instead.
+func TestRunCleanRefusesKeptVMs(t *testing.T) {
+	dir, _, c := testController(t)
+	seed(t, c, dir)
+	createTest(t, c, "keeper", false, false)
+	clean := request(protocol.RunClean, "keeper")
+	clean.Confirm = true
+	got := c.Handle(context.Background(), clean)
+	if got.OK || got.NeedsConfirm || !strings.Contains(got.Message, "use vm destroy keeper --confirm") {
+		t.Fatalf("%+v", got)
+	}
+	if !exists(c.path("vms", "keeper")) {
+		t.Fatal("run clean destroyed a kept VM")
+	}
+}

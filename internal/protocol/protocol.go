@@ -196,6 +196,9 @@ type Response struct {
 	OK      bool            `json:"ok"`
 	Message string          `json:"message"`
 	Data    json.RawMessage `json:"data,omitempty"`
+	// NeedsConfirm marks a refusal that the same request with confirm set
+	// would get past, so a client may ask its user and send it again.
+	NeedsConfirm bool `json:"needs_confirm,omitempty"`
 }
 
 func Status(ok bool, message string, data any) Response {

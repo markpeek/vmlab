@@ -318,7 +318,7 @@ func (c *Controller) removeRuns(r protocol.Request) (protocol.Runs, error) {
 		return protocol.Runs{}, err
 	}
 	if !r.Confirm {
-		return protocol.Runs{}, fmt.Errorf("run removal requires --confirm")
+		return protocol.Runs{}, needsConfirm("run removal requires --confirm")
 	}
 	out, err := c.summarize(selected, others)
 	if err != nil {

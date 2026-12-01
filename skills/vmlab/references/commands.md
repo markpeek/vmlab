@@ -307,6 +307,7 @@ hashes. If the analyzer is not installed on the host, `run analyze` fails
 with a message naming the run directory that is ready for offline analysis.
 
 Every response contains the protocol `version`, `ok`, `message`, and optional
-`data`.
+`data`. A refusal that `--confirm` would lift also has `needs_confirm: true`:
+get the user's approval before repeating the command with `--confirm`.
 Treat `ok=false` as a stopped workflow and surface `message`; do not parse
 human text to infer success.

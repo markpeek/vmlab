@@ -167,10 +167,13 @@ func TestNativeLab(t *testing.T) {
 	}
 	cli := func(args ...string) (protocol.Response, error) {
 		cmd := exec.CommandContext(ctx, clientBin, append([]string{"--socket", cfg.SocketPath, "--json"}, args...)...)
-		b, e := cmd.CombinedOutput()
+		// Only stdout is JSON; the client prints warnings on stderr.
+		var stderr bytes.Buffer
+		cmd.Stderr = &stderr
+		b, e := cmd.Output()
 		var r protocol.Response
 		if parse := json.Unmarshal(b, &r); parse != nil {
-			return r, fmt.Errorf("%v: %s: %w", args, b, parse)
+			return r, fmt.Errorf("%v: %s%s: %w", args, stderr.Bytes(), b, parse)
 		}
 		if e != nil || !r.OK {
 			return r, fmt.Errorf("%v: %s", args, r.Message)
@@ -206,7 +209,7 @@ func TestNativeLab(t *testing.T) {
 	}
 	must("kernel", "register", "acceptance-debug", symbols, "--kind", kind, "--guest-os", guestOS)
 	name := "go-acceptance"
-	must("vm", "create", name, "--template", "acceptance-base", "--kernel", "acceptance-debug", "--disposable", "--share-9p")
+	must("vm", "create", name, "--template", "acceptance-base", "--kernel", "acceptance-debug", "--disposable", "--share-9p", "--public-key", pub)
 	must("vm", "start", name)
 	t.Log("guest started; waiting for SSH")
 	remote := func(args ...string) ([]byte, error) {

@@ -86,7 +86,7 @@ func TestGuestFilesRefuseFIFOsAndHugeFiles(t *testing.T) {
 func TestProvisioningSurvivesHostileGuestFiles(t *testing.T) {
 	dir, _, c := testController(t)
 	seed(t, c, dir)
-	c.Config.GuestProxy = "http://192.0.2.1:3128"
+	c.Config.GuestProxy = "http://10.231.0.1:3128"
 	vm := createTest(t, c, "hostile", false, true)
 	kern, err := c.namedKernel("debug")
 	if err != nil {

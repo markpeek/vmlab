@@ -20,6 +20,8 @@ kernel:bridge
 kernel:nmdm
 kernel:tuntap
 kernel:vmm
+lab-bridge
+lab-cidr
 ssh-authorized-keys
 tpm:swtpm
 zfs-root

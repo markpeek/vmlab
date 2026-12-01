@@ -895,6 +895,11 @@ logs for offline analysis.
   operation or a new response field needs no change: an older daemon
   answers "unknown operation", and older clients ignore the field.
 - A connection carries one newline-terminated request of at most 1 MiB.
+- A VM's address is derived from its tap unit within `lab_cidr`, not
+  trusted from the record: a stopped VM reports the derived address and its
+  next start saves it, so changing `lab_cidr` moves every VM. Linux guests'
+  cloud-init instance ID includes the address, so cloud-init applies the
+  new network configuration.
 - A VM record's `owner` (`uid`, and `user` as named when recorded) is the
   caller whose request created it. Records from earlier releases have none.
 - Durable JSON records are written with `schema_version: 3`. Version 3

@@ -184,7 +184,9 @@ func writeModuleArchive(dest, prefix string, files []kernelFile) (err error) {
 
 func (c *Controller) seedFiles(vm model.VM, kern model.Kernel, keys []string) ([]fat.File, error) {
 	_, prefix, _ := strings.Cut(c.Config.LabCIDR, "/")
-	instance := vm.Name + "-" + fmt.Sprint(vm.CreatedAt)
+	// cloud-init applies network-config only to a new instance, so the
+	// address is part of the ID: a lab_cidr change reaches Linux guests.
+	instance := vm.Name + "-" + fmt.Sprint(vm.CreatedAt) + "-" + vm.Address
 	if kern.ManifestSHA256 != "" {
 		instance += "-" + kern.ManifestSHA256[:12]
 	}

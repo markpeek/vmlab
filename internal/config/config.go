@@ -22,6 +22,10 @@ import (
 
 const DefaultSocket = "/var/run/vmlab/control.sock"
 
+// DefaultLabCIDR is outside the ranges FreeBSD's network tests configure,
+// slirp's 10.0.2.0/24, and common home, container and cloud networks.
+const DefaultLabCIDR = "10.231.0.0/24"
+
 // Storage backends. ZFS keeps templates and VM disks as datasets and zvols;
 // file keeps them as image files under storage_root.
 const (
@@ -259,7 +263,7 @@ func Default() Config {
 		StateRoot:          "/var/db/vmlab",
 		ZFSRoot:            "zroot/vmlab",
 		Bridge:             "bridge99",
-		LabCIDR:            "192.0.2.0/24",
+		LabCIDR:            DefaultLabCIDR,
 		DefaultMemory:      "2G",
 		DefaultCPUs:        defaultGuestCPUs,
 		DumpSize:           defaultDumpSize,
@@ -487,10 +491,12 @@ func MemoryBytes(s string) (uint64, error) {
 	return SizeBytes(s)
 }
 
+// CIDR parses lab_cidr. VM addresses start at the subnet's 11th address,
+// so a prefix longer than 28 would leave room for none.
 func CIDR(s string) (netip.Prefix, error) {
 	p, err := netip.ParsePrefix(s)
-	if err != nil || !p.Addr().Is4() || p.Bits() > 30 {
-		return netip.Prefix{}, fmt.Errorf("lab_cidr must be IPv4 with prefix 30 or shorter")
+	if err != nil || !p.Addr().Is4() || p.Bits() > 28 {
+		return netip.Prefix{}, fmt.Errorf("lab_cidr must be IPv4 with prefix 28 or shorter: VM addresses start at .10")
 	}
 	return p.Masked(), nil
 }

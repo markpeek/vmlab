@@ -127,6 +127,14 @@ func (c *Controller) refresh(name string) (model.VM, error) {
 	if vm.Phase == model.Running && !c.owned(vm.PID, name) {
 		err = c.markStopped(&vm)
 	}
+	// A stopped VM gets the address its tap has in the current lab_cidr
+	// at its next start, which saves it; a running one keeps the address
+	// its guest was given.
+	if vm.Phase != model.Running {
+		if address, derr := c.labAddress(vm); derr == nil {
+			vm.Address = address
+		}
+	}
 	return vm, err
 }
 
@@ -177,6 +185,11 @@ func (c *Controller) startWith(name string, repair bool, generation *uint32) (vm
 	}
 	if err = c.checkSocketPaths(name); err != nil {
 		return vm, err
+	}
+	// A lab_cidr made smaller may have no address left for this VM's
+	// tap; status then shows the old one, which the guest can't use.
+	if _, err = c.labAddress(vm); err != nil {
+		return vm, fmt.Errorf("VM %s has no address in lab_cidr %s (%w); widen lab_cidr or recreate the VM", vm.Name, c.Config.LabCIDR, err)
 	}
 	if err = c.runnable(vm); err != nil {
 		return vm, err

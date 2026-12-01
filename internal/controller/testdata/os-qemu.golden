@@ -1,7 +1,7 @@
 == fresh
 /usr/sbin/ip -j -d link show dev bridge99
 /usr/sbin/ip link add name bridge99 type bridge
-/usr/sbin/ip addr add 192.0.2.1/24 dev bridge99
+/usr/sbin/ip addr add 10.231.0.1/24 dev bridge99
 /usr/sbin/ip link set dev bridge99 up
 /usr/sbin/ip -j -d link show dev tap0
 /usr/sbin/ip tuntap add dev tap0 mode tap

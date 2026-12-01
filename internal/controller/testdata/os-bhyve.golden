@@ -1,7 +1,7 @@
 == fresh
 /sbin/ifconfig bridge99
 /sbin/ifconfig bridge create name bridge99
-/sbin/ifconfig bridge99 inet 192.0.2.1/24
+/sbin/ifconfig bridge99 inet 10.231.0.1/24
 /sbin/ifconfig tap0
 /sbin/ifconfig tap create name tap0
 /sbin/ifconfig tap0 description vmlab:case

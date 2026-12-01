@@ -219,20 +219,20 @@ func TestGuestProxyValidation(t *testing.T) {
 	base := Default()
 	base.Hypervisor = Bhyve
 	base.Normalize()
-	for _, proxy := range []string{"http://192.0.2.1:3128", "http://192.0.2.1:3128/"} {
+	for _, proxy := range []string{"http://10.231.0.1:3128", "http://10.231.0.1:3128/"} {
 		c := base
 		c.GuestProxy = proxy
 		if err := c.Validate(); err != nil {
 			t.Fatal(proxy, err)
 		}
-		if c.ProxyURL() != "http://192.0.2.1:3128" || c.ProbeURL() != DefaultProxyProbe {
+		if c.ProxyURL() != "http://10.231.0.1:3128" || c.ProbeURL() != DefaultProxyProbe {
 			t.Fatal(c.ProxyURL(), c.ProbeURL())
 		}
 	}
-	for _, proxy := range []string{"http://192.0.2.5:3128", "https://192.0.2.1:3128", "http://192.0.2.1", "http://192.0.2.1:0", "http://u:p@192.0.2.1:3128", "http://192.0.2.1:3128/x", "http://proxy.example:3128", "http://192.0.2.1:3128?a=b"} {
+	for _, proxy := range []string{"http://10.231.0.5:3128", "https://10.231.0.1:3128", "http://10.231.0.1", "http://10.231.0.1:0", "http://u:p@10.231.0.1:3128", "http://10.231.0.1:3128/x", "http://proxy.example:3128", "http://10.231.0.1:3128?a=b"} {
 		c := base
 		c.GuestProxy = proxy
-		if err := c.Validate(); err == nil || !strings.Contains(err.Error(), "http://192.0.2.1:PORT") {
+		if err := c.Validate(); err == nil || !strings.Contains(err.Error(), "http://10.231.0.1:PORT") {
 			t.Error(proxy, err)
 		}
 	}
@@ -242,12 +242,12 @@ func TestGuestProxyValidation(t *testing.T) {
 		t.Error("accepted guest_proxy_apt_http without guest_proxy")
 	}
 	c = base
-	c.GuestProxy = "http://192.0.2.1:3128"
+	c.GuestProxy = "http://10.231.0.1:3128"
 	c.GuestProxyProbe = "ftp://example"
 	if c.Validate() == nil {
 		t.Error("accepted ftp probe")
 	}
-	if got := base.NoProxy(); got != "localhost,127.0.0.1,::1,192.0.2.0/24" {
+	if got := base.NoProxy(); got != "localhost,127.0.0.1,::1,10.231.0.0/24" {
 		t.Fatal(got)
 	}
 }
@@ -333,6 +333,15 @@ func TestDataDiskLimits(t *testing.T) {
 	for in, want := range map[string]uint64{"512M": 512 << 20, "50G": 50 << 30, "1T": 1 << 40} {
 		if n, err := DiskSize(in); err != nil || n != want {
 			t.Errorf("DiskSize(%q) = %d, %v", in, n, err)
+		}
+	}
+}
+
+// VM addresses start at .10, so lab_cidr needs a /28 or shorter.
+func TestLabCIDRLeavesRoomForVMs(t *testing.T) {
+	for cidr, ok := range map[string]bool{"10.231.0.0/24": true, "10.231.0.0/28": true, "10.231.0.0/29": false, "10.231.0.0/30": false, "::1/64": false} {
+		if _, err := CIDR(cidr); (err == nil) != ok {
+			t.Errorf("%s: %v", cidr, err)
 		}
 	}
 }

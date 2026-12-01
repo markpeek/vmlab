@@ -72,7 +72,7 @@ storage_backend = "file"
 ```
 
 The defaults use the `zroot/vmlab` dataset, bridge `bridge99` and the
-`192.0.2.0/24` network. vmlab creates the bridge and taps itself.
+`10.231.0.0/24` network. vmlab creates the bridge and taps itself.
 
 **5. Start the daemon.**
 
@@ -159,7 +159,7 @@ so use file storage:
 storage_backend = "file"
 ```
 
-The defaults use bridge `bridge99` and the `192.0.2.0/24` network. vmlab
+The defaults use bridge `bridge99` and the `10.231.0.0/24` network. vmlab
 creates the bridge and taps itself; keep NetworkManager or
 systemd-networkd from managing them.
 

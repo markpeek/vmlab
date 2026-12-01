@@ -25,6 +25,8 @@ kernel:bridge
 kernel:nmdm
 kernel:tuntap
 kernel:vmm
+lab-bridge
+lab-cidr
 linux-modules
 ssh-authorized-keys
 tpm:swtpm

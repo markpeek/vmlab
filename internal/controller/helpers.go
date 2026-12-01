@@ -14,6 +14,7 @@ import (
 	"syscall"
 
 	"vmlab/internal/config"
+	"vmlab/internal/model"
 )
 
 func exists(path string) bool { _, err := os.Lstat(path); return !os.IsNotExist(err) }
@@ -30,6 +31,18 @@ func firstFree(used map[uint16]bool) (uint16, error) {
 	}
 	return 0, fmt.Errorf("resource allocation exhausted")
 }
+
+// labAddress is vm's address in the current lab_cidr, derived from its tap
+// unit as at creation, so a changed lab_cidr moves VMs instead of leaving
+// them on the old subnet.
+func (c *Controller) labAddress(vm model.VM) (string, error) {
+	unit, ok := tapUnit(vm.Tap)
+	if !ok {
+		return "", fmt.Errorf("VM %s has no tap unit", vm.Name)
+	}
+	return addressFor(c.Config.LabCIDR, 10+unit)
+}
+
 func addressFor(cidr string, host uint16) (string, error) {
 	p, err := config.CIDR(cidr)
 	if err != nil {

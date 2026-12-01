@@ -296,7 +296,7 @@ func TestLinuxSeedAndPayload(t *testing.T) {
 		t.Fatal("seed directory is not private", err)
 	}
 	network := readFAT(t, vm.Seed, "network-config")
-	if !strings.Contains(network, `macaddress: "02:76:6d:00:00:00"`) || !strings.Contains(network, `"192.0.2.10/24"`) {
+	if !strings.Contains(network, `macaddress: "02:76:6d:00:00:00"`) || !strings.Contains(network, `"10.231.0.10/24"`) {
 		t.Fatal(network)
 	}
 	user := readFAT(t, vm.Seed, "user-data")
@@ -320,7 +320,7 @@ func TestLinuxSeedAndPayload(t *testing.T) {
 	}
 	// Debian cloud images rewrite apt's mirror lists with https:// after
 	// bootcmd on an instance's first boot, so the switch runs again later.
-	c.Config.GuestProxy, c.Config.GuestProxyAptHTTP = "http://192.0.2.1:3128", true
+	c.Config.GuestProxy, c.Config.GuestProxyAptHTTP = "http://10.231.0.1:3128", true
 	if vm, err = c.writeSeeds(vm); err != nil {
 		t.Fatal(err)
 	}

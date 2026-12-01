@@ -36,9 +36,13 @@ zfs_root = "zroot/vmlab"
 # --- Network ------------------------------------------------------------
 
 # A host-only bridge; guests get addresses from lab_cidr. The host takes
-# the first address.
+# the first address. The default avoids the ranges FreeBSD's network tests
+# use (192.0.2.0/24 and the other documentation ranges, 10.0.0.0/23,
+# 198.18.0.0/15) and slirp's 10.0.2.0/24; host doctor warns about overlaps.
+# Changing it moves every VM to its new address at its next start (user
+# guide 12.5).
 bridge = "bridge99"
-lab_cidr = "192.0.2.0/24"
+lab_cidr = "10.231.0.0/24"
 
 # --- VM defaults --------------------------------------------------------
 
@@ -104,7 +108,7 @@ build_max_bytes = "4G"
 
 # Off by default. An HTTP proxy you run on the bridge address. See "Guest
 # package access" in docs/03-user-guide.md, and vmlabd --print-squid-config.
-# guest_proxy = "http://192.0.2.1:3128"
+# guest_proxy = "http://10.231.0.1:3128"
 # URL host doctor fetches through the proxy (default: the Debian archive).
 # guest_proxy_probe = "http://deb.debian.org/debian/"
 # Switch Debian guests' package sources to http, so the proxy can cache them.

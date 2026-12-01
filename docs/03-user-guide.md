@@ -187,7 +187,7 @@ These are the settings you are most likely to change:
 | `ssh_authorized_keys` | unset | You want keys in every guest, such as a team's or an agent's (section 4.1). |
 | `storage_backend` | `"zfs"` | The host has no ZFS pool: use `"file"` (section 4.2). |
 | `zfs_root` | `"zroot/vmlab"` | Your pool or dataset has another name. |
-| `bridge`, `lab_cidr` | `"bridge99"`, `"192.0.2.0/24"` | They clash with the host's networks. |
+| `bridge`, `lab_cidr` | `"bridge99"`, `"10.231.0.0/24"` | They clash with the host's networks (section 12.5). |
 | `default_memory`, `default_cpus`, `dump_size` | `"2G"`, `2`, `"4G"` | VMs need other defaults. |
 | `max_cpus`, `max_memory`, `max_running_memory` | unset (no limit) | Lab users share the host and should not take all of its CPUs or memory. `max_cpus` and `max_memory` limit each VM; `max_running_memory` limits all running VMs together. The defaults must fit within them. Memory sizes here need a unit of M, G or T. |
 | `allowed_import_roots` | `["/usr/obj", "/var/tmp/vmlab-imports"]` | Templates or kernels live elsewhere. |
@@ -1216,7 +1216,7 @@ exists.
 ```sh
 # FreeBSD
 sysrc cloned_interfaces+=bridge99
-sysrc ifconfig_bridge99="inet 192.0.2.1/24 up"
+sysrc ifconfig_bridge99="inet 10.231.0.1/24 up"
 service netif cloneup bridge99   # or reboot
 ```
 
@@ -1251,7 +1251,7 @@ After editing the allowlist, run `squid -k reconfigure`.
 **3. Point vmlab at it.** In `vmlab.toml`:
 
 ```toml
-guest_proxy = "http://192.0.2.1:3128"
+guest_proxy = "http://10.231.0.1:3128"
 ```
 
 It must be `http://` with the bridge address and a port. Restart vmlabd and
@@ -1383,10 +1383,36 @@ Builds, generations, crash collection and `run analyze` work as for amd64.
   registers, which gdb can't use with an i386 kernel.
 - Linux hosts can't run i386 guests yet.
 
+### 12.5 Changing lab_cidr
+
+Each VM's address comes from its tap number within `lab_cidr`, so a new
+`lab_cidr` moves every VM: a stopped VM shows its new address in
+`vm status`, and its next start saves it and configures the guest with it
+(Linux guests through a new cloud-init instance). Running VMs keep their
+address until they stop. Tap N gets the subnet's address 10+N, so
+`lab_cidr` must be a /28 or larger; a VM whose tap has no address in a
+smaller new subnet refuses to start.
+
+Earlier versions defaulted to `192.0.2.0/24`, which FreeBSD's
+network tests also configure in guests. `host doctor` warns when
+`lab_cidr` overlaps a range those tests or slirp use. To move:
+
+1. Stop the VMs, then set `lab_cidr` in `vmlab.toml`, for example to the
+   default `10.231.0.0/24`.
+2. Give the bridge the new gateway (the first address), where it is created
+   at boot: `sysrc ifconfig_bridge99="inet 10.231.0.1/24 up"` and
+   `service netif restart bridge99` on FreeBSD, or the bridge's
+   systemd-networkd or netplan file on Linux. `host doctor`'s `lab-bridge`
+   check shows what it has.
+3. With `guest_proxy`, change it to the new gateway, regenerate squid's
+   configuration (`vmlabd --print-squid-config`) and restart squid.
+4. Update any pf or nftables rules that name the lab subnet.
+5. Restart vmlabd, run `vmlab host doctor`, and start the VMs.
+
 ## 13. JSON automation
 
 Without `--json`, commands print a summary for people: one line for a change,
-such as `VM started: dev (pid 4242, address 192.0.2.10, kernel generic-15)`,
+such as `VM started: dev (pid 4242, address 10.231.0.10, kernel generic-15)`,
 and a table or one field per line for the `list`, `status`, `stats` and `logs`
 commands. That text may change between releases, so scripts use `--json`.
 A failed request prints `vmlab: MESSAGE` on stderr and exits with status 2;

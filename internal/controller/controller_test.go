@@ -127,7 +127,7 @@ func TestCreatesDisposableVMWithExactResources(t *testing.T) {
 	dir, r, c := testController(t)
 	seed(t, c, dir)
 	vm := createTest(t, c, "case-one", false, true)
-	if vm.Dataset != "tank/vmlab/vms/case-one" || vm.Disk != "/dev/zvol/"+vm.Dataset+"/disk" || vm.DumpDataset != vm.Dataset+"/dump" || vm.ConsoleUnit != 0 || vm.Address != "192.0.2.10" {
+	if vm.Dataset != "tank/vmlab/vms/case-one" || vm.Disk != "/dev/zvol/"+vm.Dataset+"/disk" || vm.DumpDataset != vm.Dataset+"/dump" || vm.ConsoleUnit != 0 || vm.Address != "10.231.0.10" {
 		t.Fatalf("%+v", vm)
 	}
 	for _, args := range [][]string{{"create", "-p", "-o", "canmount=off", "-o", "mountpoint=none", "tank/vmlab/vms"}, {"create", "-o", "canmount=off", "-o", "mountpoint=none", vm.Dataset}, {"clone", "tank/vmlab/templates/base@ready", vm.Dataset + "/disk"}} {
@@ -140,7 +140,7 @@ func TestCreatesDisposableVMWithExactResources(t *testing.T) {
 		}
 	}
 	second := createTest(t, c, "case-two", false, true)
-	if second.ConsoleUnit != 1 || second.Tap != "tap1" || second.Address != "192.0.2.11" {
+	if second.ConsoleUnit != 1 || second.Tap != "tap1" || second.Address != "10.231.0.11" {
 		t.Fatal(second)
 	}
 }
@@ -277,7 +277,7 @@ func TestMountedGuestGetsKernelNetworkAndDumpSettings(t *testing.T) {
 		t.Fatal(err)
 	}
 	rc, err := os.ReadFile(filepath.Join(root, "etc/rc.conf"))
-	if err != nil || !strings.Contains(string(rc), `ifconfig_vtnet0="inet 192.0.2.10/24"`) || !strings.Contains(string(rc), `dumpdev="/dev/vtbd1"`) {
+	if err != nil || !strings.Contains(string(rc), `ifconfig_vtnet0="inet 10.231.0.10/24"`) || !strings.Contains(string(rc), `dumpdev="/dev/vtbd1"`) {
 		t.Fatalf("%s %v", rc, err)
 	}
 	data, err := os.ReadFile(filepath.Join(root, "boot/kernel/kernel"))
@@ -1104,7 +1104,7 @@ func TestCreateSkipsHostTaps(t *testing.T) {
 		Template: "base",
 		Kernel:   "debug",
 	})
-	if err != nil || first.Tap != "tap1" || first.Address != "192.0.2.11" {
+	if err != nil || first.Tap != "tap1" || first.Address != "10.231.0.11" {
 		t.Fatal(first.Tap, first.Address, err)
 	}
 	second, err := c.create(protocol.Request{

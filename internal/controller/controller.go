@@ -486,7 +486,7 @@ func (c *Controller) doctor() []protocol.DoctorCheck {
 		})
 	}
 	checks = append(checks, c.sshKeysCheck())
-	checks = append(checks, c.tpmCheck(), c.kernelStoreCheck(), c.artifactsCheck(), c.dataDisksCheck())
+	checks = append(checks, c.tpmCheck(), c.kernelStoreCheck(), c.artifactsCheck(), c.dataDisksCheck(), c.labCIDRCheck(), c.labBridgeCheck())
 	if c.Config.Hypervisor == config.QEMU || c.Config.AllowEmulation {
 		checks = append(checks, c.linuxModulesCheck())
 	}

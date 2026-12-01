@@ -73,8 +73,8 @@ func TestProxySettingsForSSHSessions(t *testing.T) {
 	if c.proxySetEnv() != "" || c.sshdManagedSettings() != sshdSettings {
 		t.Fatal(c.sshdManagedSettings())
 	}
-	c.Config.GuestProxy = "http://192.0.2.1:3128/"
-	want := "SetEnv http_proxy=http://192.0.2.1:3128 https_proxy=http://192.0.2.1:3128 HTTP_PROXY=http://192.0.2.1:3128 HTTPS_PROXY=http://192.0.2.1:3128 no_proxy=localhost,127.0.0.1,::1,192.0.2.0/24 NO_PROXY=localhost,127.0.0.1,::1,192.0.2.0/24"
+	c.Config.GuestProxy = "http://10.231.0.1:3128/"
+	want := "SetEnv http_proxy=http://10.231.0.1:3128 https_proxy=http://10.231.0.1:3128 HTTP_PROXY=http://10.231.0.1:3128 HTTPS_PROXY=http://10.231.0.1:3128 no_proxy=localhost,127.0.0.1,::1,10.231.0.0/24 NO_PROXY=localhost,127.0.0.1,::1,10.231.0.0/24"
 	if c.proxySetEnv() != want || c.sshdManagedSettings() != sshdSettings+"\n"+want {
 		t.Fatal(c.sshdManagedSettings())
 	}
@@ -103,11 +103,11 @@ func TestMountedFreeBSDGuestProxySettingsFollowConfig(t *testing.T) {
 		}
 		return string(b)
 	}
-	c.Config.GuestProxy = "http://192.0.2.1:3128"
+	c.Config.GuestProxy = "http://10.231.0.1:3128"
 	if err := c.configureGuest(vm, symbols, root); err != nil {
 		t.Fatal(err)
 	}
-	if ssh := read("etc/ssh/sshd_config"); !strings.HasPrefix(ssh, managedStart) || !strings.Contains(ssh, "SetEnv http_proxy=http://192.0.2.1:3128 ") || !strings.HasSuffix(ssh, "PermitRootLogin no\n") {
+	if ssh := read("etc/ssh/sshd_config"); !strings.HasPrefix(ssh, managedStart) || !strings.Contains(ssh, "SetEnv http_proxy=http://10.231.0.1:3128 ") || !strings.HasSuffix(ssh, "PermitRootLogin no\n") {
 		t.Fatal(ssh)
 	}
 	if pkg := read(pkgProxyFile); !strings.Contains(pkg, `FreeBSD-ports: { url: "https://pkg.FreeBSD.org/${ABI}/latest", mirror_type: "none" }`) {
@@ -152,17 +152,17 @@ func TestLinuxProxyScriptConfiguresAndRemoves(t *testing.T) {
 		}
 		return string(b)
 	}
-	c.Config.GuestProxy = "http://192.0.2.1:3128"
+	c.Config.GuestProxy = "http://10.231.0.1:3128"
 	c.Config.GuestProxyAptHTTP = true
 	run()
 	run() // a second boot changes nothing
-	if got := read("etc/apt/apt.conf.d/90vmlab-proxy"); got != "Acquire::http::Proxy \"http://192.0.2.1:3128\";\nAcquire::https::Proxy \"http://192.0.2.1:3128\";\n" {
+	if got := read("etc/apt/apt.conf.d/90vmlab-proxy"); got != "Acquire::http::Proxy \"http://10.231.0.1:3128\";\nAcquire::https::Proxy \"http://10.231.0.1:3128\";\n" {
 		t.Fatal(got)
 	}
 	if got := read("etc/ssh/sshd_config.d/51-vmlab-proxy.conf"); got != c.proxySetEnv()+"\n" {
 		t.Fatal(got)
 	}
-	if got := read("etc/dnf/dnf.conf"); got != "[main]\n# BEGIN vmlab proxy\nproxy=http://192.0.2.1:3128\n# END vmlab proxy\ngpgcheck=1\n" {
+	if got := read("etc/dnf/dnf.conf"); got != "[main]\n# BEGIN vmlab proxy\nproxy=http://10.231.0.1:3128\n# END vmlab proxy\ngpgcheck=1\n" {
 		t.Fatal(got)
 	}
 	if got := read("etc/apt/mirrors/debian.list") + read("etc/apt/mirrors/debian-security.list"); got != "http://deb.debian.org/debian\nhttp://security.debian.org/debian-security\n" {
@@ -222,7 +222,7 @@ func TestHostDoctorChecksGuestProxy(t *testing.T) {
 	if find() != nil {
 		t.Fatal("checked an unset proxy")
 	}
-	c.Config.GuestProxy = "http://192.0.2.1:3128"
+	c.Config.GuestProxy = "http://10.231.0.1:3128"
 	for _, tc := range []struct {
 		status int
 		err    error
@@ -234,7 +234,7 @@ func TestHostDoctorChecksGuestProxy(t *testing.T) {
 		{0, errors.New("connection refused"), false, "connection refused"},
 	} {
 		c.ProxyProbe = func(_ context.Context, proxy, target string) (int, error) {
-			if proxy != "http://192.0.2.1:3128" || target != config.DefaultProxyProbe {
+			if proxy != "http://10.231.0.1:3128" || target != config.DefaultProxyProbe {
 				t.Fatal(proxy, target)
 			}
 			return tc.status, tc.err

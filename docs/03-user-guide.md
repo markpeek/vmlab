@@ -1014,6 +1014,10 @@ Analyze the preserved core:
 vmlab run analyze panic-1
 ```
 
+It analyzes the VM's newest collected run. Runs are named by VM and time,
+so a VM created with the name of a destroyed one never picks up that VM's
+runs: only runs collected after it was created count.
+
 For a separately built driver, pass its loadable module. A sibling
 `MODULE.ko.debug` file is required:
 

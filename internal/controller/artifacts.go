@@ -268,14 +268,19 @@ func verifyCore(dir string) error {
 	}
 	return nil
 }
-func latestRun(root, name string) (string, error) {
+
+// latestRun is the newest run directory of the VM name, collected at or
+// after since, the VM's creation. Runs are named by VM and collection time,
+// so a destroyed VM's runs keep its name; since keeps a new VM of that name
+// from analyzing them.
+func latestRun(root, name string, since uint64) (string, error) {
 	entries, err := os.ReadDir(root)
 	if err != nil {
 		return "", err
 	}
 	// Exact VM names and canonical numbers keep other VMs' artifacts out.
 	// Order optional fixed-width retry suffixes within the same timestamp.
-	latest := ""
+	latest, earlier := "", false
 	var foundStamp, foundAttempt uint64
 	for _, item := range entries {
 		suffix, ok := strings.CutPrefix(item.Name(), name+"-")
@@ -283,8 +288,8 @@ func latestRun(root, name string) (string, error) {
 			continue
 		}
 		stamp, retry, hasRetry := strings.Cut(suffix, "-")
-		n, err := strconv.ParseUint(stamp, 10, 64)
-		if err != nil || strconv.FormatUint(n, 10) != stamp {
+		collected, err := strconv.ParseUint(stamp, 10, 64)
+		if err != nil || strconv.FormatUint(collected, 10) != stamp {
 			continue
 		}
 		var attempt uint64
@@ -294,9 +299,16 @@ func latestRun(root, name string) (string, error) {
 				continue
 			}
 		}
-		if latest == "" || n > foundStamp || (n == foundStamp && attempt > foundAttempt) {
-			latest, foundStamp, foundAttempt = item.Name(), n, attempt
+		if collected < since {
+			earlier = true
+			continue
 		}
+		if latest == "" || collected > foundStamp || (collected == foundStamp && attempt > foundAttempt) {
+			latest, foundStamp, foundAttempt = item.Name(), collected, attempt
+		}
+	}
+	if latest == "" && earlier {
+		return "", fmt.Errorf("no collected run for VM %s since it was created; the earlier runs under its name are from a VM it replaced", name)
 	}
 	if latest == "" {
 		return "", fmt.Errorf("no collected run for %s", name)
@@ -544,7 +556,7 @@ func (c *Controller) analyze(name string, paths []string) (string, error) {
 	if err != nil {
 		return "", err
 	}
-	dir, err := latestRun(c.Config.ArtifactRoot, name)
+	dir, err := latestRun(c.Config.ArtifactRoot, name, vm.CreatedAt)
 	if err != nil {
 		return "", err
 	}

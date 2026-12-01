@@ -512,7 +512,7 @@ func TestFileFailedCollectionCanRetryImmediately(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	latest, err := latestRun(c.Config.ArtifactRoot, vm.Name)
+	latest, err := latestRun(c.Config.ArtifactRoot, vm.Name, 0)
 	if err != nil || latest != out {
 		t.Fatal("analysis would select wrong retry", latest, out, err)
 	}
@@ -637,7 +637,7 @@ func TestLatestRunValidatesAndOrdersRetrySuffixes(t *testing.T) {
 	if err := os.Symlink(outside, filepath.Join(root, "vm-9999-000001")); err != nil {
 		t.Fatal(err)
 	}
-	got, err := latestRun(root, "vm")
+	got, err := latestRun(root, "vm", 0)
 	if err != nil || filepath.Base(got) != "vm-10-000002" {
 		t.Fatal(got, err)
 	}

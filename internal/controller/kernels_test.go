@@ -487,7 +487,7 @@ func TestRunExport(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	run := filepath.Join(c.Config.ArtifactRoot, "case-5")
+	run := filepath.Join(c.Config.ArtifactRoot, "case-12345")
 	if err = store.Write(filepath.Join(run, "kernel.json"), kern); err != nil {
 		t.Fatal(err)
 	}

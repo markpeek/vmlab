@@ -53,6 +53,7 @@ func qemuController(t *testing.T, backend string) (string, *runner.Real, *Contro
 			t.Fatal(err)
 		}
 	}
+	c.Clock = fakeClock{}
 	return dir, r, c
 }
 

@@ -1120,10 +1120,11 @@ func (c *Controller) removeKernel(name string) error {
 // exportRun copies the files of a run's kernel into the run directory, at
 // their paths under kernel/, so it can be analyzed without this host.
 func (c *Controller) exportRun(name string) (string, error) {
-	if _, err := c.load(name); err != nil {
+	vm, err := c.load(name)
+	if err != nil {
 		return "", err
 	}
-	dir, err := latestRun(c.Config.ArtifactRoot, name)
+	dir, err := latestRun(c.Config.ArtifactRoot, name, vm.CreatedAt)
 	if err != nil {
 		return "", err
 	}

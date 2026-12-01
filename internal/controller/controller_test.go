@@ -88,6 +88,9 @@ func testController(t *testing.T) (string, *runner.Real, *Controller) {
 	}
 	// Tests don't depend on the host's hw.vmm.maxcpu.
 	c.VMMMaxCPUs = func() (uint16, bool) { return 0, false }
+	// One clock from creation to collection, as on a host: a run is only
+	// the VM's when collected after it was created.
+	c.Clock = fakeClock{}
 	return dir, r, c
 }
 func seed(t *testing.T, c *Controller, dir string) {
@@ -832,12 +835,33 @@ func TestLatestRunIgnoresOtherVMsAndOrdersNumerically(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	got, err := latestRun(root, "foo")
+	got, err := latestRun(root, "foo", 0)
 	if err != nil || filepath.Base(got) != "foo-1000" {
 		t.Fatal(got, err)
 	}
-	if _, err = latestRun(root, "fo"); err == nil {
+	if _, err = latestRun(root, "fo", 0); err == nil {
 		t.Fatal("matched another VM's runs")
+	}
+}
+
+func TestRunsOfAReplacedVMAreIgnored(t *testing.T) {
+	root := t.TempDir()
+	for _, dir := range []string{"vm-100", "vm-200"} {
+		if err := os.Mkdir(filepath.Join(root, dir), 0700); err != nil {
+			t.Fatal(err)
+		}
+	}
+	// A VM created at 150 owns only the run collected at 200.
+	if got, err := latestRun(root, "vm", 150); err != nil || filepath.Base(got) != "vm-200" {
+		t.Fatal(got, err)
+	}
+	// A VM created after both has no runs yet, and is told why.
+	if _, err := latestRun(root, "vm", 300); err == nil || !strings.Contains(err.Error(), "from a VM it replaced") {
+		t.Fatal(err)
+	}
+	// Collection in the second the VM was created counts.
+	if got, err := latestRun(root, "vm", 200); err != nil || filepath.Base(got) != "vm-200" {
+		t.Fatal(got, err)
 	}
 }
 func TestImportSwappedForSymlinkCannotEscapeRoot(t *testing.T) {

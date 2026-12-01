@@ -573,6 +573,7 @@ vmlab --json vm stats test-1
 | `--kernel-args ARGS` | Extra Linux kernel arguments | Linux only. Space-separated words of letters, digits and `_.,:=/+@-`, such as `"oops=panic nokaslr"`. |
 | `--guest-debug` | Also install the `.debug` files in the guest | FreeBSD only; see below. |
 | `--tpm swtpm` or `none` | TPM 2.0 for the guest | Defaults to the template's choice (section 12.1). |
+| `--disk SIZE` | Blank data disk, such as `50G` | Repeatable; see "Data disks" below. |
 
 `vm set NAME --cpus N --memory SIZE` changes a stopped VM's vCPUs or memory
 for its next start; give either or both. If the administrator lowers a limit,
@@ -580,6 +581,50 @@ for its next start; give either or both. If the administrator lowers a limit,
 `vm start` also refuses a VM whose memory, added to that of the running VMs,
 would exceed `max_running_memory`. `host doctor` reports the defaults and
 limits in `capabilities.limits`.
+
+**Data disks.** `--disk SIZE`, repeated, gives `vm create` or `run start`
+blank disks for the guest to use, such as for the ZFS test suite or GEOM
+tests. Sizes are whole MiB, such as `512M` or `50G`. The disks are fixed
+when the VM is created, keep their contents across stops and starts, and are
+destroyed with the VM; `run collect` never copies them, and the host never
+reads them.
+
+The guest finds them by serial, which stays the same whatever other disks
+the VM has:
+
+| Guest | Disk N |
+|---|---|
+| FreeBSD | The disk whose ident is `vmlab-dataN` (`diskinfo -s vtbd2` prints it); also `/dev/diskid/DISK-vmlab-dataN` when `kern.geom.label.disk_ident.enable=1`, which FreeBSD release images turn off in `loader.conf` |
+| Linux | `/dev/disk/by-id/virtio-vmlab-dataN` |
+
+On FreeBSD, this finds disk 0's device:
+
+```sh
+for d in $(sysctl -n kern.disks); do
+    if [ "$(diskinfo -s $d)" = vmlab-data0 ]; then echo $d; fi
+done
+```
+
+They follow the system disk, the dump disk and any seed and payload disks
+in the guest's disk order, so on a FreeBSD guest prepared by mounting they
+are `vtbd2` onward. For example, to run the ZFS test suite on three disks:
+
+```text
+vmlab vm create zfs-1 --template T --kernel K --disposable \
+    --disk 8G --disk 8G --disk 8G
+vmlab vm start zfs-1 && vmlab vm wait zfs-1 --ssh
+vmlab vm ssh zfs-1 -- 'kyua -v test_suites.FreeBSD.disks="vtbd2 vtbd3 vtbd4" \
+    test -k /usr/tests/sys/cddl/zfs/Kyuafile'
+```
+
+The disks are sparse: they take pool or file-system space only as the guest
+writes, up to their size. The administrator caps them with
+`max_data_disks` per VM (at most 5), `max_data_disk_size` per disk, and
+`max_data_disk_total` for the declared size of every VM's data disks
+together. The defaults are 4, `64G` and `256G`; `max_data_disks = 0`
+disables data disks. `host doctor` warns when that total is more than the
+free space under the storage root, since guests filling their disks would
+fill it.
 
 FreeBSD guests receive the kernel's `kernel` and `.ko` files. Its
 `.debug` files (about 600 MB for a GENERIC build) stay on the host, where

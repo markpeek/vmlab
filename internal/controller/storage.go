@@ -52,6 +52,14 @@ func (c *Controller) validateVMStorage(v model.VM) error {
 	if backend(v.StorageBackend) != c.Config.StorageBackend {
 		return fmt.Errorf("VM storage backend does not match configuration")
 	}
+	if len(v.DataDisks) > model.MaxDataDisks {
+		return fmt.Errorf("VM state has %d data disks, more than %d", len(v.DataDisks), model.MaxDataDisks)
+	}
+	for _, d := range v.DataDisks {
+		if _, e := config.DiskSize(d.Size); e != nil {
+			return fmt.Errorf("VM state: %w", e)
+		}
+	}
 	if c.Config.StorageBackend == config.StorageFile {
 		dir := c.filePath("vms", v.Name)
 		if v.Dataset != "" || v.DumpDataset != "" || v.Disk != filepath.Join(dir, "disk.raw") || v.DumpDevice != filepath.Join(dir, "dump.raw") {
@@ -299,8 +307,68 @@ func (c *Controller) removeTemplateDisk(t model.Template) error {
 	return err
 }
 
-func (c *Controller) createDisks(name string, t model.Template) (v model.VM, err error) {
+// dataDiskName is the file or dataset name of a VM's data disk i.
+func dataDiskName(i int) string { return fmt.Sprintf("data%d", i) }
+
+// dataDiskSerial is the disk serial a guest finds data disk i by: the
+// disk ident (diskinfo -s) on FreeBSD, /dev/disk/by-id/virtio-vmlab-dataN on
+// Linux.
+func dataDiskSerial(i int) string { return "vmlab-" + dataDiskName(i) }
+
+// dataDiskPaths are the devices or files of v's data disks, derived from
+// its storage rather than stored, so a record can't name another device.
+func (c *Controller) dataDiskPaths(v model.VM) []string {
+	paths := []string{}
+	for i := range v.DataDisks {
+		if c.Config.StorageBackend == config.StorageFile {
+			paths = append(paths, filepath.Join(c.filePath("vms", v.Name), dataDiskName(i)+".raw"))
+		} else {
+			paths = append(paths, "/dev/zvol/"+v.Dataset+"/"+dataDiskName(i))
+		}
+	}
+	return paths
+}
+
+// createDataDisks adds v's data disks: sparse zvols with volmode=dev, so
+// the host never tastes what the guest writes to them, or sparse files.
+// Neither reserves space.
+func (c *Controller) createDataDisks(v model.VM) error {
+	for i, d := range v.DataDisks {
+		if c.Config.StorageBackend == config.StorageFile {
+			if e := createSparseFile(c.dataDiskPaths(v)[i], d.Size); e != nil {
+				return e
+			}
+			continue
+		}
+		if _, e := c.run(zfs, "create", "-s", "-V", d.Size, "-o", "volmode=dev", v.Dataset+"/"+dataDiskName(i)); e != nil {
+			return e
+		}
+	}
+	return nil
+}
+
+func createSparseFile(path, size string) error {
+	n, e := config.DiskSize(size)
+	if e != nil {
+		return e
+	}
+	if e = privatePath(path, true); e != nil {
+		return e
+	}
+	f, e := os.OpenFile(path, os.O_RDWR|os.O_CREATE|os.O_EXCL, 0600)
+	if e != nil {
+		return e
+	}
+	if e = f.Truncate(int64(n)); e != nil {
+		_ = f.Close()
+		return e
+	}
+	return f.Close()
+}
+
+func (c *Controller) createDisks(name string, t model.Template, data []model.DataDisk) (v model.VM, err error) {
 	v.Name = name
+	v.DataDisks = data
 	v.StorageBackend = c.Config.StorageBackend
 	if c.Config.StorageBackend == config.StorageFile {
 		in, e := c.openImage(t.Disk)
@@ -343,6 +411,9 @@ func (c *Controller) createDisks(name string, t model.Template) (v model.VM, err
 		if err = allocateImage(nil, v.DumpDevice, n); err != nil {
 			return v, err
 		}
+		if err = c.createDataDisks(v); err != nil {
+			return v, err
+		}
 		err = syncDirectory(filepath.Dir(dir))
 		return v, err
 	}
@@ -368,7 +439,10 @@ func (c *Controller) createDisks(name string, t model.Template) (v model.VM, err
 	if _, err = c.run(zfs, "clone", t.Snapshot, v.Dataset+"/disk"); err != nil {
 		return v, err
 	}
-	_, err = c.run(zfs, "create", "-V", c.Config.DumpSize, v.DumpDataset)
+	if _, err = c.run(zfs, "create", "-V", c.Config.DumpSize, v.DumpDataset); err != nil {
+		return v, err
+	}
+	err = c.createDataDisks(v)
 	return v, err
 }
 

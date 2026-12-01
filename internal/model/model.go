@@ -71,6 +71,15 @@ func osOrDefault(s string) string {
 	return s
 }
 
+// MaxDataDisks is how many data disks a VM can have: bhyve places them on
+// the free functions of the dump disk's PCI slot.
+const MaxDataDisks = 5
+
+// DataDisk is one of a VM's data disks.
+type DataDisk struct {
+	Size string `json:"size"`
+}
+
 type Template struct {
 	Record
 	Name string `json:"name"`
@@ -223,6 +232,9 @@ type VM struct {
 	DumpDataset    string `json:"dump_dataset"`
 	DumpDevice     string `json:"dump_device"`
 	DumpMethod     string `json:"dump_method,omitempty"`
+	// DataDisks are blank disks the guest owns, after the dump disk. The
+	// host never reads them; their paths follow from the VM's name.
+	DataDisks []DataDisk `json:"data_disks,omitempty"`
 
 	// Seed provisioning: the seed and payload disks.
 	Seed    string `json:"seed,omitempty"`

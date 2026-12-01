@@ -774,6 +774,11 @@ rebooting, or otherwise resolving the operator's DDB/GDB-versus-dump choice.
 
 The dedicated dump disk (raw file or ZVOL) is always the guest's second
 virtio disk (`vtbd1` on FreeBSD). Seed and payload disks never displace it.
+Data disks come after them: functions 3:3 to 3:7 of the dump disk's slot on
+bhyve, and PCI addresses 0x10 onward on QEMU, each with serial
+`vmlab-dataN`. They are sparse ZVOLs with `volmode=dev`, so the host's GEOM
+never tastes them, or sparse files beside the system disk. Their paths are
+derived from the VM's name and index, not stored.
 
 Collection follows the VM's dump method:
 

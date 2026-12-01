@@ -311,3 +311,28 @@ func TestEmulationSettings(t *testing.T) {
 		t.Fatal(e)
 	}
 }
+
+func TestDataDiskLimits(t *testing.T) {
+	c := Default()
+	c.Normalize()
+	if e := c.Validate(); e != nil || c.MaxDataDisks != 4 {
+		t.Fatal(c.MaxDataDisks, e)
+	}
+	for _, change := range []func(*Config){
+		func(c *Config) { c.MaxDataDisks = 6 },
+		func(c *Config) { c.MaxDataDiskSize = "1000" },
+		func(c *Config) { c.MaxDataDiskTotal = "0G" },
+		func(c *Config) { c.MaxDataDiskSize, c.MaxDataDiskTotal = "100G", "50G" },
+	} {
+		bad := c
+		change(&bad)
+		if bad.Validate() == nil {
+			t.Errorf("accepted %d %q %q", bad.MaxDataDisks, bad.MaxDataDiskSize, bad.MaxDataDiskTotal)
+		}
+	}
+	for in, want := range map[string]uint64{"512M": 512 << 20, "50G": 50 << 30, "1T": 1 << 40} {
+		if n, e := DiskSize(in); e != nil || n != want {
+			t.Errorf("DiskSize(%q) = %d, %v", in, n, e)
+		}
+	}
+}

@@ -16,6 +16,8 @@ import (
 	"strings"
 
 	"github.com/pelletier/go-toml/v2"
+
+	"vmlab/internal/model"
 )
 
 const DefaultSocket = "/var/run/vmlab/control.sock"
@@ -96,9 +98,16 @@ type Config struct {
 	DumpSize      string `toml:"dump_size"`
 	// MaxCPUs and MaxMemory limit one VM, and MaxRunningMemory the memory
 	// of all running VMs together. Unset means no limit.
-	MaxCPUs           uint16 `toml:"max_cpus,omitempty"`
-	MaxMemory         string `toml:"max_memory,omitempty"`
-	MaxRunningMemory  string `toml:"max_running_memory,omitempty"`
+	MaxCPUs          uint16 `toml:"max_cpus,omitempty"`
+	MaxMemory        string `toml:"max_memory,omitempty"`
+	MaxRunningMemory string `toml:"max_running_memory,omitempty"`
+	// MaxDataDisks, MaxDataDiskSize and MaxDataDiskTotal limit the data
+	// disks of one VM, each disk, and the declared size of every VM's data
+	// disks together. MaxDataDisks 0 disables data disks; an empty size has
+	// no limit.
+	MaxDataDisks      uint16 `toml:"max_data_disks"`
+	MaxDataDiskSize   string `toml:"max_data_disk_size,omitempty"`
+	MaxDataDiskTotal  string `toml:"max_data_disk_total,omitempty"`
 	SSHAuthorizedKeys string `toml:"ssh_authorized_keys,omitempty"`
 
 	// What lab users may use.
@@ -254,6 +263,9 @@ func Default() Config {
 		DefaultMemory:      "2G",
 		DefaultCPUs:        defaultGuestCPUs,
 		DumpSize:           defaultDumpSize,
+		MaxDataDisks:       4,
+		MaxDataDiskSize:    "64G",
+		MaxDataDiskTotal:   "256G",
 		AllowedImportRoots: []string{"/usr/obj", "/var/tmp/vmlab-imports"},
 		AllowedPassthrough: []string{},
 	}
@@ -609,7 +621,40 @@ func (c Config) validateLimits() error {
 			return fmt.Errorf("max_memory %s exceeds max_running_memory %s", c.MaxMemory, c.MaxRunningMemory)
 		}
 	}
+	return c.validateDataDiskLimits()
+}
+
+// validateDataDiskLimits checks the data disk limits.
+func (c Config) validateDataDiskLimits() error {
+	if c.MaxDataDisks > model.MaxDataDisks {
+		return fmt.Errorf("max_data_disks %d exceeds %d, the most a VM can have", c.MaxDataDisks, model.MaxDataDisks)
+	}
+	for _, limit := range []struct{ key, value string }{{"max_data_disk_size", c.MaxDataDiskSize}, {"max_data_disk_total", c.MaxDataDiskTotal}} {
+		if limit.value == "" {
+			continue
+		}
+		if _, e := DiskSize(limit.value); e != nil {
+			return fmt.Errorf("%s: %w", limit.key, e)
+		}
+	}
+	if c.MaxDataDiskSize != "" && c.MaxDataDiskTotal != "" {
+		one, _ := SizeBytes(c.MaxDataDiskSize)
+		all, _ := SizeBytes(c.MaxDataDiskTotal)
+		if one > all {
+			return fmt.Errorf("max_data_disk_size %s exceeds max_data_disk_total %s", c.MaxDataDiskSize, c.MaxDataDiskTotal)
+		}
+	}
 	return nil
+}
+
+// DiskSize is the bytes in a data disk size: positive whole MiB, such as
+// "512M" or "50G", so it suits a zvol's block size.
+func DiskSize(s string) (uint64, error) {
+	n, e := SizeBytes(s)
+	if e != nil || n == 0 || n%(1<<20) != 0 {
+		return 0, fmt.Errorf("disk size %q must be a whole number of MiB, such as 512M or 50G", s)
+	}
+	return n, nil
 }
 
 // ResolveStorageRoots follows administrator-configured aliases once before

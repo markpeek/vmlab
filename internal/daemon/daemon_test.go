@@ -27,7 +27,7 @@ func TestSocketRequests(t *testing.T) {
 		name, input string
 		ok          bool
 		calls       int
-	}{{"success", "{\"version\":3,\"operation\":\"template_list\"}\n", true, 1}, {"bad version", "{\"version\":1,\"operation\":\"template_list\"}\n", false, 0}, {"malformed", "{\n", false, 0}} {
+	}{{"success", "{\"version\":4,\"operation\":\"template_list\"}\n", true, 1}, {"bad version", "{\"version\":1,\"operation\":\"template_list\"}\n", false, 0}, {"malformed", "{\n", false, 0}} {
 		t.Run(scenario.name, func(t *testing.T) {
 			server, client := net.Pipe()
 			defer func() { _ = client.Close() }()
@@ -88,7 +88,7 @@ func TestRequestsCarryTheCallersIdentity(t *testing.T) {
 	h := &identityHandler{}
 	done := make(chan error, 1)
 	go func() { defer func() { _ = conn.Close() }(); done <- Serve(identify(context.Background(), conn, h)) }()
-	if _, e = client.Write([]byte("{\"version\":3,\"operation\":\"template_list\"}\n")); e != nil {
+	if _, e = client.Write([]byte("{\"version\":4,\"operation\":\"template_list\"}\n")); e != nil {
 		t.Fatal(e)
 	}
 	if _, e = bufio.NewReader(client).ReadBytes('\n'); e != nil {
@@ -111,7 +111,7 @@ func TestUnreadableCredentialsAreRefused(t *testing.T) {
 		defer func() { _ = server.Close() }()
 		done <- Serve(context.Background(), server, refuse{errors.New("read peer credentials: no")})
 	}()
-	if _, e := client.Write([]byte("{\"version\":3,\"operation\":\"template_list\"}\n")); e != nil {
+	if _, e := client.Write([]byte("{\"version\":4,\"operation\":\"template_list\"}\n")); e != nil {
 		t.Fatal(e)
 	}
 	line, e := bufio.NewReader(client).ReadBytes('\n')

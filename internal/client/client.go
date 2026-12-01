@@ -178,6 +178,7 @@ func Command() *cobra.Command {
 			f.StringVar(&publicKey, "public-key", "", "SSH public key file to authorize in the guest (default: "+PublicKeyVariable+", then public_key in vmlab/client.toml, then the identity's .pub file)")
 			f.BoolVar(&r.NoSSHKey, "no-ssh-key", false, "Send no public key, create the VM even if no SSH key reaches the guest, and then leave the guest's authorized_keys as the template has it")
 			cmd.MarkFlagsMutuallyExclusive("public-key", "no-ssh-key")
+			f.StringArrayVar(&r.DataDisks, "disk", nil, "Add a blank data disk of this size, such as 50G; repeat for more (host doctor shows the limits)")
 			f.StringVar(&memory, "memory", "", "Guest memory, such as 4G (default: default_memory)")
 			f.Uint16Var(&cpus, "cpus", 0, "vCPU count (default: default_cpus)")
 			if operation == protocol.VMCreate {

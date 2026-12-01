@@ -11,8 +11,8 @@ import (
 
 // Version is the protocol version. Raise it when a request field is added,
 // removed, renamed or changes meaning, or an operation is renamed or removed;
-// docs/02-architecture.md has the rule. Version 3 added the creator's SSH key.
-const Version = 3
+// docs/02-architecture.md has the rule. Version 4 added data disks.
+const Version = 4
 const MaxRequest = 1024 * 1024
 
 type Request struct {
@@ -41,6 +41,8 @@ type Request struct {
 	CPUs       *uint16 `json:"cpus,omitempty"`
 	Memory     *string `json:"memory,omitempty"`
 	Disposable bool    `json:"disposable,omitempty"`
+	// DataDisks are the sizes of a new VM's data disks, such as "50G".
+	DataDisks []string `json:"data_disks,omitempty"`
 	// DumpMethod selects how a guest crash is captured.
 	DumpMethod string `json:"dump_method,omitempty"`
 	// KernelArgs are extra Linux kernel arguments for direct kernel boot.
@@ -236,6 +238,10 @@ type Limits struct {
 	MaxMemory        string `json:"max_memory,omitempty"`
 	MaxRunningMemory string `json:"max_running_memory,omitempty"`
 	VMMMaxCPUs       uint16 `json:"vmm_max_cpus,omitempty"`
+	// MaxDataDisks is 0 when data disks are disabled.
+	MaxDataDisks     uint16 `json:"max_data_disks"`
+	MaxDataDiskSize  string `json:"max_data_disk_size,omitempty"`
+	MaxDataDiskTotal string `json:"max_data_disk_total,omitempty"`
 }
 
 // Doctor is the data of a host_doctor response.

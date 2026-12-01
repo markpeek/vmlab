@@ -138,8 +138,10 @@ The lab group is a privileged group by design. Any member can:
 - boot arbitrary kernels and use allowlisted passthrough devices;
 - consume host memory, CPUs and disk through templates, VM disks and dumps.
   The administrator can cap each VM's vCPUs and memory (`max_cpus`,
-  `max_memory`) and the memory of all running VMs (`max_running_memory`),
-  but not per user, and there are no disk quotas;
+  `max_memory`), the memory of all running VMs (`max_running_memory`) and
+  data disks (`max_data_disks`, `max_data_disk_size`,
+  `max_data_disk_total`), but not per user. Templates, system disks and dumps
+  have no quota;
 - read every collected artifact, including crash dumps that contain guest
   memory;
 - stop, reset, collect and destroy any disposable VM, including other users'
@@ -184,6 +186,7 @@ guest.
 | Template UFS root (mount provisioning, FreeBSD guests on bhyve) | host kernel UFS, read-write | Mounted `nosuid,noexec`: while it is mounted, the guest's root mode replaces the mount point's 0700, so a lab user may reach its files, but can't run a setuid binary planted there. Reads and writes go through `os.Root`, so symlinks cannot redirect them. Each file is opened without blocking and must be regular by fstat, since a guest can put a FIFO where a file is expected and an open would hang the daemon. Files read are capped at 1 MiB and directories at 4096 entries. `fsck_ffs -p` checks the file system first, and a damaged one is not mounted. The host kernel and `fsck_ffs`, as root, still parse the image. |
 | Linux guest ext2/3/4 root (Linux guests on QEMU) | `e2fsck` and `debugfs` (e2fsprogs, userspace), read-write, as root | Not mounted: e2fsprogs works on the partition device. vmlabd reads the GPT and superblock itself first and leaves other roots to the guest. `e2fsck -p` runs before anything is written, and a root it can't fix stops the start. Names read from the guest's module directory must match a conservative character set before they go back to debugfs; otherwise a name with spaces or quotes could become a second command, such as one copying a host file into the guest. debugfs output is capped at 64 MiB like every command's, and the trees it lists are then bounded in depth and size. `e2fsck -fn` checks the result. e2fsprogs still parses the image as root. |
 | Guest partition tables | host kernel: GEOM tastes md devices and zvols on FreeBSD, `losetup --partscan` on Linux; `gpart show`; vmlabd's own GPT reader | The host kernel parses a guest's partition table whenever its disk is attached. vmlabd's GPT reader for Linux roots skips the CRC checks and the backup GPT, so it can disagree with the kernel's view; it only chooses where e2fsprogs looks. |
+| Data disks | none | Not parsed. Their zvols have `volmode=dev`, so GEOM never tastes them, and file-backend data disks are never attached on the host. They are not mounted, collected or read. They are sparse, so a guest that fills them uses storage-root space up to their declared size, capped by `max_data_disk_total`; `host doctor` warns when that cap exceeds the free space. |
 | Linux dump disk (kdump) | host kernel ext4/ext2fs, read-only | Mounted `ro,noload,nosuid,nodev,noexec` on Linux and `ro,nosuid,noexec` ext2fs on FreeBSD. Files are copied through `os.Root`, opened without blocking and regular by fstat, not by the guest's directory entry. Together they may not exceed the guest's memory plus 25% and 64 MiB, since a sparse file can claim more than the disk holds. Only the newest crash directory is copied, by its guest-set mtime, which picks a dump rather than protecting anything. |
 | FreeBSD dump device | `savecore`, as root | Parses the raw dump the guest wrote. Bounded by the 30-minute timeout; a dump it can't extract stays on the device. |
 | FreeBSD kernel dump headers | `internal/kerneldump` (Go) | Bounds and parity checks, version and block-size checks, and identical leading and trailing headers. Fuzzed (`FuzzLocate`). The header's strings go into `info.N` filtered to printable text, with the version string's later lines indented, so they can't drive a terminal or add a line that passes for one of the file's fields. |

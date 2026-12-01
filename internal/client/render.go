@@ -74,6 +74,13 @@ func renderVMChange(w io.Writer, operation protocol.Operation, r protocol.Respon
 		details = append(details, "address "+v.Address, "kernel "+kernelLabel(v))
 	case protocol.VMCreate:
 		details = append(details, guestLabel(v), resourcesLabel(v), "kernel "+kernelLabel(v), "address "+v.Address)
+		switch n := len(v.DataDisks); n {
+		case 0:
+		case 1:
+			details = append(details, "1 data disk")
+		default:
+			details = append(details, fmt.Sprintf("%d data disks", n))
+		}
 	case protocol.VMSet:
 		details = append(details, resourcesLabel(v))
 	case protocol.VMSetKernel:
@@ -102,6 +109,18 @@ func resourcesLabel(v model.VM) string {
 		unit = "vCPU"
 	}
 	return fmt.Sprintf("%d %s, %s memory", v.CPUs, unit, v.Memory)
+}
+
+// dataDisksLabel lists v's data disk sizes, such as "50G, 50G".
+func dataDisksLabel(v model.VM) string {
+	if len(v.DataDisks) == 0 {
+		return ""
+	}
+	sizes := []string{}
+	for _, d := range v.DataDisks {
+		sizes = append(sizes, d.Size)
+	}
+	return strings.Join(sizes, ", ")
 }
 
 // phaseLabel is the VM's phase with the guest state or, once it stopped,
@@ -153,6 +172,7 @@ func renderStatus(w io.Writer, data json.RawMessage) error {
 	add("address", v.Address)
 	add("tap", v.Tap)
 	add("dump method", v.DumpMethod)
+	add("data disks", dataDisksLabel(v))
 	if v.GDBPort != nil {
 		add("gdb port", strconv.FormatUint(uint64(*v.GDBPort), 10))
 	}

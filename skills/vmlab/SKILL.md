@@ -29,7 +29,9 @@ the same on every host and guest.
      must share one (`arch`, absent means `amd64`).
    - `limits`: the default vCPUs and memory and any administrator limits
      (`max_cpus`, `max_memory`, `max_running_memory`, and bhyve's
-     `vmm_max_cpus`). Size `--cpus` and `--memory` within them.
+     `vmm_max_cpus`). Size `--cpus` and `--memory` within them. Data disk
+     limits are `max_data_disks` (0: none allowed), `max_data_disk_size`
+     and `max_data_disk_total`.
 
    Plan with them; do not discover limits by trial.
 2. Inspect `template list`, `kernel list` and `vm list` (existing VMs and
@@ -113,6 +115,11 @@ reasons. When diagnosing a panic, read
 - To test a kernel change, run `vm build` on the user's VM and restart it. Don't
   register a kernel or create a VM per build, and don't `kernel remove`,
   `vm set-kernel` or `vm set` without the user's approval.
+- Add data disks (`--disk SIZE`) only when the user asked for a storage test
+  or approves them, and size them to the test: they are sparse but can fill
+  the host's pool as the guest writes. Find them in the guest by serial
+  (FreeBSD: the disk whose `diskinfo -s` ident is `vmlab-dataN`; Linux:
+  `/dev/disk/by-id/virtio-vmlab-dataN`).
 - Guests can install packages only when `host doctor` reports a passing
   `guest-proxy` check; their SSH sessions then have the proxy variables, and
   apt, dnf and pkg are already configured. Without it, tell the user packages

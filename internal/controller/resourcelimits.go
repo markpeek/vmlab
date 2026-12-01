@@ -2,10 +2,16 @@ package controller
 
 import (
 	"fmt"
+	"math"
+	"strconv"
+	"strings"
+
+	"golang.org/x/sys/unix"
 
 	"vmlab/internal/config"
 	"vmlab/internal/model"
 	"vmlab/internal/protocol"
+	"vmlab/internal/store"
 )
 
 // checkLimits refuses a VM whose vCPUs or memory exceed the administrator's
@@ -66,6 +72,66 @@ func (c *Controller) checkRunningMemory(v model.VM) error {
 	return nil
 }
 
+// checkDataDisks turns a new VM's data disk sizes into disks, within the
+// administrator's limits. others are the existing VMs, whose declared sizes
+// count toward max_data_disk_total.
+func (c *Controller) checkDataDisks(sizes []string, others []model.VM) ([]model.DataDisk, error) {
+	if len(sizes) == 0 {
+		return nil, nil
+	}
+	l := c.Config
+	if l.MaxDataDisks == 0 {
+		return nil, fmt.Errorf("data disks are disabled on this host: max_data_disks is 0")
+	}
+	if len(sizes) > int(l.MaxDataDisks) {
+		return nil, fmt.Errorf("%d data disks exceeds max_data_disks %d", len(sizes), l.MaxDataDisks)
+	}
+	limit, _ := config.SizeBytes(l.MaxDataDiskSize)
+	disks := []model.DataDisk{}
+	var total uint64
+	for _, s := range sizes {
+		n, e := config.DiskSize(s)
+		if e != nil {
+			return nil, e
+		}
+		if l.MaxDataDiskSize != "" && n > limit {
+			return nil, fmt.Errorf("data disk %s exceeds max_data_disk_size %s", s, l.MaxDataDiskSize)
+		}
+		total = addBytes(total, n)
+		disks = append(disks, model.DataDisk{Size: s})
+	}
+	if l.MaxDataDiskTotal == "" {
+		return disks, nil
+	}
+	for _, v := range others {
+		total = addBytes(total, dataDiskBytes(v))
+	}
+	if most, _ := config.SizeBytes(l.MaxDataDiskTotal); total > most {
+		return nil, fmt.Errorf("these data disks would bring all VMs' data disks to %s, over max_data_disk_total %s; destroy VMs you no longer need or ask for less", sizeString(total), l.MaxDataDiskTotal)
+	}
+	return disks, nil
+}
+
+// dataDiskBytes is the declared size of v's data disks.
+func dataDiskBytes(v model.VM) uint64 {
+	var n uint64
+	for _, d := range v.DataDisks {
+		size, _ := config.DiskSize(d.Size)
+		n = addBytes(n, size)
+	}
+	return n
+}
+
+// addBytes is a + b, held at the largest uint64 rather than wrapping, so
+// sizes near the 2^63 that DiskSize allows can't add up to less than a
+// limit.
+func addBytes(a, b uint64) uint64 {
+	if a+b < a {
+		return math.MaxUint64
+	}
+	return a + b
+}
+
 // sizeString writes n bytes in the largest unit that divides it exactly.
 func sizeString(n uint64) string {
 	for _, u := range []struct {
@@ -87,6 +153,9 @@ func (c *Controller) limits() protocol.Limits {
 		MaxCPUs:          c.Config.MaxCPUs,
 		MaxMemory:        c.Config.MaxMemory,
 		MaxRunningMemory: c.Config.MaxRunningMemory,
+		MaxDataDisks:     c.Config.MaxDataDisks,
+		MaxDataDiskSize:  c.Config.MaxDataDiskSize,
+		MaxDataDiskTotal: c.Config.MaxDataDiskTotal,
 	}
 	if c.Config.Hypervisor == config.Bhyve {
 		if n, ok := c.VMMMaxCPUs(); ok {
@@ -119,4 +188,82 @@ func (c *Controller) setResources(r protocol.Request) (model.VM, error) {
 		return v, fmt.Errorf("VM %s: %w", v.Name, e)
 	}
 	return next, c.save(next)
+}
+
+// dataDisksCheck warns when the data disks allowed, or already declared,
+// exceed the free space under the storage root. Data disks are sparse, and
+// the storage root usually shares the host's root pool, so guests filling
+// them would fill it.
+func (c *Controller) dataDisksCheck() protocol.DoctorCheck {
+	check := protocol.DoctorCheck{
+		Name: "data-disks",
+		OK:   true,
+	}
+	if c.Config.MaxDataDisks == 0 {
+		check.Detail = "disabled (max_data_disks = 0)"
+		return check
+	}
+	vms, e := store.List[model.VM](c.stateDir("vms"))
+	if e != nil {
+		check.OK, check.Detail = false, e.Error()
+		return check
+	}
+	var declared uint64
+	for _, v := range vms {
+		declared = addBytes(declared, dataDiskBytes(v))
+	}
+	budget, name := declared, "the "+sizeString(declared)+" of data disks declared"
+	if c.Config.MaxDataDiskTotal != "" {
+		budget, _ = config.SizeBytes(c.Config.MaxDataDiskTotal)
+		name = "max_data_disk_total " + c.Config.MaxDataDiskTotal
+	}
+	check.Detail = "none declared"
+	if declared > 0 {
+		check.Detail = sizeString(declared) + " declared"
+	}
+	if c.Config.MaxDataDiskTotal != "" {
+		check.Detail += " of max_data_disk_total " + c.Config.MaxDataDiskTotal
+	}
+	free, where, e := c.storageFree()
+	switch {
+	case e != nil:
+		check.Warn = true
+		check.Detail += "; free space unknown: " + e.Error()
+	case budget > free:
+		check.Warn = true
+		fix := "Lower max_data_disk_total, or set max_data_disks = 0"
+		if c.Config.MaxDataDiskTotal == "" {
+			fix = "Free space there, or remove data disks"
+		}
+		// A quota bounds what guests can fill to the dataset, not the pool.
+		if c.Config.StorageBackend == config.StorageZFS {
+			fix += ", or set a ZFS quota on " + c.Config.ZFSRoot
+		}
+		check.Detail = fmt.Sprintf("%s exceeds the %.1fG free in %s; guests filling their sparse data disks would fill it. %s", name, gib(free), where, fix)
+	default:
+		check.Detail += fmt.Sprintf("; %.1fG free in %s", gib(free), where)
+	}
+	return check
+}
+
+func gib(n uint64) float64 { return float64(n) / (1 << 30) }
+
+// storageFree is the space available under the storage root.
+func (c *Controller) storageFree() (uint64, string, error) {
+	if c.Config.StorageBackend == config.StorageFile {
+		var st unix.Statfs_t
+		if e := unix.Statfs(c.Config.StorageRoot, &st); e != nil {
+			return 0, c.Config.StorageRoot, e
+		}
+		return uint64(st.Bavail) * uint64(st.Bsize), c.Config.StorageRoot, nil
+	}
+	out, e := c.run(zfs, "get", "-Hp", "-o", "value", "available", c.Config.ZFSRoot)
+	if e != nil {
+		return 0, c.Config.ZFSRoot, e
+	}
+	n, e := strconv.ParseUint(strings.TrimSpace(out), 10, 64)
+	if e != nil {
+		return 0, c.Config.ZFSRoot, fmt.Errorf("zfs reported available %q", strings.TrimSpace(out))
+	}
+	return n, c.Config.ZFSRoot, nil
 }

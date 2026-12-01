@@ -70,23 +70,30 @@ func TestGoldenLifecycles(t *testing.T) {
 		vm    protocol.Request
 	}{
 		{"bhyve-zfs-freebsd", testController, seed, protocol.Request{
-			Template: "base",
-			Kernel:   "debug",
-			TPM:      model.TPMSwtpm,
-			GDBPort:  &port,
+			Template:  "base",
+			Kernel:    "debug",
+			DataDisks: []string{"50G", "512M"},
+			TPM:       model.TPMSwtpm,
+			GDBPort:   &port,
 		}},
-		{"bhyve-file-freebsd", goldenFileController, seed, protocol.Request{Template: "base", Kernel: "debug"}},
+		{"bhyve-file-freebsd", goldenFileController, seed, protocol.Request{
+			Template:  "base",
+			Kernel:    "debug",
+			DataDisks: []string{"1G"},
+		}},
 		{"bhyve-zfs-linux", testController, seedLinux, protocol.Request{
-			Template: "debian",
-			Kernel:   "linux-debug",
-			Share9P:  true,
+			Template:  "debian",
+			Kernel:    "linux-debug",
+			DataDisks: []string{"8G"},
+			Share9P:   true,
 		}},
 		{"qemu-zfs-linux", qemuZFS, seedLinux, protocol.Request{
-			Template: "debian",
-			Kernel:   "linux-debug",
-			TPM:      model.TPMSwtpm,
-			Share9P:  true,
-			GDBPort:  &port,
+			Template:  "debian",
+			Kernel:    "linux-debug",
+			DataDisks: []string{"8G", "8G"},
+			TPM:       model.TPMSwtpm,
+			Share9P:   true,
+			GDBPort:   &port,
 		}},
 		{"qemu-file-linux-kdump", qemuFile, seedLinux, protocol.Request{
 			Template:   "debian",

@@ -205,6 +205,10 @@ func (h *qemuEngine) args(v model.VM) ([]string, error) {
 	if v.Payload != "" {
 		args = append(args, "-drive", "if=none,id=payload0,format=raw,readonly=on,file="+q(v.Payload), "-device", "virtio-blk-pci,drive=payload0,bus=pcie.0,addr=0x6,serial=vmlab-payload")
 	}
+	for i, path := range c.dataDiskPaths(v) {
+		id := dataDiskName(i)
+		args = append(args, "-drive", "if=none,id="+id+",format=raw,file="+q(path), "-device", fmt.Sprintf("virtio-blk-pci,drive=%s,bus=pcie.0,addr=0x%x,serial=%s", id, 0x10+i, dataDiskSerial(i)))
+	}
 	nic := "virtio-net-pci,netdev=net0,bus=pcie.0,addr=0x7,mac=" + v.MAC
 	if v.Emulated {
 		// The card's option ROM is x86 code, which other firmware rejects.

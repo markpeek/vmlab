@@ -167,3 +167,80 @@ func TestSizeString(t *testing.T) {
 		}
 	}
 }
+
+func TestCreateEnforcesDataDiskLimits(t *testing.T) {
+	dir, _, c := testController(t)
+	seed(t, c, dir)
+	c.Config.MaxDataDisks, c.Config.MaxDataDiskSize, c.Config.MaxDataDiskTotal = 3, "10G", "20G"
+	create := func(name string, disks ...string) protocol.Response {
+		r := request(protocol.VMCreate, name)
+		r.Template, r.Kernel, r.Disposable, r.DataDisks = "base", "debug", true, disks
+		return c.Handle(context.Background(), r)
+	}
+	for _, bad := range []struct {
+		disks []string
+		want  string
+	}{
+		{[]string{"1G", "1G", "1G", "1G"}, "4 data disks exceeds max_data_disks 3"},
+		{[]string{"11G"}, "exceeds max_data_disk_size 10G"},
+		{[]string{"1000"}, "whole number of MiB"},
+		{[]string{"0M"}, "whole number of MiB"},
+		{[]string{"10G", "10G", "1M"}, "over max_data_disk_total 20G"},
+	} {
+		if got := create("bad", bad.disks...); got.OK || !strings.Contains(got.Message, bad.want) {
+			t.Errorf("%v: %v %q, want %q", bad.disks, got.OK, got.Message, bad.want)
+		}
+	}
+	if got := create("one", "10G", "5G"); !got.OK {
+		t.Fatal(got.Message)
+	}
+	// Existing VMs' disks count toward the total.
+	if got := create("two", "6G"); got.OK || !strings.Contains(got.Message, "would bring all VMs' data disks to 21G") {
+		t.Fatalf("%v %q", got.OK, got.Message)
+	}
+	if got := create("two", "5G"); !got.OK {
+		t.Fatal(got.Message)
+	}
+	// Without a per-disk limit, sizes that add up past 2^64 must not wrap
+	// below the total.
+	c.Config.MaxDataDiskSize = ""
+	if got := create("huge", "8388608T", "8388608T"); got.OK || !strings.Contains(got.Message, "over max_data_disk_total 20G") {
+		t.Fatalf("%v %q", got.OK, got.Message)
+	}
+	c.Config.MaxDataDisks = 0
+	if got := create("three", "1G"); got.OK || !strings.Contains(got.Message, "data disks are disabled") {
+		t.Fatalf("%v %q", got.OK, got.Message)
+	}
+	if got := create("three"); !got.OK {
+		t.Fatal("a VM without data disks needs none allowed:", got.Message)
+	}
+}
+
+func TestDataDiskRecordsAreChecked(t *testing.T) {
+	dir, _, c := testController(t)
+	seed(t, c, dir)
+	v := createTest(t, c, "case", false, true)
+	for _, disks := range [][]model.DataDisk{
+		make([]model.DataDisk, model.MaxDataDisks+1),
+		{{Size: "1G"}, {Size: "../x"}},
+	} {
+		bad := v
+		bad.DataDisks = disks
+		for i := range bad.DataDisks {
+			if bad.DataDisks[i].Size == "" {
+				bad.DataDisks[i].Size = "1G"
+			}
+		}
+		if e := c.validateVMStorage(bad); e == nil {
+			t.Errorf("accepted data disks %v", disks)
+		}
+	}
+	v.DataDisks = []model.DataDisk{{Size: "1G"}, {Size: "2G"}}
+	if e := c.validateVMStorage(v); e != nil {
+		t.Fatal(e)
+	}
+	// Paths come from the VM's dataset, never from the record.
+	if got := c.dataDiskPaths(v); len(got) != 2 || got[1] != "/dev/zvol/"+v.Dataset+"/data1" {
+		t.Fatal(got)
+	}
+}

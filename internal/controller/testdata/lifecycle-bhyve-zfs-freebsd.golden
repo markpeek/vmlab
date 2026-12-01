@@ -17,6 +17,14 @@
  "dump_dataset": "tank/vmlab/vms/case/dump",
  "dump_device": "/dev/zvol/tank/vmlab/vms/case/dump",
  "dump_method": "dump-disk",
+ "data_disks": [
+  {
+   "size": "50G"
+  },
+  {
+   "size": "512M"
+  }
+ ],
  "tap": "tap0",
  "mac": "02:76:6d:00:00:00",
  "address": "192.0.2.10",
@@ -54,6 +62,14 @@
  "dump_dataset": "tank/vmlab/vms/case/dump",
  "dump_device": "/dev/zvol/tank/vmlab/vms/case/dump",
  "dump_method": "dump-disk",
+ "data_disks": [
+  {
+   "size": "50G"
+  },
+  {
+   "size": "512M"
+  }
+ ],
  "tap": "tap0",
  "mac": "02:76:6d:00:00:00",
  "address": "192.0.2.10",
@@ -102,6 +118,10 @@
     "com1,/dev/nmdm0A",
     "-l",
     "bootrom,$DIR/firmware",
+    "-s",
+    "3:3,virtio-blk,/dev/zvol/tank/vmlab/vms/case/data0,ser=vmlab-data0",
+    "-s",
+    "3:4,virtio-blk,/dev/zvol/tank/vmlab/vms/case/data1,ser=vmlab-data1",
     "-G",
     "127.0.0.1:2345",
     "-l",
@@ -134,6 +154,14 @@
  "dump_dataset": "tank/vmlab/vms/case/dump",
  "dump_device": "/dev/zvol/tank/vmlab/vms/case/dump",
  "dump_method": "dump-disk",
+ "data_disks": [
+  {
+   "size": "50G"
+  },
+  {
+   "size": "512M"
+  }
+ ],
  "tap": "tap0",
  "mac": "02:76:6d:00:00:00",
  "address": "192.0.2.10",
@@ -178,6 +206,14 @@
  "dump_dataset": "tank/vmlab/vms/case/dump",
  "dump_device": "/dev/zvol/tank/vmlab/vms/case/dump",
  "dump_method": "dump-disk",
+ "data_disks": [
+  {
+   "size": "50G"
+  },
+  {
+   "size": "512M"
+  }
+ ],
  "tap": "tap0",
  "mac": "02:76:6d:00:00:00",
  "address": "192.0.2.10",
@@ -213,16 +249,18 @@ null
 /sbin/zfs create -o canmount=off -o mountpoint=none tank/vmlab/vms/case
 /sbin/zfs clone tank/vmlab/templates/base@ready tank/vmlab/vms/case/disk
 /sbin/zfs create -V 4G tank/vmlab/vms/case/dump
+/sbin/zfs create -s -V 50G -o volmode=dev tank/vmlab/vms/case/data0
+/sbin/zfs create -s -V 512M -o volmode=dev tank/vmlab/vms/case/data1
 /sbin/ifconfig bridge99 addm tap0 up
 /sbin/ifconfig tap0 up
 /usr/local/libexec/vmlab-console --detach --pidfile $DIR/run/vms/case/console.pid --output $DIR/run/vms/case/console-broker.log --device /dev/nmdm0B --socket $DIR/run/vms/case/console.sock --log $DIR/run/vms/case/serial.log
-/usr/local/libexec/vmlab-supervise --detach --pidfile $DIR/run/vms/case/hypervisor.pid --output $DIR/run/vms/case/hypervisor.log --status $DIR/run/vms/case/exit.json --tpm-program /usr/local/bin/swtpm --tpm-state $DIR/state/tpm/case --tpm-socket $DIR/run/vms/case/tpm/swtpm.sock --tpm-log $DIR/run/vms/case/tpm/swtpm.log --tpm-pidfile $DIR/run/vms/case/tpm/swtpm.pid --tpm-exited $DIR/run/vms/case/tpm/exited -- /usr/sbin/bhyve -c 2 -m 2G -u -H -P -D -s 0,hostbridge -s 2,virtio-blk,/dev/zvol/tank/vmlab/vms/case/disk -s 3,virtio-blk,/dev/zvol/tank/vmlab/vms/case/dump -s 4,virtio-net,tap0,mac=02:76:6d:00:00:00 -s 31,lpc -l com1,/dev/nmdm0A -l bootrom,$DIR/firmware -G 127.0.0.1:2345 -l tpm,swtpm,$DIR/run/vms/case/tpm/swtpm.sock case
+/usr/local/libexec/vmlab-supervise --detach --pidfile $DIR/run/vms/case/hypervisor.pid --output $DIR/run/vms/case/hypervisor.log --status $DIR/run/vms/case/exit.json --tpm-program /usr/local/bin/swtpm --tpm-state $DIR/state/tpm/case --tpm-socket $DIR/run/vms/case/tpm/swtpm.sock --tpm-log $DIR/run/vms/case/tpm/swtpm.log --tpm-pidfile $DIR/run/vms/case/tpm/swtpm.pid --tpm-exited $DIR/run/vms/case/tpm/exited -- /usr/sbin/bhyve -c 2 -m 2G -u -H -P -D -s 0,hostbridge -s 2,virtio-blk,/dev/zvol/tank/vmlab/vms/case/disk -s 3,virtio-blk,/dev/zvol/tank/vmlab/vms/case/dump -s 4,virtio-net,tap0,mac=02:76:6d:00:00:00 -s 31,lpc -l com1,/dev/nmdm0A -l bootrom,$DIR/firmware -s 3:3,virtio-blk,/dev/zvol/tank/vmlab/vms/case/data0,ser=vmlab-data0 -s 3:4,virtio-blk,/dev/zvol/tank/vmlab/vms/case/data1,ser=vmlab-data1 -G 127.0.0.1:2345 -l tpm,swtpm,$DIR/run/vms/case/tpm/swtpm.sock case
 /usr/sbin/bhyvectl --vm=case --force-reset
 /usr/sbin/bhyvectl --vm=case --destroy
 /sbin/ifconfig bridge99 addm tap0 up
 /sbin/ifconfig tap0 up
 /usr/local/libexec/vmlab-console --detach --pidfile $DIR/run/vms/case/console.pid --output $DIR/run/vms/case/console-broker.log --device /dev/nmdm0B --socket $DIR/run/vms/case/console.sock --log $DIR/run/vms/case/serial.log
-/usr/local/libexec/vmlab-supervise --detach --pidfile $DIR/run/vms/case/hypervisor.pid --output $DIR/run/vms/case/hypervisor.log --status $DIR/run/vms/case/exit.json --tpm-program /usr/local/bin/swtpm --tpm-state $DIR/state/tpm/case --tpm-socket $DIR/run/vms/case/tpm/swtpm.sock --tpm-log $DIR/run/vms/case/tpm/swtpm.log --tpm-pidfile $DIR/run/vms/case/tpm/swtpm.pid --tpm-exited $DIR/run/vms/case/tpm/exited -- /usr/sbin/bhyve -c 2 -m 2G -u -H -P -D -s 0,hostbridge -s 2,virtio-blk,/dev/zvol/tank/vmlab/vms/case/disk -s 3,virtio-blk,/dev/zvol/tank/vmlab/vms/case/dump -s 4,virtio-net,tap0,mac=02:76:6d:00:00:00 -s 31,lpc -l com1,/dev/nmdm0A -l bootrom,$DIR/firmware -G 127.0.0.1:2345 -l tpm,swtpm,$DIR/run/vms/case/tpm/swtpm.sock case
+/usr/local/libexec/vmlab-supervise --detach --pidfile $DIR/run/vms/case/hypervisor.pid --output $DIR/run/vms/case/hypervisor.log --status $DIR/run/vms/case/exit.json --tpm-program /usr/local/bin/swtpm --tpm-state $DIR/state/tpm/case --tpm-socket $DIR/run/vms/case/tpm/swtpm.sock --tpm-log $DIR/run/vms/case/tpm/swtpm.log --tpm-pidfile $DIR/run/vms/case/tpm/swtpm.pid --tpm-exited $DIR/run/vms/case/tpm/exited -- /usr/sbin/bhyve -c 2 -m 2G -u -H -P -D -s 0,hostbridge -s 2,virtio-blk,/dev/zvol/tank/vmlab/vms/case/disk -s 3,virtio-blk,/dev/zvol/tank/vmlab/vms/case/dump -s 4,virtio-net,tap0,mac=02:76:6d:00:00:00 -s 31,lpc -l com1,/dev/nmdm0A -l bootrom,$DIR/firmware -s 3:3,virtio-blk,/dev/zvol/tank/vmlab/vms/case/data0,ser=vmlab-data0 -s 3:4,virtio-blk,/dev/zvol/tank/vmlab/vms/case/data1,ser=vmlab-data1 -G 127.0.0.1:2345 -l tpm,swtpm,$DIR/run/vms/case/tpm/swtpm.sock case
 /usr/sbin/bhyvectl --vm=case --force-poweroff
 /usr/sbin/bhyvectl --vm=case --destroy
 /sbin/savecore -k $DIR/out /dev/zvol/tank/vmlab/vms/case/dump

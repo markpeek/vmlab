@@ -89,6 +89,11 @@ func (h *bhyveEngine) args(v model.VM) ([]string, error) {
 	if v.Payload != "" {
 		args = append(args, "-s", "3:2,virtio-blk,"+v.Payload+",ro")
 	}
+	// Data disks take the slot's remaining functions, so they follow the
+	// dump disk, seed and payload in the guest's disk order.
+	for i, path := range c.dataDiskPaths(v) {
+		args = append(args, "-s", fmt.Sprintf("3:%d,virtio-blk,%s,ser=%s", 3+i, path, dataDiskSerial(i)))
+	}
 	if v.Share9P {
 		args = append(args, "-s", "30,virtio-9p,labshare="+c.share(v.Name))
 	}

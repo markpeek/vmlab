@@ -38,6 +38,8 @@ func TestRenderReadableOutput(t *testing.T) {
 		PID:       &pid,
 		StartedAt: &started,
 	}
+	withDisks := vm
+	withDisks.DataDisks = []model.DataDisk{{Size: "50G"}, {Size: "8G"}}
 	for _, c := range []struct {
 		name      string
 		operation protocol.Operation
@@ -48,6 +50,7 @@ func TestRenderReadableOutput(t *testing.T) {
 		{"no data", protocol.VMDestroy, protocol.Success("VM destroyed", nil), "VM destroyed\n"},
 		{"start", protocol.VMStart, protocol.Success("VM started", vm), "VM started: t1 (pid 42, address 192.0.2.13, kernel generic-15)\n"},
 		{"create", protocol.VMCreate, protocol.Success("VM created", vm), "VM created: t1 (freebsd/amd64 on bhyve, 4 vCPUs, 3G memory, kernel generic-15, address 192.0.2.13)\n"},
+		{"create with disks", protocol.VMCreate, protocol.Success("VM created", withDisks), "VM created: t1 (freebsd/amd64 on bhyve, 4 vCPUs, 3G memory, kernel generic-15, address 192.0.2.13, 2 data disks)\n"},
 		{"set", protocol.VMSet, protocol.Success("VM settings changed", vm), "VM settings changed: t1 (4 vCPUs, 3G memory)\n"},
 		{"stop", protocol.VMStop, protocol.Success("VM stopped", vm), "VM stopped: t1\n"},
 		{"collect", protocol.RunCollect, protocol.Success("run collected", "/artifacts/t1-1"), "run collected: /artifacts/t1-1\n"},
@@ -115,5 +118,17 @@ func TestFailuresGoToStderrUnlessJSON(t *testing.T) {
 		if !strings.Contains(stdout.String(), c.stdout) || (c.stdout == "" && stdout.Len() > 0) || stderr.String() != c.stderr {
 			t.Errorf("json %v: stdout %q, stderr %q", c.json, stdout.String(), stderr.String())
 		}
+	}
+}
+
+func TestStatusListsDataDisks(t *testing.T) {
+	v := model.VM{
+		Name:      "t1",
+		DataDisks: []model.DataDisk{{Size: "50G"}, {Size: "8G"}},
+		Phase:     model.Created,
+	}
+	var out bytes.Buffer
+	if e := render(&out, false, protocol.VMStatus, protocol.Success("VM status", v)); e != nil || !strings.Contains(out.String(), "data disks:  50G, 8G\n") {
+		t.Fatalf("%v\n%s", e, out.String())
 	}
 }

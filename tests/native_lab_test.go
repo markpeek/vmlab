@@ -209,7 +209,7 @@ func TestNativeLab(t *testing.T) {
 	}
 	must("kernel", "register", "acceptance-debug", symbols, "--kind", kind, "--guest-os", guestOS)
 	name := "go-acceptance"
-	must("vm", "create", name, "--template", "acceptance-base", "--kernel", "acceptance-debug", "--disposable", "--share-9p", "--public-key", pub)
+	must("vm", "create", name, "--template", "acceptance-base", "--kernel", "acceptance-debug", "--disposable", "--share-9p", "--disk", "64M", "--public-key", pub)
 	must("vm", "start", name)
 	t.Log("guest started; waiting for SSH")
 	remote := func(args ...string) ([]byte, error) {
@@ -265,6 +265,14 @@ func TestNativeLab(t *testing.T) {
 			t.Fatal("9P share did not reach host", e)
 		}
 	}
+	// The data disk is found by its serial, at its full size.
+	size := "'for d in $(sysctl -n kern.disks); do if [ \"$(diskinfo -s $d)\" = vmlab-data0 ]; then diskinfo $d | cut -f3; fi; done'"
+	if guestOS == model.Linux {
+		size = "'blockdev --getsize64 /dev/disk/by-id/virtio-vmlab-data0'"
+	}
+	if b, e := remote("/bin/sh", "-c", size); e != nil || strings.TrimSpace(string(b)) != "67108864" {
+		t.Fatalf("data disk: %s %v", b, e)
+	}
 	// Exercise interactive forwarding while confirming serial logging continues.
 	conn, e := net.Dial("unix", filepath.Join(cfg.RuntimeRoot(), "vms", name, "console.sock"))
 	if e != nil {
@@ -275,7 +283,7 @@ func TestNativeLab(t *testing.T) {
 	}
 	_ = conn.Close()
 	must("vm", "logs", name, "--lines", "20")
-	t.Log("SSH/SCP, counters, 9P and console passed; exercising reset")
+	t.Log("SSH/SCP, counters, 9P, data disk and console passed; exercising reset")
 	// A reset is a hard power cycle; flush files written since boot, such as
 	// host keys a guest generates on first boot.
 	_, _ = remote("/bin/sync")

@@ -13,6 +13,7 @@ binary:/usr/local/libexec/vmlab-supervise
 binary:/usr/sbin/bhyve
 binary:/usr/sbin/bhyvectl
 binary:/usr/sbin/bhyveload
+data-disks
 emulation:arm64
 emulation:arm64-firmware
 emulation:arm64-firmware-vars
@@ -27,4 +28,4 @@ linux-modules
 ssh-authorized-keys
 tpm:swtpm
 zfs-root
-{"hypervisor":"bhyve","host_os":"freebsd","storage":"zfs","guest_os":["freebsd","linux"],"dump_methods":["dump-disk","kdump"],"analyzers":null,"gdb_stub":true,"tpm":null,"architectures":{"amd64":"hardware","arm64":"emulated","i386":"hardware"},"limits":{"default_cpus":2,"default_memory":"2G","vmm_max_cpus":16}}
+{"hypervisor":"bhyve","host_os":"freebsd","storage":"zfs","guest_os":["freebsd","linux"],"dump_methods":["dump-disk","kdump"],"analyzers":null,"gdb_stub":true,"tpm":null,"architectures":{"amd64":"hardware","arm64":"emulated","i386":"hardware"},"limits":{"default_cpus":2,"default_memory":"2G","vmm_max_cpus":16,"max_data_disks":4,"max_data_disk_size":"64G","max_data_disk_total":"256G"}}

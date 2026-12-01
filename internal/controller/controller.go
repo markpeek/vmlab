@@ -196,6 +196,7 @@ func (c *Controller) dispatch(r protocol.Request) (any, string, error) {
 			CPUs:       r.CPUs,
 			Memory:     r.Memory,
 			Disposable: true,
+			DataDisks:  r.DataDisks,
 			DumpMethod: r.DumpMethod,
 			KernelArgs: r.KernelArgs,
 			GuestDebug: r.GuestDebug,
@@ -467,7 +468,7 @@ func (c *Controller) doctor() []protocol.DoctorCheck {
 		})
 	}
 	checks = append(checks, c.sshKeysCheck())
-	checks = append(checks, c.tpmCheck(), c.kernelStoreCheck())
+	checks = append(checks, c.tpmCheck(), c.kernelStoreCheck(), c.dataDisksCheck())
 	if c.Config.Hypervisor == config.QEMU || c.Config.AllowEmulation {
 		checks = append(checks, c.linuxModulesCheck())
 	}
@@ -602,6 +603,10 @@ func (c *Controller) create(r protocol.Request) (v model.VM, err error) {
 	if e != nil {
 		return v, e
 	}
+	data, e := c.checkDataDisks(r.DataDisks, used)
+	if e != nil {
+		return v, e
+	}
 	units, taps := map[uint16]bool{}, map[uint16]bool{}
 	for _, vm := range used {
 		// A device or port held by another VM would only fail later, in the
@@ -643,7 +648,7 @@ func (c *Controller) create(r protocol.Request) (v model.VM, err error) {
 	if e != nil {
 		return v, e
 	}
-	v, e = c.createDisks(r.Name, t)
+	v, e = c.createDisks(r.Name, t, data)
 	if e != nil {
 		return v, e
 	}
@@ -680,6 +685,7 @@ func (c *Controller) create(r protocol.Request) (v model.VM, err error) {
 		DumpDataset:    v.DumpDataset,
 		DumpDevice:     v.DumpDevice,
 		DumpMethod:     guest.dumpMethod,
+		DataDisks:      v.DataDisks,
 		Tap:            fmt.Sprintf("tap%d", tap),
 		MAC:            macFor(tap),
 		Address:        address,

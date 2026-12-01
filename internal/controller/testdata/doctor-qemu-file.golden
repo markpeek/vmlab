@@ -8,6 +8,7 @@ binary:/usr/local/libexec/vmlab-console
 binary:/usr/local/libexec/vmlab-supervise
 binary:/usr/sbin/ip
 binary:/usr/sbin/losetup
+data-disks
 device:/dev/kvm
 device:/dev/net/tun
 file-storage
@@ -22,4 +23,4 @@ ssh-authorized-keys
 sysctl:bridge-nf-call-iptables
 sysctl:ip_forward
 tpm:swtpm
-{"hypervisor":"qemu","host_os":"linux","storage":"file","guest_os":["freebsd","linux"],"dump_methods":["dump-disk","guest-memory","kdump"],"analyzers":null,"gdb_stub":true,"tpm":null,"architectures":{"amd64":"hardware"},"limits":{"default_cpus":2,"default_memory":"2G"}}
+{"hypervisor":"qemu","host_os":"linux","storage":"file","guest_os":["freebsd","linux"],"dump_methods":["dump-disk","guest-memory","kdump"],"analyzers":null,"gdb_stub":true,"tpm":null,"architectures":{"amd64":"hardware"},"limits":{"default_cpus":2,"default_memory":"2G","max_data_disks":4,"max_data_disk_size":"64G","max_data_disk_total":"256G"}}

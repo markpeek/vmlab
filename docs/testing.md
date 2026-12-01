@@ -176,7 +176,7 @@ sudo env VMLAB_ENABLE=1 \
 Every host, guest and backend combination checks the same behavior. The test
 runs a staged daemon and helper set, or the installed binaries when
 `VMLAB_TEST_INSTALLED=1`. It initializes its namespace and requires doctor to
-pass. It then checks boot, live counters, SSH/SCP, 9P, serial forwarding,
+pass. It then checks boot, live counters, SSH/SCP, 9P, a data disk, serial forwarding,
 reset, persistence, stop/start and cleanup.
 
 On failure, the VM and all evidence stay for inspection. Do not rerun the test

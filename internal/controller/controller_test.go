@@ -1184,3 +1184,31 @@ func kernelBlob(t *testing.T, c *Controller, kernel, path string) string {
 	t.Fatal("no", path, "in", kernel)
 	return ""
 }
+
+func TestMissingRecordsAreNamed(t *testing.T) {
+	_, _, c := testController(t)
+	for _, r := range []struct {
+		request protocol.Request
+		want    string
+	}{
+		{protocol.Request{Operation: protocol.VMStatus, Name: "nope"}, "no VM named nope"},
+		{protocol.Request{Operation: protocol.VMDestroy, Name: "nope"}, "no VM named nope"},
+		{protocol.Request{
+			Operation: protocol.TemplateRemove,
+			Name:      "nope",
+			Confirm:   true,
+		}, "no template named nope"},
+		{protocol.Request{Operation: protocol.KernelRemove, Name: "nope"}, "no kernel named nope"},
+		{protocol.Request{
+			Operation: protocol.VMCreate,
+			Name:      "vm1",
+			Template:  "nope",
+			Kernel:    "k",
+		}, "no template named nope"},
+	} {
+		r.request.Version = protocol.Version
+		if got := c.Handle(context.Background(), r.request); got.OK || got.Message != r.want {
+			t.Errorf("%s: %q, want %q", r.request.Operation, got.Message, r.want)
+		}
+	}
+}

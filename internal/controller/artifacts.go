@@ -3,8 +3,10 @@ package controller
 import (
 	"crypto/sha256"
 	"encoding/hex"
+	"errors"
 	"fmt"
 	"io"
+	"io/fs"
 	"os"
 	"path"
 	"path/filepath"
@@ -548,6 +550,9 @@ func (c *Controller) analyze(name string, paths []string) (string, error) {
 	}
 	var collection collectionRecord
 	if e = store.Read(filepath.Join(dir, "collection.json"), &collection); e != nil {
+		if errors.Is(e, fs.ErrNotExist) {
+			return "", fmt.Errorf("the latest run of %s has not been collected; run collect first", name)
+		}
 		return "", e
 	}
 	if !collection.Verified || !collection.ClearOK || !collection.SavecoreOK {

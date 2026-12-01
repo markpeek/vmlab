@@ -5,6 +5,7 @@ import (
 	"debug/elf"
 	"encoding/binary"
 	"encoding/hex"
+	"errors"
 	"fmt"
 	"io"
 	"io/fs"
@@ -133,6 +134,9 @@ func (c *Controller) removeTemplate(r protocol.Request) error {
 	}
 	var t model.Template
 	if e := store.Read(c.path("templates", r.Name), &t); e != nil {
+		if errors.Is(e, fs.ErrNotExist) {
+			return fmt.Errorf("no template named %s", r.Name)
+		}
 		return e
 	}
 	if e := c.validateTemplate(t, r.Name); e != nil {

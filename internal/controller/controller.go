@@ -3,7 +3,9 @@ package controller
 
 import (
 	"context"
+	"errors"
 	"fmt"
+	"io/fs"
 	"os"
 	"os/user"
 	"path/filepath"
@@ -329,6 +331,9 @@ func (c *Controller) load(name string) (model.VM, error) {
 		return v, e
 	}
 	if e := store.Read(c.path("vms", name), &v); e != nil {
+		if errors.Is(e, fs.ErrNotExist) {
+			return v, fmt.Errorf("no VM named %s", name)
+		}
 		return v, e
 	}
 	if v.Name != name {
@@ -492,6 +497,9 @@ func (c *Controller) create(r protocol.Request) (v model.VM, err error) {
 	}
 	var t model.Template
 	if e := store.Read(c.path("templates", r.Template), &t); e != nil {
+		if errors.Is(e, fs.ErrNotExist) {
+			return v, fmt.Errorf("no template named %s", r.Template)
+		}
 		return v, e
 	}
 	if e := c.validateTemplate(t, r.Template); e != nil {

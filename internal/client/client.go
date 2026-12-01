@@ -246,7 +246,10 @@ func Command() *cobra.Command {
 		"start":   protocol.RunStart,
 		"status":  protocol.RunStatus,
 	} {
-		add("run", verb+" NAME", operation, 1)
+		cmd := add("run", verb+" NAME", operation, 1)
+		if operation == protocol.RunClean {
+			cmd.Short = "Destroy a run's VM; its collected runs stay (run remove deletes them)"
+		}
 	}
 	for _, verb := range []string{"console", "ssh", "push", "pull"} {
 		var remote Remote
@@ -326,6 +329,7 @@ func Command() *cobra.Command {
 		groups["vm"].AddCommand(cmd)
 	}
 	groups["vm"].AddCommand(waitCommand(&socket, &jsonOutput))
+	groups["run"].AddCommand(runListCommand(&socket, &jsonOutput), runRemoveCommand(&socket, &jsonOutput))
 	return root
 }
 
@@ -479,6 +483,8 @@ func render(w io.Writer, jsonOutput bool, operation protocol.Operation, response
 		return renderKernel(w, response.Message, response.Data)
 	case protocol.RunAnalyze, protocol.RunCollect, protocol.RunExport:
 		return renderPath(w, response)
+	case protocol.RunList, protocol.RunRemove:
+		return renderRuns(w, response.Data, operation == protocol.RunRemove)
 	case protocol.RunStart, protocol.VMCreate, protocol.VMReset, protocol.VMSet, protocol.VMSetKernel, protocol.VMStart, protocol.VMStop, protocol.VMTPMReset:
 		return renderVMChange(w, operation, response)
 	case protocol.RunStatus, protocol.VMStatus:

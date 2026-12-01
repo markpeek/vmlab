@@ -108,6 +108,8 @@ var unnamedOperations = []protocol.Operation{
 	protocol.HostDoctor,
 	protocol.HostInit,
 	protocol.KernelList,
+	protocol.RunList,
+	protocol.RunRemove,
 	protocol.TemplateList,
 	protocol.VMList,
 }
@@ -185,6 +187,12 @@ func (c *Controller) dispatch(r protocol.Request) (any, string, error) {
 	case protocol.RunExport:
 		v, err := c.exportRun(r.Name)
 		return v, "run exported", err
+	case protocol.RunList:
+		runs, err := c.listRuns(r)
+		return runs, "runs", err
+	case protocol.RunRemove:
+		runs, err := c.removeRuns(r)
+		return runs, "runs removed", err
 	case protocol.RunStart:
 		r = protocol.Request{
 			Name:         r.Name,
@@ -469,7 +477,7 @@ func (c *Controller) doctor() []protocol.DoctorCheck {
 		})
 	}
 	checks = append(checks, c.sshKeysCheck())
-	checks = append(checks, c.tpmCheck(), c.kernelStoreCheck(), c.dataDisksCheck())
+	checks = append(checks, c.tpmCheck(), c.kernelStoreCheck(), c.artifactsCheck(), c.dataDisksCheck())
 	if c.Config.Hypervisor == config.QEMU || c.Config.AllowEmulation {
 		checks = append(checks, c.linuxModulesCheck())
 	}

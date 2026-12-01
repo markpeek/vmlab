@@ -705,7 +705,7 @@ matching vCPU IDs and indices to isolate that workload's activity.
 | `vm create` | Creates a writable template copy (file backend) or ZFS clone and a separate dump disk. With `--share-9p`, also creates a private host directory under `state_root/shares/NAME`. The template and registered kernel remain separate. |
 | `vm start` | Prepares the guest (below), then launches the hypervisor. |
 | Guest shutdown, reboot, or `vm stop` | Ends the running VM. The system disk, dump disk, seed disks, UEFI variables, and 9P share remain for the next start. `vm status` also records a VM that exited on its own as stopped, with its `exit_reason`. |
-| `vm destroy` | Requires a stopped VM. Removes its owned file-storage directory or ZFS dataset, including system and dump disks; its seed disks and UEFI variable store; its TPM state; its runtime logs and metadata; and, if enabled, recursively removes the private 9P share **and all its contents**. The template, registered kernel, and separately collected artifacts remain. |
+| `vm destroy` | Requires a stopped VM. Removes its owned file-storage directory or ZFS dataset, including system and dump disks; its seed disks and UEFI variable store; its TPM state; its runtime logs and metadata; and, if enabled, recursively removes the private 9P share **and all its contents**. The template, registered kernel, and collected runs remain (`run remove` deletes runs). |
 
 **On every start** vmlab overwrites the kernel and modules in the guest and
 rewrites its network, SSH and dump settings. Everything else on the guest
@@ -1058,12 +1058,44 @@ this order:
 5. Other interrupt, taskqueue, teardown, or lock-related threads.
 6. Symbol warnings or corrupt frames that make the result inconclusive.
 
-Clean a disposable run only after verifying the artifacts or deciding they
-are no longer needed:
+`run clean` destroys a disposable run's VM. Its collected runs stay:
 
 ```text
 vmlab run clean panic-1
 ```
+
+**Collected runs** stay in `artifact_root` until you remove them; `vm destroy`
+and `run clean` never delete them. `run list` shows each with its VM,
+collection time, size (the disk space its files use, after compression, as
+`du` counts it, so what removing it frees), whether it holds a dump, the
+analysis result and its state: `current` (the VM still exists), `replaced` (a newer VM took the name
+and never analyzes it) or `orphaned` (the VM is gone).
+
+```text
+vmlab run list
+vmlab run list --orphaned
+```
+
+`run remove` deletes runs by name, or in bulk with filters that must all
+match: `--vm NAME`, `--orphaned` (destroyed or replaced VMs), `--older-than`
+(`30d`, `12h`), or `--all`. It also destroys the run's dump snapshot while
+the VM exists, and frees kernel-store files no other kernel, generation or
+run keeps. Without `--confirm` it lists what it would remove; in a terminal
+it then asks once (anything but `y`, or Ctrl-C, removes nothing), and
+elsewhere, as in scripts, it exits with status 2. With `--json` it prints
+only the refusal; `run list` with the same
+filters shows what would go. `--all` can't be combined with filters:
+
+```text
+vmlab run remove --orphaned
+vmlab run remove t-z-1796151556 --confirm
+vmlab run remove --older-than 30d --confirm
+```
+
+A removed run can't be recovered: it holds the crash dump and the exact
+kernel files that crashed. Only directories vmlab collected are touched;
+other files in `artifact_root` are left alone. `host doctor` reports the
+number of runs, their size and how many are leftovers.
 
 ### 11.1 Repeatable sample-driver loop
 

@@ -11,7 +11,7 @@ import (
 
 // Version is the protocol version. Raise it when a request field is added,
 // removed, renamed or changes meaning, or an operation is renamed or removed;
-// docs/02-architecture.md has the rule. Version 4 added data disks and provisioning.
+// docs/02-architecture.md has the rule. Version 4 added data disks, provisioning and run selection.
 const Version = 4
 const MaxRequest = 1024 * 1024
 
@@ -74,6 +74,13 @@ type Request struct {
 	Repair  bool     `json:"repair,omitempty"`
 	Lines   uint64   `json:"lines,omitempty"`
 	Modules []string `json:"modules,omitempty"`
+
+	// Run selection, for run list and run remove: run directory names, or
+	// filters that must all match. Name is the VM filter.
+	Runs      []string `json:"runs,omitempty"`
+	OlderThan string   `json:"older_than,omitempty"`
+	Orphaned  bool     `json:"orphaned,omitempty"`
+	All       bool     `json:"all,omitempty"`
 }
 
 // Operation names a request. Each is a constant below; the JSON value is
@@ -91,6 +98,8 @@ const (
 	RunClean        Operation = "run_clean"
 	RunCollect      Operation = "run_collect"
 	RunExport       Operation = "run_export"
+	RunList         Operation = "run_list"
+	RunRemove       Operation = "run_remove"
 	RunStart        Operation = "run_start"
 	RunStatus       Operation = "run_status"
 	TemplateImport  Operation = "template_import"
@@ -125,6 +134,8 @@ var Operations = []Operation{
 	RunClean,
 	RunCollect,
 	RunExport,
+	RunList,
+	RunRemove,
 	RunStart,
 	RunStatus,
 	TemplateImport,
@@ -251,4 +262,47 @@ type Limits struct {
 type Doctor struct {
 	Checks       []DoctorCheck `json:"checks"`
 	Capabilities Capabilities  `json:"capabilities"`
+}
+
+// Run states: whose a collected run is.
+const (
+	// RunCurrent is a run of the existing VM of its name.
+	RunCurrent = "current"
+	// RunReplaced is a run of a destroyed VM whose name a newer VM took;
+	// that VM never analyzes it.
+	RunReplaced = "replaced"
+	// RunOrphaned is a run of a VM that no longer exists.
+	RunOrphaned = "orphaned"
+)
+
+// Analysis results of a run, in Run.Analysis.
+const (
+	AnalysisConclusive   = "conclusive"
+	AnalysisInconclusive = "inconclusive"
+)
+
+// Run describes one collected run directory.
+type Run struct {
+	Name        string `json:"name"`
+	VM          string `json:"vm"`
+	State       string `json:"state"`
+	CollectedAt uint64 `json:"collected_at"`
+	// Bytes is the size of the run directory's files.
+	Bytes uint64 `json:"bytes"`
+	// Dump reports a verified, extracted core.
+	Dump bool `json:"dump"`
+	// Analysis is "conclusive" or "inconclusive" once analyzed.
+	Analysis string `json:"analysis,omitempty"`
+	Method   string `json:"method,omitempty"`
+	Kernel   string `json:"kernel,omitempty"`
+	Owner    string `json:"owner,omitempty"`
+}
+
+// Runs is the data of run_list and run_remove: the runs selected, their
+// total size, and the kernel-store bytes only they keep, which run_remove
+// frees.
+type Runs struct {
+	Runs       []Run  `json:"runs"`
+	Bytes      uint64 `json:"bytes"`
+	StoreBytes uint64 `json:"store_bytes"`
 }

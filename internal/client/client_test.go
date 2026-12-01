@@ -5,12 +5,14 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"io"
 	"net"
 	"os"
 	"path/filepath"
 	"slices"
 	"strings"
 	"testing"
+	"time"
 	"vmlab/internal/config"
 	"vmlab/internal/model"
 	"vmlab/internal/protocol"
@@ -98,6 +100,8 @@ func TestCLIMapsEveryOperation(t *testing.T) {
 			switch op {
 			case protocol.KernelRegister, protocol.TemplateImport:
 				args = append(args, "/input")
+			case protocol.RunRemove:
+				args = append(args, "--confirm")
 			case protocol.RunStart:
 				args = append(args, "--template", "base", "--kernel", "debug", "--no-ssh-key")
 			case protocol.VMCreate:
@@ -351,5 +355,131 @@ func TestSeveralNamesSendOneRequestEach(t *testing.T) {
 	cmd.SetErr(&stderr)
 	if err = cmd.Execute(); err == nil || !strings.Contains(err.Error(), "--generation applies to one VM") {
 		t.Fatal(err)
+	}
+}
+
+func TestRunRemovePreviewsAndAsksOnce(t *testing.T) {
+	socket := filepath.Join(t.TempDir(), "s")
+	listener, err := net.Listen("unix", socket)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = listener.Close() }()
+	seen := make(chan protocol.Request, 16)
+	var last protocol.Request
+	runs := protocol.Runs{
+		Runs: []protocol.Run{{
+			Name:        "t-z-100",
+			VM:          "t-z",
+			State:       protocol.RunReplaced,
+			CollectedAt: 100,
+			Bytes:       3 << 20,
+		}},
+		Bytes:      3 << 20,
+		StoreBytes: 1 << 20,
+	}
+	go func() {
+		for {
+			conn, err := listener.Accept()
+			if err != nil {
+				return
+			}
+			var r protocol.Request
+			if json.NewDecoder(conn).Decode(&r) == nil {
+				seen <- r
+				response := protocol.Success("runs", runs)
+				if r.Operation == protocol.RunRemove && !r.Confirm {
+					response = protocol.Failure(errors.New("run removal requires --confirm"))
+				}
+				_ = json.NewEncoder(conn).Encode(response)
+			}
+			_ = conn.Close()
+		}
+	}()
+	defer func(saved func() bool) { interactive = saved }(interactive)
+	remove := func(tty bool, answer string, args ...string) (string, string, []protocol.Operation, error) {
+		interactive = func() bool { return tty }
+		var stdout, stderr bytes.Buffer
+		cmd := Command()
+		cmd.SetArgs(append([]string{"--socket", socket, "run", "remove"}, args...))
+		cmd.SetIn(strings.NewReader(answer))
+		cmd.SetOut(&stdout)
+		cmd.SetErr(&stderr)
+		err := cmd.Execute()
+		ops := []protocol.Operation{}
+		for len(seen) > 0 {
+			r := <-seen
+			ops = append(ops, r.Operation)
+			last = r
+		}
+		return stdout.String(), stderr.String(), ops, err
+	}
+	var exit *ExitError
+
+	// Not a terminal: the preview, exit 2, nothing removed.
+	out, errOut, ops, err := remove(false, "", "--orphaned")
+	if !errors.As(err, &exit) || exit.Code != 2 || !slices.Equal(ops, []protocol.Operation{protocol.RunList}) ||
+		!strings.Contains(out, "t-z-100") || !strings.Contains(errOut, "Remove this run (3M, plus 1M of kernel files)? Add --confirm") {
+		t.Fatalf("%v %v\n%s%s", err, ops, out, errOut)
+	}
+	// A terminal and yes: one question, then the removal with confirm.
+	out, _, ops, err = remove(true, "y\n", "--orphaned")
+	if err != nil || !slices.Equal(ops, []protocol.Operation{protocol.RunList, protocol.RunRemove}) || !strings.Contains(out, "[y/N] removed 1 run: 3M, plus 1M of kernel files") {
+		t.Fatalf("%v %v\n%s", err, ops, out)
+	}
+	// The removal names the runs shown, not the filters, which could
+	// match more runs by the time the answer comes.
+	if !last.Confirm || !slices.Equal(last.Runs, []string{"t-z-100"}) || last.Orphaned || last.OlderThan != "" || last.Name != "" || last.All {
+		t.Fatalf("%+v", last)
+	}
+	// A terminal and anything else: cancelled.
+	_, errOut, ops, err = remove(true, "\n", "t-z-100")
+	if !errors.As(err, &exit) || exit.Code != 1 || len(ops) != 1 || !strings.Contains(errOut, "nothing removed") {
+		t.Fatalf("%v %v %s", err, ops, errOut)
+	}
+	// --confirm skips the preview.
+	if _, _, ops, err = remove(false, "", "--all", "--confirm"); err != nil || !slices.Equal(ops, []protocol.Operation{protocol.RunRemove}) {
+		t.Fatal(err, ops)
+	}
+	// Nothing selected, or names with filters, is refused before asking
+	// the daemon.
+	if _, _, ops, err = remove(true, "y\n"); err == nil || len(ops) != 0 {
+		t.Fatal(err, ops)
+	}
+	if _, _, ops, err = remove(true, "y\n", "t-z-100", "--all"); err == nil || len(ops) != 0 {
+		t.Fatal(err, ops)
+	}
+	// --all with a filter would remove only what the filter matches.
+	if _, _, ops, err = remove(true, "y\n", "--all", "--vm", "t-z"); err == nil || len(ops) != 0 {
+		t.Fatal(err, ops)
+	}
+	// With --json, the daemon's refusal is the answer, never a list that
+	// looks like a success.
+	out, _, ops, err = remove(false, "", "--json", "--orphaned")
+	var refused protocol.Response
+	if !errors.As(err, &exit) || exit.Code != 2 || !slices.Equal(ops, []protocol.Operation{protocol.RunRemove}) || last.Confirm ||
+		json.Unmarshal([]byte(out), &refused) != nil || refused.OK {
+		t.Fatalf("%v %v %q", err, ops, out)
+	}
+}
+
+// Ctrl-C reaches the client as a cancelled context; the prompt must end
+// without waiting for a line of input.
+func TestPromptEndsOnInterrupt(t *testing.T) {
+	in, _ := io.Pipe() // never written: a user who doesn't answer
+	ctx, cancel := context.WithCancel(context.Background())
+	done := make(chan error, 1)
+	go func() {
+		_, err := ask(ctx, in)
+		done <- err
+	}()
+	cancel()
+	select {
+	case err := <-done:
+		if !errors.Is(err, context.Canceled) {
+			t.Fatal(err)
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatal("the prompt ignored the interrupt")
 	}
 }

@@ -115,6 +115,10 @@ reasons. When diagnosing a panic, read
   reason to improvise a privileged repair.
 - Never destroy a non-disposable VM, or `vm tpm reset` it, without explicit
   user approval.
+- `run list` is safe. Run `run remove` only after the user approves the
+  exact runs and their size, since runs hold crash dumps that can't be
+  recovered; pass `--confirm` (without it the command only previews and
+  exits 2).
 - To test a kernel change, run `vm build` on the user's VM and restart it. Don't
   register a kernel or create a VM per build, and don't `kernel remove`,
   `vm set-kernel` or `vm set` without the user's approval.

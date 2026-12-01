@@ -1,5 +1,6 @@
 analyzer:crash
 analyzer:kgdb
+artifacts
 binary:/usr/bin/findmnt
 binary:/usr/bin/mount
 binary:/usr/bin/qemu-system-x86_64

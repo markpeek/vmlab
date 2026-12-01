@@ -145,7 +145,9 @@ The lab group is a privileged group by design. Any member can:
 - read every collected artifact, including crash dumps that contain guest
   memory;
 - stop, reset, collect and destroy any disposable VM, including other users'
-  VMs (the owner is recorded, but not enforced).
+  VMs (the owner is recorded, but not enforced);
+- delete any collected run with `run remove --confirm`, including other
+  users' crash dumps.
 
 Add only trusted users to the lab group.
 

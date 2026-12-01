@@ -791,6 +791,18 @@ bhyve, and PCI addresses 0x10 onward on QEMU, each with serial
 never tastes them, or sparse files beside the system disk. Their paths are
 derived from the VM's name and index, not stored.
 
+Each collection writes a run directory, `artifact_root/NAME-COLLECTEDAT`
+(with a `-NNNNNN` suffix when two land in one second). `run analyze` and
+`run export` use the VM's newest run collected since the VM was created, so
+a VM that reuses a destroyed VM's name never analyzes its runs. Runs stay
+until `run remove`, which finds them only by reading `artifact_root`: a
+directory counts as a run when its name parses and it holds a
+`collection.json` or `vm.json` that isn't a symbolic link. Requested names
+must match one of those entries, and removal goes through an `os.Root` on
+`artifact_root`, so a request can't reach anything else. Removal also
+destroys the run's `DUMP@collect-...` snapshot when the VM still has it,
+then garbage-collects the kernel store.
+
 Collection follows the VM's dump method:
 
 - `dump-disk`: requires a stopped VM. It snapshots the dump dataset (or copies

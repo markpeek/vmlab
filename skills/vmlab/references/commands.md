@@ -274,7 +274,9 @@ vmlab --json run start NAME --template TEMPLATE --kernel KERNEL \
 vmlab --json run status NAME
 vmlab --json run collect NAME
 vmlab --json run analyze NAME [--module /approved/path/driver.ko]...
-vmlab --json run clean NAME
+vmlab --json run clean NAME          # destroys the VM; runs stay
+vmlab --json run list [--orphaned] [--vm NAME] [--older-than 30d]
+vmlab --json run remove RUN... --confirm   # after user approval
 ```
 
 Keep deployment and testing separate from recovery. Monitor `run status` and

@@ -829,6 +829,18 @@ func TestLinuxGuestScriptOnBhyve(t *testing.T) {
 	if install < 0 || record < install || reboot < record || !strings.Contains(script, "kernel_marker=/var/lib/vmlab/kernel-manifest") {
 		t.Fatal("script doesn't reinstall a same-release kernel", install, record, reboot)
 	}
+	// The marker is written with the dump disk unmounted, since some
+	// kernels refuse writes to a mounted device, and before the kernel is
+	// recorded as installed; without it the guest doesn't reboot.
+	unmount := strings.Index(script, "umount /var/crash")
+	mark := strings.Index(script, `| dd of="$dump"`)
+	if unmount < 0 || mark < unmount || record < mark || strings.Contains(script, `dd of="$dump" bs=512 count=1 conv=sync 2>/dev/null`) {
+		t.Fatal("the reboot marker is written to a mounted disk, after the kernel is recorded, or silently", unmount, mark, record)
+	}
+	failed := strings.Index(script, "could not mark the reboot")
+	if failed < reboot || strings.Contains(script[failed:], "systemctl reboot") {
+		t.Fatal("a guest that couldn't mark its reboot reboots anyway")
+	}
 	for _, want := range []string{`"$instance" != "$(cat /var/lib/vmlab/host-keys`, "ssh-keygen -A", `install -m 0600 "$here/authorized_keys" /root/.ssh/authorized_keys`, `"$here/sshd_config" /etc/ssh/sshd_config.d/50-vmlab.conf`} {
 		if !strings.Contains(script, want) {
 			t.Errorf("script lacks %q", want)

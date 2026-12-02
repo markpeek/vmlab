@@ -124,7 +124,11 @@ panic or hard reset soon after boot can't leave the guest broken. It:
    - builds an initrd with update-initramfs or dracut when none is
      delivered;
    - makes it the boot loader's default;
-   - writes the reboot marker to the dump disk and reboots once.
+   - writes the reboot marker to the dump disk, unmounting `/var/crash`
+     first, since kernels built without `CONFIG_BLK_DEV_WRITE_MOUNTED`
+     refuse writes to a mounted device, and reboots once. If the marker
+     can't be written it says so on the console and stays on the running
+     kernel, because an unmarked reboot would end the VM.
 
    bhyve cannot boot a kernel directly, and an unmarked reboot ends the VM.
 

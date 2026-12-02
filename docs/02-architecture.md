@@ -684,7 +684,10 @@ rebuild keeps the release but its manifest differs from
 2. builds an initrd with update-initramfs or dracut, unless one is delivered;
 3. makes the new kernel the default: `grub-set-default` on Debian/Ubuntu
    (with `GRUB_DEFAULT=saved`), or `grubby` on Fedora;
-4. writes the reboot marker;
+4. writes the reboot marker, with the kdump disk unmounted (kernels built
+   without `CONFIG_BLK_DEV_WRITE_MOUNTED` refuse writes to a mounted
+   device), and records the installed kernel only after that succeeds;
+   without the marker it stays on the running kernel rather than reboot;
 5. reboots once.
 
 Only the guest knows whether it must reboot, so it marks the reboot itself.

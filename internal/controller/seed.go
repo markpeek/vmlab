@@ -365,16 +365,25 @@ if $install && [ -n "$release" ] && [ -f /run/vmlab/payload/boot/bzImage ] &&
 			grub-set-default "$entry" && default=true
 		fi
 	fi
-	if $default; then
+	# The reboot marker goes on the dump disk, which kdump keeps mounted at
+	# /var/crash: kernels built without CONFIG_BLK_DEV_WRITE_MOUNTED refuse
+	# writes to a mounted device, so unmount it first. An unmarked reboot
+	# would end the VM, so without the marker the guest stays up, and
+	# records the kernel as installed only once the marker is written.
+	if ! $default; then
+		echo "vmlab: could not make kernel $release the boot default; staying on $(uname -r)" > /dev/console
+	elif { ! mountpoint -q /var/crash || umount /var/crash; } &&
+		printf '%[8]s %%s\n' "$release" | dd of="$dump" bs=512 count=1 conv=sync 2>/dev/console && sync; then
 		echo "vmlab: rebooting into kernel $release" > /dev/console
 		mkdir -p "${kernel_marker%%/*}" && echo "$manifest" > "$kernel_marker"
-		printf '%[8]s %%s\n' "$release" | dd of="$dump" bs=512 count=1 conv=sync 2>/dev/null
 		sync
 		umount /run/vmlab/payload
 		systemctl reboot || reboot
 		exit 0
+	else
+		echo "vmlab: could not mark the reboot on $dump; staying on $(uname -r)" > /dev/console
+		$kdump && { mountpoint -q /var/crash || mount "$dump" /var/crash; }
 	fi
-	echo "vmlab: could not make kernel $release the boot default; staying on $(uname -r)" > /dev/console
 fi
 umount /run/vmlab/payload
 exit 0

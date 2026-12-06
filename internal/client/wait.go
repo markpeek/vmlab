@@ -56,7 +56,7 @@ func (w waiter) wait(ctx context.Context, ssh bool, timeout time.Duration) (prot
 				reason = ": " + vm.ExitReason
 			}
 			return response, fmt.Errorf("VM %s is %s%s", vm.Name, vm.Phase, reason)
-		case vm.GuestState == "guest-panicked":
+		case vm.GuestState == model.GuestPanicked:
 			return response, fmt.Errorf("VM %s has panicked", vm.Name)
 		case vm.Phase != model.Running:
 			last = fmt.Errorf("VM %s is %s", vm.Name, vm.Phase)

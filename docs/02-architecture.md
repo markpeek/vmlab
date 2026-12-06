@@ -95,7 +95,7 @@ crosses the controller socket.
 The CLI maps subcommands to typed JSON controller requests. It renders either
 human-readable output or complete JSON responses.
 
-Most commands are controller RPCs. Three hybrid commands are split:
+Most commands are controller RPCs. The hybrid commands are split:
 
 - `vm ssh` first retrieves validated VM status, then executes `/usr/bin/ssh`
   locally.
@@ -103,6 +103,24 @@ Most commands are controller RPCs. Three hybrid commands are split:
   `/usr/bin/scp` locally.
 - `vm console` retrieves a controller-owned Unix socket path and performs
   bidirectional terminal forwarding locally.
+- `run test` is orchestrated by the client alone (`internal/client/runtest.go`),
+  from the same pieces: `vm status`, `vm start` and `vm wait --ssh`, one ssh
+  that writes a wrapper under `/var/tmp/vmlab-test/ID/` and starts it with
+  `nohup`, then a poll every 5 seconds of the VM's status and, over ssh, of
+  the wrapper's `status` file, which it writes by rename once the command
+  ends. The poll also compares the guest's boot ID (Linux `boot_id`, FreeBSD
+  `kern.boot_id`, or `kern.boottime` on releases without it) with the one
+  recorded at launch, so a reboot ends the wait. Both shell snippets go to
+  `sh -s` on stdin, because root's login shell may be csh. A VM that
+  leaves `running`, or a serial log showing a panic or oops after the
+  test's console line while SSH fails, ends it as `panicked`. A VM stopped
+  with no panic after that line is `rebooted` when a reboot stopped it and
+  the line is there, and `stopped` when a power-off, halt or `vm stop` did.
+  Results
+  come back over scp; `run collect` and `run analyze` are the usual RPCs,
+  used only for a VM that has stopped. The daemon sees nothing new, and the
+  client reads one value from the guest, the exit status, which it
+  validates.
 
 The console client switches its terminal into raw mode and uses Ctrl-] as the
 detach character.
@@ -961,6 +979,8 @@ logs for offline analysis.
   `args` array.
 - CLI exit codes: a failed response exits 2, a local error exits 1, and
   `vm ssh`, `vm push` and `vm pull` return the exit code of `ssh` or `scp`.
+  `run test` exits 0 passed, 1 failed, 2 error (its argument errors
+  too), 3 panicked, rebooted or stopped, 4 timeout.
   Supervisor setup failures exit 125.
 
 ### 12.2 Configuration

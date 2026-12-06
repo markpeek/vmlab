@@ -57,6 +57,13 @@ the same on every host and guest.
    while the guest network is healthy. Use `vm console` only for boot recovery,
    panic capture, or an interactive kernel debugger. It connects through the
    exclusive console broker, so serial logging continues during the session.
+   For a test suite or any command that runs longer than an SSH session
+   should be held open, use `run test NAME -- COMMAND` (see
+   `references/commands.md`): it runs the command detached, waits, pulls
+   `--result` files, and reports `passed`, `failed`, `panicked`, `rebooted`,
+   `stopped` or `timeout`. Report its outcome, `summary.json`'s warnings and the
+   collected run, and read the pulled report rather than trusting the exit
+   status alone (`run-kyua` exits 0 when tests fail).
 6. Treat driver deployment and testing as separate from recovery. If a panic
    occurs, notify the user and keep the live debugging choice open:
    - attach the console for DDB (FreeBSD);

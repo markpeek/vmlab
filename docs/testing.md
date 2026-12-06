@@ -46,6 +46,7 @@ separate gate; see [Verification status](#verification-status).
 | SSH/SCP client and private-key boundary | argument construction; native transfers in test-lab |
 | Optional 9P and loopback GDB | controller arguments and share lifecycle tests |
 | `vm wait`, default SSH identities and `--ssh-option` limits | client tests with fake VM states and SSH failures |
+| `run test` (detached launch, status and reboot polling, panic and hang detection, results, collection) | client tests of the guest script and of each outcome with fake VM states, SSH, serial and clock; run by hand on FreeBSD and Linux guests on bhyve |
 | TPM (swtpm) | supervisor argument, exit-reason and control-channel tests; controller create, start, reset and destroy tests; real swtpm state, PCR and kill tests when swtpm is installed |
 | Guest package proxy | configuration validation, Linux guest script and FreeBSD hook settings, and doctor proxy probe tests |
 | i386 guests on bhyve (bhyveload instead of firmware, TPM and GDB refusal, `hw.splitlock_force` check) | controller, golden lifecycle and supervisor loader tests; booted, panicked and analyzed by hand on FreeBSD (no vmlab acceptance yet) |

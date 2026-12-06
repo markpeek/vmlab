@@ -276,6 +276,8 @@ vmlab --json run start NAME --template TEMPLATE --kernel KERNEL \
 vmlab --json run status NAME
 vmlab --json run collect NAME
 vmlab --json run analyze NAME [--module /approved/path/driver.ko]...
+vmlab --json run test NAME [--result GUEST_PATH]... [--output DIR] \
+  [--timeout 1h] [--keep-proxy] [--no-collect] [--analyze] -- COMMAND...
 vmlab --json run clean NAME          # destroys the VM; runs stay
 vmlab --json run list [--orphaned] [--vm NAME] [--older-than 30d]
 vmlab --json run remove RUN... --confirm   # after user approval
@@ -294,6 +296,27 @@ When to collect depends on the dump method:
 | `dump-disk` | serial shows `Dump complete` and the VM has stopped | Snapshots or copies the dump disk, extracts `vmcore.N` and `info.N` (savecore on FreeBSD hosts, the built-in reader on Linux hosts), verifies them, then clears the dump header |
 | `guest-memory` | the VM is still running, normally with `guest_state: "guest-panicked"` | Writes the guest's memory as `vmcore.kdump` over QMP, verifies it, then force-stops the VM |
 | `kdump` | the capture kernel has saved the vmcore and the VM has stopped (it reboots after saving, which ends the VM) | Copies the dump disk, mounts its ext4 file system read-only, copies the newest `/var/crash` directory written since the VM started into `kdump/`, and reassembles a flattened `dump.STAMP` into `dump.STAMP.kdump` |
+
+### Test runs
+
+`run test NAME -- COMMAND` runs shell text as root in the guest, detached,
+with the proxy variables unset unless `--keep-proxy`. It starts a stopped VM
+and waits for SSH first. Results go into a new local directory: `output.log`,
+`status`, `results/` (each `--result`), `serial.log` and `summary.json`; with
+`--json` the summary is printed too.
+
+| Outcome | Exit | Next step |
+|---|---|---|
+| `passed` | 0 | read the pulled report |
+| `failed` | 1 | read `output.log` and the report |
+| (error) | 2 | the message says what failed; a pass with a missing result also exits 2 |
+| `panicked` | 3 | a stopped VM was collected (`run`); one still running (DDB, a paused guest-memory VM, a hung guest) is left for the user, as above |
+| `rebooted` | 3 | the guest rebooted with no panic on its console, which stopped the VM; nothing collected, output stays in the guest |
+| `stopped` | 3 | the VM powered off, halted or was stopped with no panic on its console; nothing collected, output stays in the guest |
+| `timeout` | 4 | still running or not answering SSH; the VM is left running |
+
+A kdump guest whose crash kernel isn't loaded gets a warning: a panic
+won't leave a dump. `run test` never destroys the VM.
 
 `run analyze` uses the recorded kernel manifest:
 

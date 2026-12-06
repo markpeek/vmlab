@@ -308,6 +308,9 @@ type VM struct {
 	Problem string `json:"problem,omitempty"`
 }
 
+// GuestPanicked is the GuestState of a QEMU guest paused by pvpanic.
+const GuestPanicked = "guest-panicked"
+
 // Owner identifies a user. User is the name UID had when it was recorded,
 // kept so the record stays readable if the account is renamed or removed.
 type Owner struct {

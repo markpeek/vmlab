@@ -1144,6 +1144,72 @@ prompts immediately before the intentional crash. See the example README for
 commands, defaults, and evidence-retention behavior. `examples/linux-driver`
 shows the same loop for a Linux guest with an out-of-tree module.
 
+### 11.2 Unattended test runs
+
+`run test` runs a command in a VM to the end, without holding an SSH session
+open, and brings back what it left:
+
+```text
+vmlab run start reg-1 --template bricoler-regress --kernel k --cpus 8 --memory 8G
+vmlab run test reg-1 --timeout 2h \
+  --result /root/kyua-report.txt --result /root/kyua.db \
+  -- /usr/tests/run-kyua -j 8 sys/netpfil
+```
+
+It starts the VM if it is stopped and waits for SSH. Then it starts the
+command detached in the guest, as root in root's home directory, with its
+output in `/var/tmp/vmlab-test/ID/`, and watches the test and the VM. The
+command is shell text, as `vm ssh` passes it. Tests run without the proxy
+variables, which would send their own connections through the proxy; pass
+`--keep-proxy` to keep them. The guest's console shows
+`vmlab: test ID started` and `vmlab: test ID ended with status N`.
+
+The results go into a new local directory (`--output`, by default
+`NAME-test-YYYYmmdd-HHMMSS`):
+
+| File | Contents |
+|---|---|
+| `output.log` | the command's output |
+| `status` | its exit status |
+| `results/` | each `--result` file or directory |
+| `serial.log` | the end of the serial log |
+| `summary.json` | VM, kernel, network, command, outcome, exit status, duration, collected run, warnings, problems |
+
+| Outcome | Exit status | VM afterwards |
+|---|---|---|
+| `passed`: the command exited 0 | 0 | running |
+| `failed`: it exited with another status | 1 | running |
+| a vmlab error, or a pass whose results couldn't all be saved | 2 | as it was |
+| `panicked` | 3 | stopped, collected; or still running, left for you |
+| `rebooted`: the guest rebooted during the test, with no panic on its console | 3 | stopped (a reboot ends the VM); not collected |
+| `stopped`: the VM powered off, halted or was stopped during the test, with no panic on its console | 3 | stopped; not collected |
+| `timeout`: still running after `--timeout` (default 1h), or no SSH answer | 4 | running |
+
+On a panic, a VM that stops once its dump is written is collected (`run
+collect`, and `run analyze` with `--analyze`; `--no-collect` skips it). A
+panicked VM that keeps running is left as it is, for `vm console` (DDB) or
+GDB: a guest-memory VM paused by pvpanic (`run collect` saves its memory),
+or a guest whose console shows a panic but that hasn't stopped two minutes
+later. For a kdump guest, `run test` first waits up to a minute for the
+crash kernel to load, and warns if it doesn't: a panic before then leaves
+no dump. `run test` never destroys the VM.
+
+A reboot the test caused, such as `shutdown -r`, stops the VM like any
+reboot. When the serial log shows the test's start line and no panic after
+it, the outcome is `rebooted`, nothing is collected, and the output so far
+stays in the guest under `/var/tmp/vmlab-test/ID/` until the VM starts
+again. A power-off or halt, including `shutdown -p` or a `vm stop` from
+outside, is `stopped` the same way. A reboot or power-off after a panic,
+or a reboot whose console doesn't show the start line, is reported as
+`panicked` and collected. A panic here is FreeBSD's `panic:`, or Linux's
+`Kernel panic`, `Oops:`, `BUG:` or `general protection fault`: an oops on
+a kdump guest goes straight to the crash kernel without a `Kernel panic`
+line.
+
+A command's exit status isn't always the test result: bricoler's `run-kyua`
+exits 0 when tests fail. Pull the report (`kyua-report.txt`, `kyua.db`) and
+read it. Ctrl-C stops watching; the test keeps running in the guest.
+
 ## 12. Advanced
 
 These features are optional. Each needs extra host setup.

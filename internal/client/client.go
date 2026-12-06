@@ -340,7 +340,7 @@ func Command() *cobra.Command {
 		groups["vm"].AddCommand(cmd)
 	}
 	groups["vm"].AddCommand(waitCommand(&socket, &jsonOutput))
-	groups["run"].AddCommand(runListCommand(&socket, &jsonOutput), runRemoveCommand(&socket, &jsonOutput))
+	groups["run"].AddCommand(runListCommand(&socket, &jsonOutput), runRemoveCommand(&socket, &jsonOutput), runTestCommand(&socket, &jsonOutput))
 	return root
 }
 

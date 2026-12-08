@@ -23,6 +23,7 @@ func main() {
 	events := flags.String("qmp-events", "", "QEMU QMP socket for exit reasons")
 	reboots := flags.Int("reboots", 0, "Marked guest reboots that continue the VM")
 	rebootDisk := flags.String("reboot-disk", "", "Disk whose first sector marks a provisioning reboot")
+	firmwareResets := flags.Int("firmware-resets", 0, "Unmarked guest reboots that continue the VM (0 or 1), for a new UEFI variable store's first boot")
 	var tpm supervisor.TPM
 	flags.StringVar(&tpm.Program, "tpm-program", "", "swtpm binary; enables a software TPM")
 	flags.StringVar(&tpm.State, "tpm-state", "", "TPM state directory")
@@ -41,11 +42,12 @@ func main() {
 		os.Exit(125)
 	}
 	opts := supervisor.Options{
-		Status:     *status,
-		QMPEvents:  *events,
-		Reboots:    *reboots,
-		RebootDisk: *rebootDisk,
-		Command:    flags.Args(),
+		Status:         *status,
+		QMPEvents:      *events,
+		Reboots:        *reboots,
+		RebootDisk:     *rebootDisk,
+		FirmwareResets: *firmwareResets,
+		Command:        flags.Args(),
 	}
 	if tpm.Program != "" {
 		opts.TPM = &tpm

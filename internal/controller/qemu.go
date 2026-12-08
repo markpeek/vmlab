@@ -83,9 +83,7 @@ func (h *qemuEngine) serialSocket(vm model.VM) string {
 }
 
 // vars is the VM's persistent UEFI variable store.
-func (h *qemuEngine) vars(vm model.VM) string {
-	return filepath.Join(h.c.Config.StateRoot, "nvram", vm.Name+".fd")
-}
+func (h *qemuEngine) vars(vm model.VM) string { return h.c.uefiVars(vm) }
 
 func (h *qemuEngine) doctor() []protocol.DoctorCheck {
 	c := h.c
@@ -272,22 +270,7 @@ func (h *qemuEngine) beforeStart(vm model.VM) error {
 	if err = os.Chmod(dir, 0700); err != nil {
 		return err
 	}
-	if exists(h.vars(vm)) {
-		return nil
-	}
-	if err = os.MkdirAll(filepath.Dir(h.vars(vm)), 0700); err != nil {
-		return err
-	}
-	in, err := os.Open(h.machine(vm).vars)
-	if err != nil {
-		if h.c.Config.DryRun {
-			return nil
-		}
-		return err
-	}
-	defer func() { _ = in.Close() }()
-	_, _, err = copyFrom(in, h.vars(vm))
-	return err
+	return h.c.ensureUEFIVars(vm)
 }
 
 // qmp runs fn on a fresh connection to the VM's control socket.

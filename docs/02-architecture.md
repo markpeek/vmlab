@@ -418,7 +418,7 @@ Controller files use the configured roots:
 ├── tpm/VM/                      persistent swtpm state, mode 0700
 ├── seeds/VM/seed.img            CIDATA seed disk (seed provisioning)
 ├── seeds/VM/payload.img         VMLABPAYLD kernel/module payload
-├── nvram/VM.fd                  QEMU UEFI variable store
+├── nvram/VM.fd                  UEFI variable store (not i386 on bhyve)
 ├── shares/VM/                   optional 9P share
 └── artifacts/VM-TIMESTAMP/
 
@@ -447,7 +447,16 @@ Controller files use the configured roots:
 
 Seed and payload images are regenerated on every start. The UEFI variable
 store is copied from `firmware_vars` on first start and persists until the VM
-is destroyed.
+is destroyed; bhyve gets it as `-l bootrom,CODE,VARS`. For a Linux VM with
+a TPM on bhyve, the start that creates it passes `--firmware-resets 1` to
+the supervisor, which continues the VM after one unmarked guest reset in
+that start only: a new store's first boot may reset once after writing
+boot entries, which shim's fallback loader does only with a TPM. Other
+VMs never run shim (FreeBSD's loader doesn't reset, and QEMU boots Linux
+kernels directly), so they get no allowance, and an unused one can't let
+a panic's reboot through. Within that first start the allowance covers
+any unmarked reset, a panic's included. The supervisor writes the reason to `hypervisor.log` whenever
+it ends a VM after a guest reboot.
 
 An artifact directory contains the extracted core (`vmcore.N` and `info.N`,
 `vmcore.kdump`, or `kdump/`), copied run evidence, `collection.json`, the
@@ -926,7 +935,9 @@ logs for offline analysis.
 - An omitted `artifact_root` is `state_root/artifacts`.
 - `hypervisor` defaults to the host's native hypervisor. `firmware`,
   `firmware_vars`, `qemu_binary`, `kgdb` and `crash` default from it.
-  `qemu_binary` and `firmware_vars` are rejected for bhyve.
+  `qemu_binary` is rejected for bhyve. On bhyve, `firmware_vars` defaults to
+  `BHYVE_UEFI_VARS.fd` only with the default `firmware`; empty, as with a
+  combined image such as `BHYVE_UEFI.fd`, VMs keep no UEFI variables.
 - QEMU arguments escape commas in values.
 - `host init --confirm` initializes fresh namespaces. It creates only the
   administrator-configured storage root.

@@ -17,10 +17,12 @@ socket_group = "vmlab"
 # "bhyve" (FreeBSD) or "qemu" (Linux, with KVM). Defaults to the host's own.
 # hypervisor = "bhyve"
 
-# UEFI firmware.
-#   bhyve: /usr/local/share/edk2-bhyve/BHYVE_UEFI_CODE.fd
-#   qemu:  /usr/share/OVMF/OVMF_CODE_4M.fd, with variables copied per VM
-#          from firmware_vars
+# UEFI firmware, with variables copied per VM from firmware_vars so boot
+# entries persist across starts.
+#   bhyve: /usr/local/share/edk2-bhyve/BHYVE_UEFI_CODE.fd and
+#          BHYVE_UEFI_VARS.fd (firmware_vars empty with a combined image
+#          such as BHYVE_UEFI.fd keeps no variables)
+#   qemu:  /usr/share/OVMF/OVMF_CODE_4M.fd and OVMF_VARS_4M.fd
 # firmware = "/usr/share/OVMF/OVMF_CODE_4M.fd"
 # firmware_vars = "/usr/share/OVMF/OVMF_VARS_4M.fd"
 # qemu_binary = "/usr/bin/qemu-system-x86_64"

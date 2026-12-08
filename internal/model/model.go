@@ -359,6 +359,9 @@ type ExitRecord struct {
 	Reason string `json:"reason,omitempty"`
 	// Reboots is the number of allowed provisioning reboots the guest made.
 	Reboots int `json:"reboots,omitempty"`
+	// FirmwareResets is the number of unmarked resets allowed while a new
+	// UEFI variable store got its boot entries.
+	FirmwareResets int `json:"firmware_resets,omitempty"`
 }
 
 // Exit reasons.

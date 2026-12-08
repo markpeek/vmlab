@@ -51,6 +51,13 @@ func (h *bhyveEngine) doctor() []protocol.DoctorCheck {
 			Detail: "bhyve requires a FreeBSD host; this is " + runtime.GOOS,
 		})
 	}
+	if vars := h.c.Config.FirmwareVars; vars != "" {
+		checks = append(checks, protocol.DoctorCheck{
+			Name:   "firmware-vars",
+			OK:     regularFile(vars),
+			Detail: vars,
+		})
+	}
 	return append(checks, h.c.kernelChecks("vmm", "nmdm")...)
 }
 
@@ -79,7 +86,11 @@ func (h *bhyveEngine) args(vm model.VM) ([]string, error) {
 	// puts their clocks off by the host's UTC offset.
 	args := []string{"-c", fmt.Sprint(vm.CPUs), "-m", vm.Memory, "-u", "-H", "-P", "-D", "-s", "0,hostbridge", "-s", "2,virtio-blk," + vm.Disk, "-s", "3,virtio-blk," + dump, "-s", "4,virtio-net," + net, "-s", "31,lpc", "-l", "com1," + vm.ConsoleGuest()}
 	if !loaderBoot(vm) {
-		args = append(args, "-l", "bootrom,"+c.Config.Firmware)
+		bootrom := c.Config.Firmware
+		if c.uefiVarsTemplate(vm) != "" {
+			bootrom += "," + c.uefiVars(vm)
+		}
+		args = append(args, "-l", "bootrom,"+bootrom)
 	}
 	// Seed and payload disks are functions of the dump disk's slot, so the
 	// guest still enumerates the dump disk second (vtbd1).
@@ -130,7 +141,7 @@ func (h *bhyveEngine) consoleFlags(vm model.VM) []string {
 // can cross a cache line.
 func (h *bhyveEngine) beforeStart(vm model.VM) error {
 	if !loaderBoot(vm) {
-		return nil
+		return h.c.ensureUEFIVars(vm)
 	}
 	out, err := h.c.run(sysctl, "-n", "hw.splitlock_force")
 	switch {

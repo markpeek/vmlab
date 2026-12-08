@@ -280,3 +280,44 @@ func tapUnit(tap string) (unit uint16, ok bool) {
 	_, err := fmt.Sscanf(tap, "tap%d", &unit)
 	return unit, err == nil
 }
+
+// uefiVars is the VM's UEFI variable store, which keeps boot entries across
+// starts and is removed with the VM.
+func (c *Controller) uefiVars(vm model.VM) string {
+	return filepath.Join(c.Config.StateRoot, "nvram", vm.Name+".fd")
+}
+
+// uefiVarsTemplate is the variable store a VM's store starts from, or ""
+// when it has none: an i386 guest booted by bhyveload, or bhyve firmware
+// configured without firmware_vars.
+func (c *Controller) uefiVarsTemplate(vm model.VM) string {
+	if vm.Hypervisor() == config.QEMU {
+		return (&qemuEngine{c}).machine(vm).vars
+	}
+	if loaderBoot(vm) {
+		return ""
+	}
+	return c.Config.FirmwareVars
+}
+
+// ensureUEFIVars creates the VM's variable store from its template the
+// first time it starts.
+func (c *Controller) ensureUEFIVars(vm model.VM) error {
+	template := c.uefiVarsTemplate(vm)
+	if template == "" || exists(c.uefiVars(vm)) {
+		return nil
+	}
+	if err := os.MkdirAll(filepath.Dir(c.uefiVars(vm)), 0700); err != nil {
+		return err
+	}
+	in, err := os.Open(template)
+	if err != nil {
+		if c.Config.DryRun {
+			return nil
+		}
+		return err
+	}
+	defer func() { _ = in.Close() }()
+	_, _, err = copyFrom(in, c.uefiVars(vm))
+	return err
+}

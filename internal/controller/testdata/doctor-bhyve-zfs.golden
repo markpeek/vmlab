@@ -15,6 +15,7 @@ binary:/usr/sbin/bhyvectl
 binary:/usr/sbin/bhyveload
 data-disks
 firmware
+firmware-vars
 kernel-store
 kernel:bridge
 kernel:nmdm

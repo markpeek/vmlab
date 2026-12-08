@@ -143,14 +143,61 @@ func TestStoppedRunIsNotRestarted(t *testing.T) {
 		Command:    []string{BhyveProgram},
 	}
 	mark()
-	if ok, err := allowReboot(opts, rebooted, &reasons{}, 0); !ok || err != nil {
+	if ok, _, err := allowReboot(opts, rebooted, &reasons{}, restarts{}); !ok || err != nil {
 		t.Fatal("a marked reboot was refused", ok, err)
 	}
 	mark()
-	if ok, err := allowReboot(opts, rebooted, &reasons{stopRequested: true}, 0); ok || err != nil {
+	if ok, _, err := allowReboot(opts, rebooted, &reasons{stopRequested: true}, restarts{}); ok || err != nil {
 		t.Fatal("a stopped run was restarted", ok, err)
 	}
 	if ok, _ := takeRebootMarker(disk); !ok {
 		t.Fatal("a refused reboot used up the marker")
+	}
+}
+
+// The first start with a new UEFI variable store continues after one
+// unmarked reset, while firmware or shim's fallback loader write boot
+// entries; a second one, or one at a later start, ends the VM.
+func TestFirmwareResetContinuesOnce(t *testing.T) {
+	disk := filepath.Join(t.TempDir(), "dump.raw")
+	if err := os.WriteFile(disk, make([]byte, 4096), 0600); err != nil {
+		t.Fatal(err)
+	}
+	rebooted := exec.Command("/usr/bin/true")
+	if err := rebooted.Run(); err != nil {
+		t.Fatal(err)
+	}
+	fresh := Options{
+		Reboots:        1,
+		RebootDisk:     disk,
+		FirmwareResets: 1,
+		Command:        []string{BhyveProgram},
+	}
+	if ok, marked, err := allowReboot(fresh, rebooted, &reasons{}, restarts{}); !ok || marked || err != nil {
+		t.Fatal("the first unmarked reset ended the VM", ok, marked, err)
+	}
+	if ok, _, err := allowReboot(fresh, rebooted, &reasons{}, restarts{firmware: 1}); ok || err != nil {
+		t.Fatal("a second unmarked reset continued", ok, err)
+	}
+	later := fresh
+	later.FirmwareResets = 0
+	if ok, _, err := allowReboot(later, rebooted, &reasons{}, restarts{}); ok || err != nil {
+		t.Fatal("an unmarked reset continued without the allowance", ok, err)
+	}
+	// A marked reboot is still counted as one.
+	b := make([]byte, 4096)
+	copy(b, RebootMarker+" abc\n")
+	if err := os.WriteFile(disk, b, 0600); err != nil {
+		t.Fatal(err)
+	}
+	if ok, marked, err := allowReboot(fresh, rebooted, &reasons{}, restarts{}); !ok || !marked || err != nil {
+		t.Fatal("a marked reboot wasn't counted as marked", ok, marked, err)
+	}
+	if _, err := Run(Options{
+		Status:         filepath.Join(t.TempDir(), "s"),
+		FirmwareResets: 2,
+		Command:        []string{BhyveProgram},
+	}); err == nil {
+		t.Fatal("accepted two firmware resets")
 	}
 }

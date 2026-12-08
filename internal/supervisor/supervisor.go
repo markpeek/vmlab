@@ -110,6 +110,11 @@ type Options struct {
 	// every other reboot, such as one after a panic, ends the VM.
 	Reboots    int
 	RebootDisk string
+	// FirmwareResets is how many unmarked guest reboots continue the VM:
+	// 1 for the start that creates the VM's UEFI variable store, whose first
+	// boot writes boot entries and may reset to use them (shim's fallback
+	// loader does when a TPM is present). Later starts have the entries.
+	FirmwareResets int
 	// TPM, when set, is a software TPM started before each hypervisor run
 	// and stopped after it.
 	TPM *TPM
@@ -154,7 +159,10 @@ func Run(opts Options) (int, error) {
 	if opts.Reboots < 0 || opts.Reboots > 3 || (opts.Reboots > 0) != (opts.RebootDisk != "") || (opts.RebootDisk != "" && !filepath.IsAbs(opts.RebootDisk)) {
 		return 125, fmt.Errorf("reboots must be 0 to 3 and need an absolute --reboot-disk")
 	}
-	if opts.Reboots > 0 && opts.Command[0] != BhyveProgram && opts.QMPEvents == "" {
+	if opts.FirmwareResets < 0 || opts.FirmwareResets > 1 {
+		return 125, fmt.Errorf("firmware resets must be 0 or 1")
+	}
+	if (opts.Reboots > 0 || opts.FirmwareResets > 0) && opts.Command[0] != BhyveProgram && opts.QMPEvents == "" {
 		return 125, fmt.Errorf("QEMU reboots need QMP events to recognize a guest reboot")
 	}
 	if opts.Loader != nil {
@@ -268,28 +276,35 @@ func qemuReason(shutdown string, panicked bool, code int) string {
 	return model.ExitError
 }
 
+// restarts counts the reboots that continued a VM.
+type restarts struct{ marked, firmware int }
+
 func runChild(ctx context.Context, opts Options, signals <-chan os.Signal) (int, error) {
-	reboots := 0
+	var count restarts
 	for {
 		code, cmd, r, err := runOnce(ctx, opts, signals)
 		if errors.Is(err, errLoaderStopped) {
-			return 0, recordFailure(opts, code, reboots, err)
+			return 0, recordFailure(opts, code, count, err)
 		}
 		if err != nil {
-			return code, errors.Join(err, recordFailure(opts, code, reboots, err))
+			return code, errors.Join(err, recordFailure(opts, code, count, err))
 		}
-		rerun, err := allowReboot(opts, cmd, r, reboots)
+		rerun, marked, err := allowReboot(opts, cmd, r, count)
 		if err != nil {
 			// The hypervisor did exit: record how, so the VM's status says
 			// why it stopped, as well as why it wasn't restarted.
-			code, recordErr := finish(opts, cmd, r, reboots)
+			code, recordErr := finish(opts, cmd, r, count)
 			return code, errors.Join(fmt.Errorf("reading the reboot marker: %w", err), recordErr)
 		}
-		if rerun {
-			reboots++
+		switch {
+		case rerun && marked:
+			count.marked++
+			continue
+		case rerun:
+			count.firmware++
 			continue
 		}
-		return finish(opts, cmd, r, reboots)
+		return finish(opts, cmd, r, count)
 	}
 }
 
@@ -303,17 +318,30 @@ func guestRebooted(program string, code int, shutdown string) bool {
 	return code == 0 && shutdown == "guest-reset"
 }
 
-// allowReboot decides whether to start the hypervisor again: the guest
-// rebooted, an allowed reboot remains, and the guest marked the reboot.
-func allowReboot(o Options, cmd *exec.Cmd, r *reasons, used int) (bool, error) {
+// allowReboot decides whether to start the hypervisor again after the guest
+// rebooted: for a reboot the guest marked, while an allowed one remains, or
+// for an unmarked one while a firmware reset remains. marked says which.
+// A rebooted guest that isn't continued is explained on stderr, which is
+// hypervisor.log.
+func allowReboot(opts Options, cmd *exec.Cmd, r *reasons, used restarts) (rerun, marked bool, err error) {
 	shutdown, _ := r.get()
 	r.mu.Lock()
 	stopped := r.stopRequested
 	r.mu.Unlock()
-	if used >= o.Reboots || r.tpmExited || stopped || cmd.ProcessState.ExitCode() < 0 || !guestRebooted(o.Command[0], cmd.ProcessState.ExitCode(), shutdown) {
-		return false, nil
+	if r.tpmExited || stopped || cmd.ProcessState.ExitCode() < 0 || !guestRebooted(opts.Command[0], cmd.ProcessState.ExitCode(), shutdown) {
+		return false, false, nil
 	}
-	return takeRebootMarker(o.RebootDisk)
+	if used.marked < opts.Reboots {
+		if marked, err = takeRebootMarker(opts.RebootDisk); err != nil || marked {
+			return marked, marked, err
+		}
+	}
+	if used.firmware < opts.FirmwareResets {
+		_, _ = fmt.Fprintln(os.Stderr, "vmlab-supervise: continuing after an unmarked reset while the new UEFI variable store gets its boot entries")
+		return true, false, nil
+	}
+	_, _ = fmt.Fprintf(os.Stderr, "vmlab-supervise: the guest rebooted without a reboot marker (%d of %d marked reboots used), so the VM ends\n", used.marked, opts.Reboots)
+	return false, false, nil
 }
 
 func runOnce(ctx context.Context, opts Options, signals <-chan os.Signal) (int, *exec.Cmd, *reasons, error) {
@@ -394,14 +422,15 @@ func runOnce(ctx context.Context, opts Options, signals <-chan os.Signal) (int, 
 
 // recordFailure records a run whose hypervisor was never started, so the VM's
 // status explains it.
-func recordFailure(opts Options, code, reboots int, cause error) error {
-	n := int32(code)
+func recordFailure(opts Options, code int, count restarts, cause error) error {
+	status := int32(code)
 	record := model.ExitRecord{
-		Record:     model.NewRecord(),
-		ExitStatus: &n,
-		StoppedAt:  uint64(time.Now().Unix()),
-		Reason:     model.ExitError,
-		Reboots:    reboots,
+		Record:         model.NewRecord(),
+		ExitStatus:     &status,
+		StoppedAt:      uint64(time.Now().Unix()),
+		Reason:         model.ExitError,
+		Reboots:        count.marked,
+		FirmwareResets: count.firmware,
 	}
 	switch {
 	case errors.Is(cause, errTPM):
@@ -412,7 +441,7 @@ func recordFailure(opts Options, code, reboots int, cause error) error {
 	return store.Write(opts.Status, record)
 }
 
-func finish(opts Options, cmd *exec.Cmd, r *reasons, reboots int) (int, error) {
+func finish(opts Options, cmd *exec.Cmd, r *reasons, count restarts) (int, error) {
 	command := opts.Command
 	record := model.ExitRecord{Record: model.NewRecord(), StoppedAt: uint64(time.Now().Unix())}
 	code := cmd.ProcessState.ExitCode()
@@ -435,7 +464,7 @@ func finish(opts Options, cmd *exec.Cmd, r *reasons, reboots int) (int, error) {
 		shutdown, panicked := r.get()
 		record.Reason = qemuReason(shutdown, panicked, code)
 	}
-	record.Reboots = reboots
+	record.Reboots, record.FirmwareResets = count.marked, count.firmware
 	if err := store.Write(opts.Status, record); err != nil {
 		return 125, err
 	}

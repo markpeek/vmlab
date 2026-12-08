@@ -239,6 +239,25 @@ func (c *Controller) startWith(name string, repair bool, generation *uint32) (vm
 	if err = os.Chmod(runtime, 0750|(info.Mode()&os.ModeSetgid)); err != nil {
 		return vm, err
 	}
+	// A new UEFI variable store's first boot may reset once to use the
+	// boot entries it just wrote, which shim's fallback loader does only
+	// with a TPM. Shim runs only for Linux guests the firmware loads from
+	// disk, which on QEMU get the kernel directly. The supervisor allows
+	// that reset on this start only, and only for them: anywhere else an
+	// unused allowance would let a panic's reboot through.
+	newVars := c.uefiVarsTemplate(vm) != "" && !exists(c.uefiVars(vm))
+	freshVars := newVars && vm.TPM != "" && vm.GuestOS() == model.Linux && vm.Hypervisor() == config.Bhyve
+	// launched is true once a supervisor may be running the hypervisor,
+	// which would still be using the variable store, console and taps.
+	launched := false
+	vars := c.uefiVars(vm)
+	defer func() {
+		// A store this start made, but no hypervisor used, goes again,
+		// so the next start still counts as its first boot.
+		if err != nil && !launched && newVars {
+			_ = os.Remove(vars)
+		}
+	}()
 	if err = engine.beforeStart(vm); err != nil {
 		return vm, err
 	}
@@ -260,8 +279,8 @@ func (c *Controller) startWith(name string, repair bool, generation *uint32) (vm
 		return vm, err
 	}
 	// Undo what this start set up unless a supervisor may be running the
-	// hypervisor, which would still be using the console and tap.
-	consoleStarted, launched := false, false
+	// hypervisor.
+	consoleStarted := false
 	defer func() {
 		if err == nil || launched {
 			return
@@ -318,6 +337,9 @@ func (c *Controller) startWith(name string, repair bool, generation *uint32) (vm
 		return vm, err
 	}
 	supervise := append(append([]string{"--status", exitPath}, engine.supervisorFlags(vm)...), c.tpmFlags(vm)...)
+	if freshVars {
+		supervise = append(supervise, "--firmware-resets", "1")
+	}
 	supervise = append(append(supervise, "--", engine.program(vm)), args...)
 	if err = c.helperCommand(supervisorProgram, pidfile, filepath.Join(runtime, "hypervisor.log"), supervise...); err != nil {
 		return vm, err

@@ -43,15 +43,18 @@ const (
 
 // Default firmware for each hypervisor.
 const (
-	BhyveFirmware    = "/usr/local/share/edk2-bhyve/BHYVE_UEFI_CODE.fd"
-	OVMFCode         = "/usr/share/OVMF/OVMF_CODE_4M.fd"
-	OVMFVars         = "/usr/share/OVMF/OVMF_VARS_4M.fd"
-	DefaultQEMU      = "/usr/bin/qemu-system-x86_64"
-	DefaultKGDB      = "/usr/local/bin/kgdb"
-	DefaultCrash     = "/usr/bin/crash"
-	DefaultLinuxGDB  = "/usr/bin/gdb"
-	defaultDumpSize  = "4G"
-	defaultGuestCPUs = 2
+	BhyveFirmware = "/usr/local/share/edk2-bhyve/BHYVE_UEFI_CODE.fd"
+	// BhyveFirmwareVars is the template each VM's UEFI variable store
+	// starts from, so boot entries persist across starts.
+	BhyveFirmwareVars = "/usr/local/share/edk2-bhyve/BHYVE_UEFI_VARS.fd"
+	OVMFCode          = "/usr/share/OVMF/OVMF_CODE_4M.fd"
+	OVMFVars          = "/usr/share/OVMF/OVMF_VARS_4M.fd"
+	DefaultQEMU       = "/usr/bin/qemu-system-x86_64"
+	DefaultKGDB       = "/usr/local/bin/kgdb"
+	DefaultCrash      = "/usr/bin/crash"
+	DefaultLinuxGDB   = "/usr/bin/gdb"
+	defaultDumpSize   = "4G"
+	defaultGuestCPUs  = 2
 )
 
 // QEMUPrograms are the only QEMU binaries the supervisor executes.
@@ -82,8 +85,11 @@ type Config struct {
 	ArtifactRoot string `toml:"artifact_root"`
 
 	// Hypervisor and firmware.
-	Hypervisor   string `toml:"hypervisor"`
-	Firmware     string `toml:"firmware"`
+	Hypervisor string `toml:"hypervisor"`
+	Firmware   string `toml:"firmware"`
+	// FirmwareVars is the UEFI variable store template copied for each VM;
+	// empty on bhyve means the firmware keeps no variables (a combined
+	// image such as BHYVE_UEFI.fd).
 	FirmwareVars string `toml:"firmware_vars"`
 	QEMUBinary   string `toml:"qemu_binary"`
 
@@ -333,6 +339,9 @@ func (c *Config) Normalize() {
 	if c.Firmware == "" {
 		c.Firmware = map[string]string{Bhyve: BhyveFirmware, QEMU: OVMFCode}[c.Hypervisor]
 	}
+	if c.Hypervisor == Bhyve && c.Firmware == BhyveFirmware && c.FirmwareVars == "" {
+		c.FirmwareVars = BhyveFirmwareVars
+	}
 	if c.Hypervisor == QEMU {
 		if c.FirmwareVars == "" {
 			c.FirmwareVars = OVMFVars
@@ -508,8 +517,11 @@ func (c Config) Validate() error {
 	}
 	switch c.Hypervisor {
 	case Bhyve:
-		if c.QEMUBinary != "" || c.FirmwareVars != "" {
-			return fmt.Errorf("qemu_binary and firmware_vars apply only to hypervisor = \"qemu\"")
+		if c.QEMUBinary != "" {
+			return fmt.Errorf("qemu_binary applies only to hypervisor = \"qemu\"")
+		}
+		if c.FirmwareVars != "" && (!filepath.IsAbs(c.FirmwareVars) || strings.ContainsAny(c.FirmwareVars, "\x00\r\n,")) {
+			return fmt.Errorf("firmware_vars must be an absolute path without commas")
 		}
 	case QEMU:
 		if !slices.Contains(QEMUPrograms, c.QEMUBinary) {

@@ -77,9 +77,11 @@ func testController(t *testing.T) (string, *runner.Real, *Controller) {
 	cfg.Swtpm = config.SwtpmPrograms[0]
 	cfg.DryRun = true
 	cfg.Firmware = filepath.Join(dir, "firmware")
+	cfg.FirmwareVars = filepath.Join(dir, "firmware-vars")
 	cfg.AllowedImportRoots = []string{dir}
 	cfg.SSHAuthorizedKeys = filepath.Join(dir, "authorized_keys")
 	writeTest(t, cfg.Firmware, "firmware")
+	writeTest(t, cfg.FirmwareVars, "vars")
 	writeTest(t, cfg.SSHAuthorizedKeys, testPublicKey+"\n")
 	r := &runner.Real{DryRun: true}
 	c, err := New(cfg, r)

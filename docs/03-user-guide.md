@@ -720,8 +720,16 @@ disk persists, as do the UEFI variables, TPM state and 9P share contents.
 - Linux on QEMU with an ext2/3/4 root: when the kernel changed, the host
   checks the root with `e2fsck -p` and writes `lib/modules/RELEASE` into it
   before boot, so the modules are there before init starts.
-- QEMU only: the first start creates the UEFI variable store
-  `state_root/nvram/NAME.fd`.
+- The first start creates the UEFI variable store
+  `state_root/nvram/NAME.fd` from `firmware_vars` (i386 guests, booted by
+  bhyveload, have none). Boot entries the guest's firmware or boot loader
+  write persist across starts. That first boot may reset once to use the
+  entries it wrote; Ubuntu's shim does when the VM has a TPM. The first
+  start of a Linux VM with a TPM on bhyve continues after one such reset;
+  other starts and other VMs, including Linux on QEMU, which boots its
+  kernel directly without shim, end on any unmarked reboot as usual. VMs
+  created before bhyve kept variables get their store at their next
+  start.
 
 Without `--guest-debug`, a start removes `.debug` files that earlier releases
 left in the guest's `/boot/kernel`.

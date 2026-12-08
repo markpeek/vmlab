@@ -215,6 +215,17 @@ func (h *qemuEngine) args(vm model.VM) ([]string, error) {
 	args = append(args,
 		"-netdev", "tap,id=net0,ifname="+vm.Tap+",script=no,downscript=no",
 		"-device", nic)
+	// QEMU's own slirp runs as root inside QEMU, beyond any firewall rule,
+	// so outbound guests here have only bridge mode's tap.
+	if c.bridgedOutbound(vm) {
+		outbound := "virtio-net-pci,netdev=net1,bus=pcie.0,addr=0x9,mac=" + outboundMAC(vm)
+		if vm.Emulated {
+			outbound += ",romfile="
+		}
+		args = append(args,
+			"-netdev", "tap,id=net1,ifname="+outboundTap(vm)+",script=no,downscript=no",
+			"-device", outbound)
+	}
 	if vm.DumpMethodName() == model.DumpGuestMemory {
 		args = append(args, "-device", "pvpanic")
 	}

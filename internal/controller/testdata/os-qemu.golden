@@ -11,6 +11,10 @@
 -> network true <nil>
 /usr/sbin/ip -j -d link show dev tap0
 -> releaseTap <nil> <nil>
+/usr/sbin/ip -j -d link show dev bridge1
+-> network outbound false outbound bridge bridge1 doesn't exist; create it with your DHCP and NAT (user guide 12.6), or move the VM to the lab network with vm set --network lab
+/usr/sbin/ip -j -d link show dev tap16384
+-> releaseTap outbound <nil> <nil>
 /usr/sbin/ip -j link show
 -> hostTaps map[7:true] <nil>
 /usr/sbin/ip link del dev tap0
@@ -49,6 +53,10 @@
 /usr/sbin/ip -j -d link show dev tap0
 /usr/sbin/ip link del dev tap0
 -> releaseTap <nil> <nil>
+/usr/sbin/ip -j -d link show dev bridge1
+-> network outbound false outbound bridge bridge1 doesn't exist; create it with your DHCP and NAT (user guide 12.6), or move the VM to the lab network with vm set --network lab
+/usr/sbin/ip -j -d link show dev tap16384
+-> releaseTap outbound <nil> <nil>
 == foreign
 /usr/sbin/ip -j -d link show dev bridge99
 /usr/sbin/ip link set dev bridge99 up
@@ -56,4 +64,8 @@
 -> network false tap0 exists and is not owned by VM case
 /usr/sbin/ip -j -d link show dev tap0
 -> releaseTap <nil> <nil>
+/usr/sbin/ip -j -d link show dev bridge1
+-> network outbound false outbound bridge bridge1 doesn't exist; create it with your DHCP and NAT (user guide 12.6), or move the VM to the lab network with vm set --network lab
+/usr/sbin/ip -j -d link show dev tap16384
+-> releaseTap outbound <nil> <nil>
 == processes controller.procProcesses

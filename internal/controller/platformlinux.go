@@ -150,14 +150,14 @@ func (h *linuxPlatform) link(name string) (ipLink, bool) {
 	return links[0], true
 }
 
-// tapOwnedLinux mirrors tapOwned: an owner alias for vm, or no alias and
-// membership of the lab bridge.
-func (h *linuxPlatform) tapOwned(vm model.VM, tap ipLink) bool {
-	switch tap.Alias {
+// tapOwned mirrors the FreeBSD check: an owner alias for vm, or no alias
+// and membership of bridge.
+func (h *linuxPlatform) tapOwned(vm model.VM, link ipLink, bridge string) bool {
+	switch link.Alias {
 	case tapOwnerPrefix + vm.Name, legacyTapOwnerPrefix + vm.Name:
 		return true
 	case "":
-		return tap.Master == h.c.Config.Bridge
+		return bridge != "" && link.Master == bridge
 	}
 	return false
 }
@@ -167,18 +167,21 @@ func (h *linuxPlatform) destroyTap(tap string) error {
 	return err
 }
 
-func (h *linuxPlatform) network(vm model.VM) (createdTap bool, err error) {
+func (h *linuxPlatform) network(vm model.VM, tap, bridge string, lab bool) (createdTap bool, err error) {
 	c := h.c
 	defer func() {
 		if err != nil && createdTap {
-			_ = h.destroyTap(vm.Tap)
+			_ = h.destroyTap(tap)
 			createdTap = false
 		}
 	}()
 	member := false
 	if !c.Config.DryRun {
-		if _, ok := h.link(c.Config.Bridge); !ok {
-			if _, err = c.run(ipProgram, "link", "add", "name", c.Config.Bridge, "type", "bridge"); err != nil {
+		if _, ok := h.link(bridge); !ok {
+			if !lab {
+				return false, missingBridge(bridge)
+			}
+			if _, err = c.run(ipProgram, "link", "add", "name", bridge, "type", "bridge"); err != nil {
 				return false, err
 			}
 			var gateway string
@@ -186,43 +189,46 @@ func (h *linuxPlatform) network(vm model.VM) (createdTap bool, err error) {
 				return false, err
 			}
 			_, prefix, _ := strings.Cut(c.Config.LabCIDR, "/")
-			if _, err = c.run(ipProgram, "addr", "add", gateway+"/"+prefix, "dev", c.Config.Bridge); err != nil {
+			if _, err = c.run(ipProgram, "addr", "add", gateway+"/"+prefix, "dev", bridge); err != nil {
 				return false, err
 			}
 		}
-		if _, err = c.run(ipProgram, "link", "set", "dev", c.Config.Bridge, "up"); err != nil {
-			return false, err
+		// The administrator brings their outbound bridge up.
+		if lab {
+			if _, err = c.run(ipProgram, "link", "set", "dev", bridge, "up"); err != nil {
+				return false, err
+			}
 		}
-		tap, ok := h.link(vm.Tap)
+		link, ok := h.link(tap)
 		if !ok {
-			if _, err = c.run(ipProgram, "tuntap", "add", "dev", vm.Tap, "mode", "tap"); err != nil {
+			if _, err = c.run(ipProgram, "tuntap", "add", "dev", tap, "mode", "tap"); err != nil {
 				return false, err
 			}
 			createdTap = true
-		} else if !h.tapOwned(vm, tap) {
-			return false, fmt.Errorf("%s exists and is not owned by VM %s", vm.Tap, vm.Name)
+		} else if !h.tapOwned(vm, link, bridge) {
+			return false, fmt.Errorf("%s exists and is not owned by VM %s", tap, vm.Name)
 		}
-		member = tap.Master == c.Config.Bridge
-		if _, err = c.run(ipProgram, "link", "set", "dev", vm.Tap, "alias", tapOwnerPrefix+vm.Name); err != nil {
+		member = link.Master == bridge
+		if _, err = c.run(ipProgram, "link", "set", "dev", tap, "alias", tapOwnerPrefix+vm.Name); err != nil {
 			return createdTap, err
 		}
 	}
 	if !member {
-		if _, err = c.run(ipProgram, "link", "set", "dev", vm.Tap, "master", c.Config.Bridge); err != nil {
+		if _, err = c.run(ipProgram, "link", "set", "dev", tap, "master", bridge); err != nil {
 			return createdTap, err
 		}
 	}
-	_, err = c.run(ipProgram, "link", "set", "dev", vm.Tap, "up")
+	_, err = c.run(ipProgram, "link", "set", "dev", tap, "up")
 	return createdTap, err
 }
 
-func (h *linuxPlatform) releaseTap(vm model.VM) error {
+func (h *linuxPlatform) releaseTap(vm model.VM, tap, bridge string) error {
 	if h.c.Config.DryRun {
 		return nil
 	}
-	tap, ok := h.link(vm.Tap)
-	if ok && h.tapOwned(vm, tap) {
-		return h.destroyTap(vm.Tap)
+	link, ok := h.link(tap)
+	if ok && h.tapOwned(vm, link, bridge) {
+		return h.destroyTap(tap)
 	}
 	return nil
 }

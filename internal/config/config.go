@@ -24,8 +24,9 @@ const DefaultSocket = "/var/run/vmlab/control.sock"
 
 // Outbound network modes.
 const (
-	OutboundNone  = "none"
-	OutboundSlirp = "slirp"
+	OutboundBridge = "bridge"
+	OutboundNone   = "none"
+	OutboundSlirp  = "slirp"
 )
 
 // DefaultLabCIDR is outside the ranges FreeBSD's network tests configure,
@@ -108,14 +109,18 @@ type Config struct {
 	Bridge  string `toml:"bridge"`
 	LabCIDR string `toml:"lab_cidr"`
 	// Outbound gives VMs created with --network outbound a second NIC with
-	// internet access: OutboundNone (the default) or OutboundSlirp.
+	// internet access: OutboundNone (the default), OutboundSlirp, or the
+	// mode OutboundBridge, a tap on the bridge named by the OutboundBridge
+	// field, which the administrator creates and serves with their own
+	// DHCP, NAT and firewall.
 	// OutboundAllow lists who may ask for it (user:, group:, uid:, gid:, or
 	// "*"); empty means root only. OutboundHostBlocked is the
-	// administrator's statement that a firewall keeps slirp guests from the
-	// host's own services, which silences doctor's warning.
+	// administrator's statement that a firewall keeps outbound guests from
+	// the host's own services, which silences doctor's warning.
 	// OutboundPackageProxy keeps outbound VMs' package managers on
 	// guest_proxy, so packages stay cached.
 	Outbound             string   `toml:"outbound"`
+	OutboundBridge       string   `toml:"outbound_bridge"`
 	OutboundAllow        []string `toml:"outbound_allow"`
 	OutboundHostBlocked  bool     `toml:"outbound_host_blocked"`
 	OutboundPackageProxy bool     `toml:"outbound_package_proxy"`
@@ -747,20 +752,28 @@ func CanonicalPath(path string) (string, error) {
 
 // validateOutbound checks the outbound network mode. Slirp needs bhyve's
 // slirp helper; QEMU's slirp runs inside QEMU as root, where no firewall
-// rule can tell it apart, so Linux hosts will get bridge mode instead.
-// outbound_allow's names are resolved by the daemon, which reads the user
-// database.
+// rule can tell it apart, so Linux hosts use bridge mode. Bridge mode needs
+// the administrator's bridge, apart from the lab bridge. outbound_allow's
+// names are resolved by the daemon, which reads the user database.
 func (c Config) validateOutbound() error {
 	switch c.Outbound {
-	case "bridge":
-		return fmt.Errorf("outbound = \"bridge\" is not supported yet; use \"slirp\" or \"none\"")
+	case OutboundBridge:
+		if c.OutboundBridge == "" {
+			return fmt.Errorf("outbound = \"bridge\" needs outbound_bridge, the bridge your DHCP and NAT serve")
+		}
+		if err := Interface(c.OutboundBridge); err != nil {
+			return fmt.Errorf("outbound_bridge: %w", err)
+		}
+		if c.OutboundBridge == c.Bridge {
+			return fmt.Errorf("outbound_bridge must not be the lab bridge %s", c.Bridge)
+		}
 	case OutboundNone:
 	case OutboundSlirp:
 		if c.Hypervisor != Bhyve {
-			return fmt.Errorf("outbound = \"slirp\" needs a FreeBSD host with bhyve")
+			return fmt.Errorf("outbound = \"slirp\" needs a FreeBSD host with bhyve; use \"bridge\" on Linux hosts")
 		}
 	default:
-		return fmt.Errorf("outbound must be %q or %q", OutboundNone, OutboundSlirp)
+		return fmt.Errorf("outbound must be %q, %q or %q", OutboundNone, OutboundSlirp, OutboundBridge)
 	}
 	return nil
 }

@@ -29,12 +29,14 @@ type platform interface {
 
 	// hostTaps reports tap units that exist on the host.
 	hostTaps() (map[uint16]bool, error)
-	// network ensures the bridge and vm's tap; it reports whether it created
-	// the tap.
-	network(vm model.VM) (createdTap bool, err error)
+	// network ensures vm's tap on bridge and reports whether it created the
+	// tap. With lab it also creates the lab bridge when missing; any other
+	// bridge is the administrator's and must exist.
+	network(vm model.VM, tap, bridge string, lab bool) (createdTap bool, err error)
 	destroyTap(tap string) error
-	// releaseTap destroys vm's tap at VM destruction if vm owns it.
-	releaseTap(vm model.VM) error
+	// releaseTap destroys tap, one of vm's, if vm owns it; bridge is the
+	// bridge it would be a member of.
+	releaseTap(vm model.VM, tap, bridge string) error
 
 	// Raw image attachment for file storage.
 	attachedImages(path string) ([]string, error)

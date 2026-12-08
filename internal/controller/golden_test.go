@@ -278,9 +278,14 @@ func TestGoldenOSCalls(t *testing.T) {
 				record := func(name string, value any, err error) {
 					fmt.Fprintf(&r.out, "-> %s %v %v\n", name, value, err)
 				}
-				created, err := hostPlatform.network(vm)
+				created, err := hostPlatform.network(vm, vm.Tap, "bridge99", true)
 				record("network", created, err)
-				record("releaseTap", nil, hostPlatform.releaseTap(vm))
+				record("releaseTap", nil, hostPlatform.releaseTap(vm, vm.Tap, "bridge99"))
+				// The administrator's outbound bridge isn't scripted, so it
+				// doesn't exist: vmlab must not create it.
+				created, err = hostPlatform.network(vm, "tap16384", "bridge1", false)
+				record("network outbound", created, err)
+				record("releaseTap outbound", nil, hostPlatform.releaseTap(vm, "tap16384", "bridge1"))
 				if state == "fresh" {
 					taps, err := hostPlatform.hostTaps()
 					record("hostTaps", taps, err)

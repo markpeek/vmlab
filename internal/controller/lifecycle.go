@@ -278,7 +278,7 @@ func (c *Controller) startWith(name string, repair bool, generation *uint32) (vm
 			}
 		}
 	}
-	createdTap, err := c.platform.network(vm)
+	createdTaps, err := c.attachNetwork(vm)
 	if err != nil {
 		return vm, err
 	}
@@ -292,8 +292,8 @@ func (c *Controller) startWith(name string, repair bool, generation *uint32) (vm
 		if consoleStarted {
 			_ = c.stopConsole(name)
 		}
-		if createdTap {
-			_ = c.platform.destroyTap(vm.Tap)
+		for _, tap := range createdTaps {
+			_ = c.platform.destroyTap(tap)
 		}
 	}()
 	exitPath := filepath.Join(runtime, "exit.json")
@@ -455,7 +455,7 @@ func (c *Controller) destroy(name string, confirm bool) error {
 	if err = c.removeDisks(vm); err != nil {
 		return err
 	}
-	if err = c.platform.releaseTap(vm); err != nil {
+	if err = c.releaseTaps(vm); err != nil {
 		return err
 	}
 	if err = c.removeTPM(vm); err != nil {

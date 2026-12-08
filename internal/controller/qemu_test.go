@@ -641,7 +641,7 @@ func TestLinuxNetworkOwnership(t *testing.T) {
 				h.links = append(h.links, *scenario.tap)
 			}
 			c.Runner = h
-			created, err := c.platform.network(vm)
+			created, err := c.platform.network(vm, vm.Tap, c.Config.Bridge, true)
 			if (err == nil) != scenario.owned {
 				t.Fatal(err)
 			}
@@ -655,7 +655,7 @@ func TestLinuxNetworkOwnership(t *testing.T) {
 				t.Fatal("bridge not created", h.calls)
 			}
 			h.calls = nil
-			if err = c.platform.releaseTap(vm); err != nil {
+			if err = c.platform.releaseTap(vm, vm.Tap, c.Config.Bridge); err != nil {
 				t.Fatal(err)
 			}
 			if deleted := slices.Contains(h.calls, "link del dev tap0"); deleted != (scenario.owned && scenario.tap != nil) {

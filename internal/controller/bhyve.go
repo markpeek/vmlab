@@ -87,7 +87,10 @@ func (h *bhyveEngine) args(vm model.VM) ([]string, error) {
 	args := []string{"-c", fmt.Sprint(vm.CPUs), "-m", vm.Memory, "-u", "-H", "-P", "-D", "-s", "0,hostbridge", "-s", "2,virtio-blk," + vm.Disk, "-s", "3,virtio-blk," + dump, "-s", "4,virtio-net," + net, "-s", "31,lpc", "-l", "com1," + vm.ConsoleGuest()}
 	// The outbound NIC is the lab NIC's slot's second function, so guests
 	// see it second (vtnet1) and passthrough keeps slots 5 and up.
-	if vm.Network == model.NetworkOutbound {
+	switch {
+	case c.bridgedOutbound(vm):
+		args = append(args, "-s", "4:1,virtio-net,"+outboundTap(vm)+",mac="+outboundMAC(vm))
+	case vm.Network == model.NetworkOutbound:
 		args = append(args, "-s", "4:1,virtio-net,slirp,open,mac="+outboundMAC(vm))
 	}
 	if !loaderBoot(vm) {

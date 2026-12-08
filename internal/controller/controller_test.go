@@ -1078,8 +1078,8 @@ func (h *hostNetwork) Run(_ context.Context, program string, args []string, _ []
 	switch {
 	case len(args) == 1 && args[0] == "-l":
 		return runner.Output{Stdout: []byte(strings.Join(h.interfaces, " ") + "\n")}, nil
-	case len(args) == 1 && args[0] == "bridge99":
-		out := "bridge99: flags=8843<UP>\n"
+	case len(args) == 1 && strings.HasPrefix(args[0], "bridge") && slices.Contains(h.interfaces, args[0]):
+		out := args[0] + ": flags=8843<UP>\n"
 		for _, m := range h.members {
 			out += "\tmember: " + m + " flags=143<LEARNING>\n"
 		}
@@ -1147,7 +1147,7 @@ func TestTapOwnershipAtStartAndDestroy(t *testing.T) {
 				h.members = []string{vm.Tap}
 			}
 			c.Runner = h
-			_, err := c.platform.network(vm)
+			_, err := c.platform.network(vm, vm.Tap, c.Config.Bridge, true)
 			if (err == nil) != scenario.owned {
 				t.Fatal("network:", err)
 			}

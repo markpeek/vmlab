@@ -47,21 +47,25 @@ bridge = "bridge99"
 lab_cidr = "10.231.0.0/24"
 
 # Outbound network (user guide 12.6): VMs created with --network outbound
-# get a second NIC with internet access, through bhyve's slirp backend
-# (FreeBSD 15.1 or later; Linux hosts will get a bridge mode). Off by
-# default. outbound_allow names who may ask for it: "user:NAME",
-# "group:NAME", "uid:N", "gid:N", or ["*"] for every lab user; empty means
-# root only.
+# get a second NIC with internet access. Off by default ("none").
+#   "slirp": bhyve's user-mode NAT (FreeBSD 15.1 or later, bhyve guests).
+#   "bridge": a tap on outbound_bridge, a bridge you create and serve with
+#     your own DHCP, NAT and firewall; vmlab only adds and removes taps.
+#     FreeBSD and Linux hosts, emulated guests too.
+# outbound_allow names who may ask for it: "user:NAME", "group:NAME",
+# "uid:N", "gid:N", or ["*"] for every lab user; empty means root only.
 #
-# Through slirp a guest can also reach the host's own services (sshd, the
-# lab bridge, loopback). If that matters here, load a pf rule for the slirp
-# helper, which runs as user nobody (the guide has it), and set
+# Outbound guests can also reach the host's own services (sshd, the lab
+# bridge, loopback). If that matters here, add the firewall rules from the
+# guide (for slirp, a pf rule for its helper, which runs as user nobody;
+# for a bridge, rules by the guests' subnet), and set
 # outbound_host_blocked = true; host doctor warns until then.
 #
 # outbound_package_proxy keeps outbound VMs' package managers on
 # guest_proxy (cached); false sends them direct. Their SSH sessions never
 # get the proxy variables.
 outbound = "none"
+# outbound_bridge = "bridge1"
 outbound_allow = []
 outbound_host_blocked = false
 outbound_package_proxy = true

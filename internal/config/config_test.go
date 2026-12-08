@@ -348,11 +348,18 @@ func TestOutboundSettings(t *testing.T) {
 	if err := c.Validate(); err != nil {
 		t.Fatal(err)
 	}
-	for mode, want := range map[string]string{"bridge": "not supported yet", "nat": "outbound must be"} {
+	for _, tc := range []struct {
+		mode, bridge, want string
+	}{
+		{"nat", "", "outbound must be"},
+		{OutboundBridge, "", "needs outbound_bridge"},
+		{OutboundBridge, "bridge 1", "invalid interface"},
+		{OutboundBridge, c.Bridge, "must not be the lab bridge"},
+	} {
 		bad := c
-		bad.Outbound = mode
-		if err := bad.Validate(); err == nil || !strings.Contains(err.Error(), want) {
-			t.Errorf("%s: %v", mode, err)
+		bad.Outbound, bad.OutboundBridge = tc.mode, tc.bridge
+		if err := bad.Validate(); err == nil || !strings.Contains(err.Error(), tc.want) {
+			t.Errorf("%s %q: %v", tc.mode, tc.bridge, err)
 		}
 	}
 	qemu := Default()
@@ -361,6 +368,13 @@ func TestOutboundSettings(t *testing.T) {
 	qemu.Outbound = OutboundSlirp
 	if err := qemu.Validate(); err == nil || !strings.Contains(err.Error(), "FreeBSD host with bhyve") {
 		t.Fatal(err)
+	}
+	// Bridge mode works on either hypervisor.
+	for _, bridged := range []Config{c, qemu} {
+		bridged.Outbound, bridged.OutboundBridge = OutboundBridge, "bridge1"
+		if err := bridged.Validate(); err != nil {
+			t.Errorf("%s: %v", bridged.Hypervisor, err)
+		}
 	}
 }
 

@@ -213,7 +213,17 @@ func (c *Controller) setResources(r protocol.Request) (model.VM, error) {
 	if err = c.checkLimits(next, ""); err != nil {
 		return vm, fmt.Errorf("VM %s: %w", vm.Name, err)
 	}
-	return next, c.save(next)
+	if err = c.save(next); err != nil {
+		return vm, err
+	}
+	// A VM moved to the lab network gives up its bridge-mode tap now
+	// rather than at its next start.
+	if next.Network != model.NetworkOutbound {
+		if err = c.releaseOutboundTap(next); err != nil {
+			return next, err
+		}
+	}
+	return next, nil
 }
 
 // dataDisksCheck warns when the data disks allowed, or already declared,

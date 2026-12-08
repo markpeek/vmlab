@@ -811,6 +811,21 @@ refuses rather than drop the NIC. Proxy settings are decided per VM:
 follows `outbound_package_proxy`; `vm status` reports the latter as
 `package_proxy`, derived and never stored.
 
+With `outbound = "bridge"` the outbound NIC is a tap instead: bhyve gets
+`-s 4:1,virtio-net,TAP,mac=` and QEMU a second `-netdev tap` with
+`virtio-net-pci` at PCI address 0x9. The tap's name is derived, not
+allocated: lab `tapN` pairs with `tap(N+16384)` (`outboundTap`), so it takes
+no lab address, which follows the lab tap's unit, and needs no record
+field. `attachNetwork` creates both taps at start, the outbound one in
+`outbound_bridge`, under the same ownership rules as the lab tap
+(`vmlab:NAME` description or alias); unlike the lab bridge, a missing
+outbound bridge fails the start rather than being created. `releaseTaps`
+removes both at destroy, `vm set --network lab` releases the outbound tap,
+and a start that no longer needs it, as after a switch to slirp, releases
+it too. Guests are configured as for slirp. `host doctor` checks the bridge
+only in bridge mode: missing fails; an IPv4 subnet overlapping `lab_cidr`,
+no IPv4 address, or IPv4 forwarding off warns.
+
 ## 10. Crash collection and analysis
 
 The dedicated dump disk (raw file or ZVOL) is always the guest's second

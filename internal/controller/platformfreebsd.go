@@ -74,15 +74,16 @@ func (h *freebsdPlatform) hostTaps() (map[uint16]bool, error) {
 	return tapUnits(list), nil
 }
 
-// tapOwned reports whether an existing tap belongs to vm: it carries vm's owner
-// description, or it has no description because an earlier release created
-// it, and is already a member of the lab bridge, which only the lab populates.
-func (c *Controller) tapOwned(vm model.VM, tapStatus, bridgeStatus string) bool {
+// tapOwned reports whether an existing tap belongs to vm: it carries vm's
+// owner description, or it has no description because an earlier release
+// created it, and is already a member of bridge, which only the lab
+// populates.
+func (c *Controller) tapOwned(vm model.VM, tap, tapStatus, bridgeStatus string) bool {
 	switch interfaceDescription(tapStatus) {
 	case tapOwnerPrefix + vm.Name, legacyTapOwnerPrefix + vm.Name:
 		return true
 	case "":
-		return bridgeMember(bridgeStatus, vm.Tap)
+		return bridgeMember(bridgeStatus, tap)
 	}
 	return false
 }
@@ -92,19 +93,22 @@ func (h *freebsdPlatform) destroyTap(tap string) error {
 	return err
 }
 
-func (h *freebsdPlatform) network(vm model.VM) (createdTap bool, err error) {
+func (h *freebsdPlatform) network(vm model.VM, tap, bridge string, lab bool) (createdTap bool, err error) {
 	c := h.c
 	defer func() {
 		if err != nil && createdTap {
-			_ = h.destroyTap(vm.Tap)
+			_ = h.destroyTap(tap)
 			createdTap = false
 		}
 	}()
 	bridgeStatus := ""
 	if !c.Config.DryRun {
-		bridgeStatus, err = c.run(ifconfig, c.Config.Bridge)
+		bridgeStatus, err = c.run(ifconfig, bridge)
+		if err != nil && !lab {
+			return false, missingBridge(bridge)
+		}
 		if err != nil {
-			if _, err = c.run(ifconfig, "bridge", "create", "name", c.Config.Bridge); err != nil {
+			if _, err = c.run(ifconfig, "bridge", "create", "name", bridge); err != nil {
 				return false, err
 			}
 			var gateway string
@@ -112,46 +116,53 @@ func (h *freebsdPlatform) network(vm model.VM) (createdTap bool, err error) {
 				return false, err
 			}
 			_, prefix, _ := strings.Cut(c.Config.LabCIDR, "/")
-			if _, err = c.run(ifconfig, c.Config.Bridge, "inet", gateway+"/"+prefix); err != nil {
+			if _, err = c.run(ifconfig, bridge, "inet", gateway+"/"+prefix); err != nil {
 				return false, err
 			}
 		}
 		var tapStatus string
-		if tapStatus, err = c.run(ifconfig, vm.Tap); err != nil {
-			if _, err = c.run(ifconfig, "tap", "create", "name", vm.Tap); err != nil {
+		if tapStatus, err = c.run(ifconfig, tap); err != nil {
+			// Create the tap by its unit. "tap create name" takes the next
+			// free unit and renames the interface, but its device node
+			// keeps the unit's name, which another tap's hypervisor then
+			// finds busy.
+			if _, err = c.run(ifconfig, tap, "create"); err != nil {
 				return false, err
 			}
 			createdTap = true
-		} else if !c.tapOwned(vm, tapStatus, bridgeStatus) {
-			return false, fmt.Errorf("%s exists and is not owned by VM %s", vm.Tap, vm.Name)
+		} else if !c.tapOwned(vm, tap, tapStatus, bridgeStatus) {
+			return false, fmt.Errorf("%s exists and is not owned by VM %s", tap, vm.Name)
 		}
-		if _, err = c.run(ifconfig, vm.Tap, "description", tapOwnerPrefix+vm.Name); err != nil {
+		if _, err = c.run(ifconfig, tap, "description", tapOwnerPrefix+vm.Name); err != nil {
 			return createdTap, err
 		}
 	}
-	if !bridgeMember(bridgeStatus, vm.Tap) {
-		if _, err = c.run(ifconfig, c.Config.Bridge, "addm", vm.Tap, "up"); err != nil {
+	if !bridgeMember(bridgeStatus, tap) {
+		if _, err = c.run(ifconfig, bridge, "addm", tap, "up"); err != nil {
 			return createdTap, err
 		}
 	}
-	_, err = c.run(ifconfig, vm.Tap, "up")
+	_, err = c.run(ifconfig, tap, "up")
 	return createdTap, err
 }
 
 // releaseTap leaves a tap owned by someone else in place; the VM's disks are
 // already gone, so failing here would strand its state.
-func (h *freebsdPlatform) releaseTap(vm model.VM) error {
+func (h *freebsdPlatform) releaseTap(vm model.VM, tap, bridge string) error {
 	c := h.c
 	if c.Config.DryRun {
 		return nil
 	}
-	tapStatus, err := c.run(ifconfig, vm.Tap)
+	tapStatus, err := c.run(ifconfig, tap)
 	if err != nil {
 		return nil
 	}
-	bridgeStatus, _ := c.run(ifconfig, c.Config.Bridge)
-	if c.tapOwned(vm, tapStatus, bridgeStatus) {
-		return h.destroyTap(vm.Tap)
+	bridgeStatus := ""
+	if bridge != "" {
+		bridgeStatus, _ = c.run(ifconfig, bridge)
+	}
+	if c.tapOwned(vm, tap, tapStatus, bridgeStatus) {
+		return h.destroyTap(tap)
 	}
 	return nil
 }

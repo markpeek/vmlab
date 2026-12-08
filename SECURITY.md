@@ -223,6 +223,18 @@ kernel's module tree into an ext2/3/4 root with e2fsprogs, as above.
   (user `nobody`) with the pf rule the guide gives; `host doctor` warns until
   `outbound_host_blocked` says so. vmlab writes no firewall rules. Outbound
   VMs' SSH sessions don't get the proxy variables.
+- **Bridge mode** (`outbound = "bridge"`) instead puts the outbound NIC on a
+  tap in the administrator's `outbound_bridge`. Guest traffic then goes
+  through the host's IP forwarding and the administrator's NAT and DHCP;
+  what guests reach, including the host itself, is decided only by the
+  administrator's firewall, which the guide gives by the guests' subnet.
+  Forwarding is for every interface, so the firewall must also stop
+  lab-only guests, which can route through the host's lab address, from
+  being forwarded; the guide's rules do.
+  vmlab creates and destroys only the taps it owns, never the bridge, and
+  never enables forwarding; `host doctor` warns when forwarding is off and
+  until `outbound_host_blocked` is set. Bridge mode carries any IP
+  protocol, and also serves emulated guests, whose QEMU runs as root.
 - With `guest_proxy` set, guests are told to use an HTTP proxy that the
   administrator runs on the bridge address (squid, from
   `vmlabd --print-squid-config`). For VMs without outbound networking, the
@@ -318,7 +330,10 @@ In priority order:
 2. **No guest-to-host filtering on the lab bridge.** Restrict traffic with pf
    or nftables so the host initiates SSH to guests and guests cannot reach
    host services. With `guest_proxy`, allow guests to reach only the proxy
-   port on the bridge address.
+   port on the bridge address. Keep state for the host's outgoing
+   connections first (`pass out all` in pf, `ct state established,related
+   accept` in nftables): a block on the lab subnet otherwise also drops the
+   replies to vmlabd's SSH, which then hangs while ping still works.
 3. **Host parsing of guest data.** The host kernel parses guest file systems
    for mount provisioning (UFS) and kdump collection (ext4), and the
    partition table of every guest disk it attaches. The check before a UFS

@@ -1423,12 +1423,29 @@ Lab guests normally reach only the host, and the proxy if it is set up.
 An **outbound** VM also gets a second NIC with internet access, for tests
 that fetch sources, use git or ssh, or need more than HTTP(S) packages.
 
-**Turning it on** (FreeBSD hosts, 15.1 or later) in `vmlab.toml`:
+**Turning it on** in `vmlab.toml`, in one of two modes:
 
 ```toml
-outbound = "slirp"
+outbound = "slirp"            # FreeBSD 15.1 or later: bhyve's user-mode NAT
+# or
+outbound = "bridge"           # a tap on a bridge you run, with your DHCP and NAT
+outbound_bridge = "bridge1"
+
 outbound_allow = ["user:alice", "group:vmlab-net"]   # or ["*"]; empty: root only
 ```
+
+| | slirp | bridge |
+|---|---|---|
+| Hosts | FreeBSD/bhyve | FreeBSD and Linux |
+| Guests | bhyve guests (amd64, i386) | also emulated (arm64) guests |
+| Setup | none in vmlab; a pf rule recommended | a bridge, DHCP, NAT and firewall rules (below) |
+| Traffic | TCP and UDP | any IP: ICMP, IPv6 if you route it |
+| Firewall | by the slirp helper's user | by the guests' subnet |
+
+Slirp needs nothing set up, which suits a workstation. Bridge mode is the
+only mode on Linux hosts, since QEMU's slirp runs inside QEMU as root where
+no firewall rule can single it out; it is also the way to give emulated
+guests outbound access, `ping`, or faster transfers.
 
 `outbound_allow` takes `user:NAME`, `group:NAME`, `uid:N` and `gid:N`.
 Names are resolved on each request, so a user added to a listed group is
@@ -1456,13 +1473,15 @@ network, and each collected run's `vm.json` records it.
   network with `vm set NAME --network lab`. `vm set` checks the owner too,
   so a VM created before owners were recorded can't be given outbound
   network; recreate it.
-- Not for emulated (arm64) guests: their slirp would run inside QEMU as
-  root, which the pf rule can't single out.
+- With slirp, not for emulated (arm64) guests: their slirp would run
+  inside QEMU as root, which the pf rule can't single out. Bridge mode
+  serves them.
 
 **In the guest** the outbound NIC is the second one (`vtnet1`, or the NIC
-matched by its MAC `02:76:6d:01:…` on Linux) and takes DHCP from slirp,
-which brings the default route and a resolver; the lab NIC keeps its
-static address. Traffic leaves with the host's address.
+matched by its MAC `02:76:6d:01:…` on Linux) and takes DHCP, from slirp or
+from your server on the bridge, which brings the default route and a
+resolver; the lab NIC keeps its static address. Traffic leaves with the
+host's address.
 
 **The proxy.** Outbound VMs' SSH sessions never get the proxy variables,
 which would send tests' own connections through it. Their package managers
@@ -1479,7 +1498,7 @@ Settings are applied at each start. The proxy caches apt's plain-HTTP
 fetches (`guest_proxy_apt_http`); HTTPS passes through uncached, and its
 allowlist still applies to package managers.
 
-**Host exposure.** Through slirp a guest can reach anything the host can,
+**Host exposure with slirp.** Through slirp a guest can reach anything the host can,
 including the host's own services: sshd on loopback, the lab bridge's
 address (the proxy) and the host's LAN address. bhyve runs slirp in
 `/usr/libexec/bhyve-slirp-helper` as user `nobody`, so pf can block that
@@ -1499,6 +1518,70 @@ other machines on your LAN or tailnet, add 10.0.0.0/8, 172.16.0.0/12,
 192.168.0.0/16, 100.64.0.0/10 and 169.254.0.0/16 to the block list. Then
 set `outbound_host_blocked = true`; `host doctor` warns until you do, and
 again if pf isn't enabled. vmlab never writes firewall rules.
+
+**Bridge mode.** Each outbound VM gets a second tap, named from its lab
+tap (`tapN` pairs with `tap(N+16384)`), which vmlab creates at start, adds
+to `outbound_bridge` and destroys with the VM or at `vm set --network lab`.
+Everything else is yours: vmlab never creates the bridge, since without
+your DHCP and NAT a guest would get nothing. `host doctor` fails while the
+bridge is missing, and warns when its subnet overlaps `lab_cidr` or IPv4
+forwarding is off; it can't see your DHCP or NAT.
+
+On FreeBSD, with the uplink `igc0` and the guests on 10.232.0.0/24:
+
+```sh
+# /etc/rc.conf
+cloned_interfaces="bridge1"
+ifconfig_bridge1="inet 10.232.0.1/24 up"
+gateway_enable="YES"           # net.inet.ip.forwarding=1
+dnsmasq_enable="YES"           # pkg install dnsmasq
+pf_enable="YES"
+```
+
+```text
+# /usr/local/etc/dnsmasq.conf: DHCP and DNS on bridge1 only
+interface=bridge1
+bind-interfaces
+dhcp-range=10.232.0.50,10.232.0.250,1h
+```
+
+```text
+# /etc/pf.conf
+ext     = "igc0"
+out_net = "10.232.0.0/24"
+lab_net = "10.231.0.0/24"
+nat on $ext inet from $out_net to any -> ($ext)
+# Keep state for the host's own connections, such as SSH to guests, so
+# their replies pass the blocks below.
+pass  out all
+# DHCP and DNS from the host; then nothing else of the host's, nor the lab.
+pass  in quick proto udp from any to any port 67
+pass  in quick proto { tcp, udp } from $out_net to 10.232.0.1 port 53
+block return in quick from $out_net to { self, $lab_net }
+# Forwarding is on for every interface: keep lab-only guests, which can add
+# a default route through the host, from using it. pf can't negate a list,
+# so this is a pass and a block.
+pass  in quick from $lab_net to { self, $lab_net }
+block return in quick from $lab_net to any
+```
+
+Keep `pass out all`: pf keeps no state for packets no rule matches, so
+without it the replies to the host's own connections fall into the blocks.
+vmlabd's SSH to every VM then hangs while ping still works. Tested on
+FreeBSD 15.2 with these rules alone. As with slirp, add your LAN and
+tailnet ranges to the block list to leave guests only the internet, reload
+the rules when the host's addresses change, and set
+`outbound_host_blocked = true`.
+
+On Linux the same parts are a bridge with an address (systemd-networkd
+`.netdev` and `.network` files), dnsmasq with the same settings,
+`net.ipv4.ip_forward=1`, and nftables: `masquerade` for the guests' subnet
+in a `postrouting` chain; in an `input` chain `ct state
+established,related accept`, then DHCP and DNS accepted, then `ip saddr
+10.232.0.0/24 drop`; and in a `forward` chain `ct state
+established,related accept` before the lab subnet is dropped. Without the
+`ct state` rules, replies to the host's own connections and to the guests'
+internet traffic are dropped.
 
 ## 13. JSON automation
 

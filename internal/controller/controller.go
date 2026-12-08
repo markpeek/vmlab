@@ -63,8 +63,11 @@ type Controller struct {
 	ProxyProbe func(ctx context.Context, proxy, target string) (int, error)
 	// VMMMaxCPUs reports bhyve's hw.vmm.maxcpu, or false when it is unknown.
 	VMMMaxCPUs func() (uint16, bool)
-	platform   platform
-	hostArch   string
+	// IPForwarding reports whether the host forwards IPv4, or false for
+	// known when it can't tell.
+	IPForwarding func() (on, known bool)
+	platform     platform
+	hostArch     string
 	// outboundAllow is outbound_allow, resolved when the daemon starts.
 	outboundAllow peer.Allow
 	mu            sync.Mutex
@@ -85,13 +88,14 @@ func New(cfg config.Config, cmdRunner runner.Runner) (*Controller, error) {
 		}
 	}
 	c := &Controller{
-		Config:     cfg,
-		Runner:     cmdRunner,
-		Statistics: nativeStats{},
-		Clock:      realClock{},
-		ProxyProbe: probeProxy,
-		VMMMaxCPUs: vmmMaxCPUs,
-		ctx:        context.Background(),
+		Config:       cfg,
+		Runner:       cmdRunner,
+		Statistics:   nativeStats{},
+		Clock:        realClock{},
+		ProxyProbe:   probeProxy,
+		VMMMaxCPUs:   vmmMaxCPUs,
+		IPForwarding: ipForwarding,
+		ctx:          context.Background(),
 	}
 	allow, err := peer.ParseAllow(cfg.OutboundAllow)
 	if err != nil {

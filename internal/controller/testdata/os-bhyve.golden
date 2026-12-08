@@ -3,13 +3,19 @@
 /sbin/ifconfig bridge create name bridge99
 /sbin/ifconfig bridge99 inet 10.231.0.1/24
 /sbin/ifconfig tap0
-/sbin/ifconfig tap create name tap0
+/sbin/ifconfig tap0 create
 /sbin/ifconfig tap0 description vmlab:case
 /sbin/ifconfig bridge99 addm tap0 up
 /sbin/ifconfig tap0 up
 -> network true <nil>
 /sbin/ifconfig tap0
 -> releaseTap <nil> <nil>
+/sbin/ifconfig bridge1
+/sbin/ifconfig tap16384
+-> network outbound false tap16384 exists and is not owned by VM case
+/sbin/ifconfig tap16384
+/sbin/ifconfig bridge1
+-> releaseTap outbound <nil> <nil>
 /sbin/ifconfig -l
 -> hostTaps map[0:true 7:true] <nil>
 /sbin/ifconfig tap0 destroy
@@ -48,6 +54,12 @@
 /sbin/ifconfig bridge99
 /sbin/ifconfig tap0 destroy
 -> releaseTap <nil> <nil>
+/sbin/ifconfig bridge1
+/sbin/ifconfig tap16384
+-> network outbound false tap16384 exists and is not owned by VM case
+/sbin/ifconfig tap16384
+/sbin/ifconfig bridge1
+-> releaseTap outbound <nil> <nil>
 == foreign
 /sbin/ifconfig bridge99
 /sbin/ifconfig tap0
@@ -55,4 +67,10 @@
 /sbin/ifconfig tap0
 /sbin/ifconfig bridge99
 -> releaseTap <nil> <nil>
+/sbin/ifconfig bridge1
+/sbin/ifconfig tap16384
+-> network outbound false tap16384 exists and is not owned by VM case
+/sbin/ifconfig tap16384
+/sbin/ifconfig bridge1
+-> releaseTap outbound <nil> <nil>
 == processes controller.procstatProcesses

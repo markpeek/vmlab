@@ -13,16 +13,16 @@ const (
 )
 
 func TestParse(t *testing.T) {
-	k, e := Parse("  " + testKey + "\n")
-	if e != nil || k.String() != testKey || k.Fingerprint() != testFingerprint || k.Comment != "lab@test" {
-		t.Fatal(k, e)
+	k, err := Parse("  " + testKey + "\n")
+	if err != nil || k.String() != testKey || k.Fingerprint() != testFingerprint || k.Comment != "lab@test" {
+		t.Fatal(k, err)
 	}
-	if k, e := Parse(testKey + " Zoë's laptop"); e != nil || k.Comment != "lab@test Zoë's laptop" {
-		t.Fatal(k, e)
+	if k, err := Parse(testKey + " Zoë's laptop"); err != nil || k.Comment != "lab@test Zoë's laptop" {
+		t.Fatal(k, err)
 	}
-	bare, e := Parse(strings.TrimSuffix(testKey, " lab@test"))
-	if e != nil || bare.Comment != "" || bare.String() != strings.TrimSuffix(testKey, " lab@test") {
-		t.Fatal(bare, e)
+	bare, err := Parse(strings.TrimSuffix(testKey, " lab@test"))
+	if err != nil || bare.Comment != "" || bare.String() != strings.TrimSuffix(testKey, " lab@test") {
+		t.Fatal(bare, err)
 	}
 	for line, want := range map[string]string{
 		"":                                         "not an OpenSSH public key",
@@ -42,24 +42,24 @@ func TestParse(t *testing.T) {
 		"-----BEGIN OPENSSH PRIVATE KEY-----":      "private key",
 		"ssh-ed25519 " + strings.Repeat("A", 9000): "longer than",
 	} {
-		if _, e := Parse(line); e == nil || !strings.Contains(e.Error(), want) {
-			t.Errorf("%q: %v, want %q", line, e, want)
+		if _, err := Parse(line); err == nil || !strings.Contains(err.Error(), want) {
+			t.Errorf("%q: %v, want %q", line, err, want)
 		}
 	}
 }
 
 func TestParseFileAndMerge(t *testing.T) {
-	keys, e := ParseFile([]byte("# team keys\n\n" + testKey + "\n" + testKey + " again\n"))
-	if e != nil || len(keys) != 2 {
-		t.Fatal(keys, e)
+	keys, err := ParseFile([]byte("# team keys\n\n" + testKey + "\n" + testKey + " again\n"))
+	if err != nil || len(keys) != 2 {
+		t.Fatal(keys, err)
 	}
 	if got := Merge(keys, keys[:1]); len(got) != 1 || got[0] != testKey {
 		t.Fatal(got)
 	}
-	if _, e := ParseFile([]byte(testKey + "\nbad\n")); e == nil || !strings.Contains(e.Error(), "line 2") {
-		t.Fatal(e)
+	if _, err := ParseFile([]byte(testKey + "\nbad\n")); err == nil || !strings.Contains(err.Error(), "line 2") {
+		t.Fatal(err)
 	}
-	if keys, e := ParseFile(nil); e != nil || len(keys) != 0 {
-		t.Fatal(keys, e)
+	if keys, err := ParseFile(nil); err != nil || len(keys) != 0 {
+		t.Fatal(keys, err)
 	}
 }

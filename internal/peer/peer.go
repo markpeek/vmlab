@@ -36,14 +36,14 @@ func FromContext(ctx context.Context) (Identity, bool) {
 
 // FromConn reads the credentials of the process that connected to conn.
 func FromConn(conn *net.UnixConn) (Identity, error) {
-	raw, e := conn.SyscallConn()
-	if e != nil {
-		return Identity{}, e
+	raw, err := conn.SyscallConn()
+	if err != nil {
+		return Identity{}, err
 	}
 	var id Identity
 	var inner error
-	if e = raw.Control(func(fd uintptr) { id, inner = credentials(int(fd)) }); e != nil {
-		return Identity{}, e
+	if err = raw.Control(func(fd uintptr) { id, inner = credentials(int(fd)) }); err != nil {
+		return Identity{}, err
 	}
 	if inner != nil {
 		return Identity{}, fmt.Errorf("read peer credentials: %w", inner)

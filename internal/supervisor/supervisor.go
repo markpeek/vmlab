@@ -68,8 +68,8 @@ func (l Loader) load(ctx context.Context, name string, signals <-chan os.Signal)
 	cmd := exec.CommandContext(ctx, loaderProgram, "-m", l.Memory, "-c", l.Console, "-d", l.Disk, name)
 	cmd.Stdout = os.Stdout
 	cmd.Stderr = os.Stderr
-	if e := cmd.Start(); e != nil {
-		return fmt.Errorf("bhyveload: %w", e)
+	if err := cmd.Start(); err != nil {
+		return fmt.Errorf("bhyveload: %w", err)
 	}
 	var waitErr error
 	done := make(chan struct{})
@@ -144,45 +144,45 @@ func takeRebootMarker(disk string) (bool, error) {
 	return true, f.Sync()
 }
 
-func Run(o Options) (int, error) {
-	if len(o.Command) == 0 || !slices.Contains(Programs(), o.Command[0]) {
+func Run(opts Options) (int, error) {
+	if len(opts.Command) == 0 || !slices.Contains(Programs(), opts.Command[0]) {
 		return 125, fmt.Errorf("supervisor only executes %s", strings.Join(Programs(), ", "))
 	}
-	if o.QMPEvents != "" && o.Command[0] == BhyveProgram {
+	if opts.QMPEvents != "" && opts.Command[0] == BhyveProgram {
 		return 125, fmt.Errorf("QMP events apply only to QEMU")
 	}
-	if o.Reboots < 0 || o.Reboots > 3 || (o.Reboots > 0) != (o.RebootDisk != "") || (o.RebootDisk != "" && !filepath.IsAbs(o.RebootDisk)) {
+	if opts.Reboots < 0 || opts.Reboots > 3 || (opts.Reboots > 0) != (opts.RebootDisk != "") || (opts.RebootDisk != "" && !filepath.IsAbs(opts.RebootDisk)) {
 		return 125, fmt.Errorf("reboots must be 0 to 3 and need an absolute --reboot-disk")
 	}
-	if o.Reboots > 0 && o.Command[0] != BhyveProgram && o.QMPEvents == "" {
+	if opts.Reboots > 0 && opts.Command[0] != BhyveProgram && opts.QMPEvents == "" {
 		return 125, fmt.Errorf("QEMU reboots need QMP events to recognize a guest reboot")
 	}
-	if o.Loader != nil {
-		if o.Command[0] != BhyveProgram {
+	if opts.Loader != nil {
+		if opts.Command[0] != BhyveProgram {
 			return 125, fmt.Errorf("the loader applies only to bhyve")
 		}
-		if e := o.Loader.validate(); e != nil {
-			return 125, e
+		if err := opts.Loader.validate(); err != nil {
+			return 125, err
 		}
 	}
-	if o.TPM != nil {
-		if !slices.Contains(config.SwtpmPrograms, o.TPM.Program) {
+	if opts.TPM != nil {
+		if !slices.Contains(config.SwtpmPrograms, opts.TPM.Program) {
 			return 125, fmt.Errorf("supervisor only runs swtpm from %s", strings.Join(config.SwtpmPrograms, ", "))
 		}
-		if e := o.TPM.validate(); e != nil {
-			return 125, e
+		if err := opts.TPM.validate(); err != nil {
+			return 125, err
 		}
 	}
 	// A marker left by an earlier run never allows a reboot in this one.
-	if o.RebootDisk != "" {
-		if _, e := takeRebootMarker(o.RebootDisk); e != nil {
-			return 125, e
+	if opts.RebootDisk != "" {
+		if _, err := takeRebootMarker(opts.RebootDisk); err != nil {
+			return 125, err
 		}
 	}
 	signals := make(chan os.Signal, 8)
 	signal.Notify(signals, syscall.SIGTERM, syscall.SIGINT, syscall.SIGHUP)
 	defer signal.Stop(signals)
-	return runChild(context.Background(), o, signals)
+	return runChild(context.Background(), opts, signals)
 }
 
 // reasons records the last QEMU shutdown cause seen on the event socket.
@@ -268,28 +268,28 @@ func qemuReason(shutdown string, panicked bool, code int) string {
 	return model.ExitError
 }
 
-func runChild(ctx context.Context, o Options, signals <-chan os.Signal) (int, error) {
+func runChild(ctx context.Context, opts Options, signals <-chan os.Signal) (int, error) {
 	reboots := 0
 	for {
-		code, cmd, r, e := runOnce(ctx, o, signals)
-		if errors.Is(e, errLoaderStopped) {
-			return 0, recordFailure(o, code, reboots, e)
+		code, cmd, r, err := runOnce(ctx, opts, signals)
+		if errors.Is(err, errLoaderStopped) {
+			return 0, recordFailure(opts, code, reboots, err)
 		}
-		if e != nil {
-			return code, errors.Join(e, recordFailure(o, code, reboots, e))
+		if err != nil {
+			return code, errors.Join(err, recordFailure(opts, code, reboots, err))
 		}
-		rerun, e := allowReboot(o, cmd, r, reboots)
-		if e != nil {
+		rerun, err := allowReboot(opts, cmd, r, reboots)
+		if err != nil {
 			// The hypervisor did exit: record how, so the VM's status says
 			// why it stopped, as well as why it wasn't restarted.
-			code, recordErr := finish(o, cmd, r, reboots)
-			return code, errors.Join(fmt.Errorf("reading the reboot marker: %w", e), recordErr)
+			code, recordErr := finish(opts, cmd, r, reboots)
+			return code, errors.Join(fmt.Errorf("reading the reboot marker: %w", err), recordErr)
 		}
 		if rerun {
 			reboots++
 			continue
 		}
-		return finish(o, cmd, r, reboots)
+		return finish(opts, cmd, r, reboots)
 	}
 }
 
@@ -316,19 +316,19 @@ func allowReboot(o Options, cmd *exec.Cmd, r *reasons, used int) (bool, error) {
 	return takeRebootMarker(o.RebootDisk)
 }
 
-func runOnce(ctx context.Context, o Options, signals <-chan os.Signal) (int, *exec.Cmd, *reasons, error) {
-	command := o.Command
+func runOnce(ctx context.Context, opts Options, signals <-chan os.Signal) (int, *exec.Cmd, *reasons, error) {
+	command := opts.Command
 	r := &reasons{}
-	if o.Loader != nil {
-		if e := o.Loader.load(ctx, command[len(command)-1], signals); e != nil {
-			return 125, nil, nil, e
+	if opts.Loader != nil {
+		if err := opts.Loader.load(ctx, command[len(command)-1], signals); err != nil {
+			return 125, nil, nil, err
 		}
 	}
 	var tpm *tpmProcess
-	if o.TPM != nil {
-		var e error
-		if tpm, e = startTPM(*o.TPM); e != nil {
-			return 125, nil, nil, e
+	if opts.TPM != nil {
+		var err error
+		if tpm, err = startTPM(*opts.TPM); err != nil {
+			return 125, nil, nil, err
 		}
 		stopped := make(chan struct{})
 		watching := make(chan struct{})
@@ -339,14 +339,14 @@ func runOnce(ctx context.Context, o Options, signals <-chan os.Signal) (int, *ex
 	cmd.Stdin = os.Stdin
 	cmd.Stdout = os.Stdout
 	cmd.Stderr = os.Stderr
-	if e := cmd.Start(); e != nil {
-		return 125, nil, nil, e
+	if err := cmd.Start(); err != nil {
+		return 125, nil, nil, err
 	}
 	watchCtx, stopWatch := context.WithCancel(ctx)
 	defer stopWatch()
 	watched := make(chan struct{})
-	if o.QMPEvents != "" {
-		go func() { defer close(watched); r.watch(watchCtx, o.QMPEvents) }()
+	if opts.QMPEvents != "" {
+		go func() { defer close(watched); r.watch(watchCtx, opts.QMPEvents) }()
 	} else {
 		close(watched)
 	}
@@ -369,7 +369,7 @@ func runOnce(ctx context.Context, o Options, signals <-chan os.Signal) (int, *ex
 			}
 		}
 	}()
-	e := cmd.Wait()
+	err := cmd.Wait()
 	close(done)
 	<-forwarded
 	if tpm != nil && tpm.failed() {
@@ -377,9 +377,9 @@ func runOnce(ctx context.Context, o Options, signals <-chan os.Signal) (int, *ex
 		r.tpmExited = true
 		r.mu.Unlock()
 	}
-	if e != nil {
-		if _, ok := e.(*exec.ExitError); !ok {
-			return 125, nil, nil, e
+	if err != nil {
+		if _, ok := err.(*exec.ExitError); !ok {
+			return 125, nil, nil, err
 		}
 	}
 	// Let the event reader drain what QEMU sent before closing its socket.
@@ -394,7 +394,7 @@ func runOnce(ctx context.Context, o Options, signals <-chan os.Signal) (int, *ex
 
 // recordFailure records a run whose hypervisor was never started, so the VM's
 // status explains it.
-func recordFailure(o Options, code, reboots int, cause error) error {
+func recordFailure(opts Options, code, reboots int, cause error) error {
 	n := int32(code)
 	record := model.ExitRecord{
 		Record:     model.NewRecord(),
@@ -409,11 +409,11 @@ func recordFailure(o Options, code, reboots int, cause error) error {
 	case errors.Is(cause, errLoaderStopped):
 		record.ExitStatus, record.Reason = nil, model.ExitPoweroff
 	}
-	return store.Write(o.Status, record)
+	return store.Write(opts.Status, record)
 }
 
-func finish(o Options, cmd *exec.Cmd, r *reasons, reboots int) (int, error) {
-	command := o.Command
+func finish(opts Options, cmd *exec.Cmd, r *reasons, reboots int) (int, error) {
+	command := opts.Command
 	record := model.ExitRecord{Record: model.NewRecord(), StoppedAt: uint64(time.Now().Unix())}
 	code := cmd.ProcessState.ExitCode()
 	if code >= 0 {
@@ -431,13 +431,13 @@ func finish(o Options, cmd *exec.Cmd, r *reasons, reboots int) (int, error) {
 		record.Reason = model.ExitSignal
 	case command[0] == BhyveProgram:
 		record.Reason = model.BhyveExitReason(*record.ExitStatus)
-	case o.QMPEvents != "":
+	case opts.QMPEvents != "":
 		shutdown, panicked := r.get()
 		record.Reason = qemuReason(shutdown, panicked, code)
 	}
 	record.Reboots = reboots
-	if e := store.Write(o.Status, record); e != nil {
-		return 125, e
+	if err := store.Write(opts.Status, record); err != nil {
+		return 125, err
 	}
 	return code, nil
 }

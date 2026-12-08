@@ -5,4 +5,4 @@ import (
 	"syscall"
 )
 
-func isRefused(e error) bool { return errors.Is(e, syscall.ECONNREFUSED) }
+func isRefused(err error) bool { return errors.Is(err, syscall.ECONNREFUSED) }

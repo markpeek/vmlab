@@ -16,10 +16,10 @@ import (
 	"vmlab/internal/config"
 )
 
-func exists(path string) bool { _, e := os.Lstat(path); return !os.IsNotExist(e) }
+func exists(path string) bool { _, err := os.Lstat(path); return !os.IsNotExist(err) }
 func withinPath(root, path string) bool {
-	rel, e := filepath.Rel(root, path)
-	return e == nil && rel != ".." && !strings.HasPrefix(rel, ".."+string(filepath.Separator)) && !filepath.IsAbs(rel)
+	rel, err := filepath.Rel(root, path)
+	return err == nil && rel != ".." && !strings.HasPrefix(rel, ".."+string(filepath.Separator)) && !filepath.IsAbs(rel)
 }
 func withinDataset(root, ds string) bool { return strings.HasPrefix(ds, root+"/") }
 func firstFree(used map[uint16]bool) (uint16, error) {
@@ -31,9 +31,9 @@ func firstFree(used map[uint16]bool) (uint16, error) {
 	return 0, fmt.Errorf("resource allocation exhausted")
 }
 func addressFor(cidr string, host uint16) (string, error) {
-	p, e := config.CIDR(cidr)
-	if e != nil {
-		return "", e
+	p, err := config.CIDR(cidr)
+	if err != nil {
+		return "", err
 	}
 	capacity := (uint64(1) << uint(32-p.Bits())) - 1
 	if uint64(host) >= capacity {
@@ -45,12 +45,12 @@ func addressFor(cidr string, host uint16) (string, error) {
 	return netip.AddrFrom4(a).String(), nil
 }
 func readPID(path string) (uint32, error) {
-	b, e := os.ReadFile(path)
-	if e != nil {
-		return 0, e
+	b, err := os.ReadFile(path)
+	if err != nil {
+		return 0, err
 	}
-	n, e := strconv.ParseUint(strings.TrimSpace(string(b)), 10, 31)
-	if e != nil || n <= 1 {
+	n, err := strconv.ParseUint(strings.TrimSpace(string(b)), 10, 31)
+	if err != nil || n <= 1 {
 		return 0, fmt.Errorf("invalid PID file %s", path)
 	}
 	return uint32(n), nil
@@ -60,86 +60,86 @@ func readPID(path string) (uint32, error) {
 // they are read from the end, never whole.
 const maxTail = 4 << 20
 
-// tail returns the last n lines of a log, including its rotated path.1, from
+// tail returns the last count lines of a log, including its rotated path.1, from
 // at most its last maxTail bytes.
-func tail(path string, n uint64) ([]string, error) {
-	var b []byte
+func tail(path string, count uint64) ([]string, error) {
+	var buf []byte
 	cut := false
 	for _, p := range []string{path + ".1", path} {
-		end, truncated, e := readEnd(p, maxTail)
-		if os.IsNotExist(e) {
+		end, truncated, err := readEnd(p, maxTail)
+		if os.IsNotExist(err) {
 			continue
 		}
-		if e != nil {
-			return nil, e
+		if err != nil {
+			return nil, err
 		}
 		if truncated {
-			b, cut = nil, true
+			buf, cut = nil, true
 		}
-		b = append(b, end...)
+		buf = append(buf, end...)
 	}
-	if len(b) > maxTail {
-		b, cut = b[len(b)-maxTail:], true
+	if len(buf) > maxTail {
+		buf, cut = buf[len(buf)-maxTail:], true
 	}
 	if cut {
 		// Drop the partial line the cut began in.
-		if i := bytes.IndexByte(b, '\n'); i >= 0 {
-			b = b[i+1:]
+		if i := bytes.IndexByte(buf, '\n'); i >= 0 {
+			buf = buf[i+1:]
 		}
 	}
-	s := strings.TrimSuffix(string(b), "\n")
+	s := strings.TrimSuffix(string(buf), "\n")
 	if s == "" {
 		return []string{}, nil
 	}
 	all := strings.Split(s, "\n")
-	if n >= uint64(len(all)) {
+	if count >= uint64(len(all)) {
 		return all, nil
 	}
-	return all[len(all)-int(n):], nil
+	return all[len(all)-int(count):], nil
 }
 
 // readEnd reads at most the last max bytes of a file, and reports whether
 // it left out the start.
 func readEnd(path string, limit int64) ([]byte, bool, error) {
-	f, e := os.OpenFile(path, os.O_RDONLY|syscall.O_NOFOLLOW|syscall.O_NONBLOCK, 0)
-	if e != nil {
-		return nil, false, e
+	f, err := os.OpenFile(path, os.O_RDONLY|syscall.O_NOFOLLOW|syscall.O_NONBLOCK, 0)
+	if err != nil {
+		return nil, false, err
 	}
 	defer func() { _ = f.Close() }()
-	if e = checkRegular(f, path); e != nil {
-		return nil, false, e
+	if err = checkRegular(f, path); err != nil {
+		return nil, false, err
 	}
-	info, e := f.Stat()
-	if e != nil {
-		return nil, false, e
+	info, err := f.Stat()
+	if err != nil {
+		return nil, false, err
 	}
 	start := max(info.Size()-limit, 0)
-	b, e := io.ReadAll(io.NewSectionReader(f, start, limit))
-	return b, start > 0, e
+	b, err := io.ReadAll(io.NewSectionReader(f, start, limit))
+	return b, start > 0, err
 }
 
 // copyLog copies at most the last maxTail bytes of a log into artifacts.
 func copyLog(from, to string) error {
-	b, _, e := readEnd(from, maxTail)
-	if e != nil {
-		return e
+	b, _, err := readEnd(from, maxTail)
+	if err != nil {
+		return err
 	}
-	if e = os.MkdirAll(filepath.Dir(to), 0750); e != nil {
-		return e
+	if err = os.MkdirAll(filepath.Dir(to), 0750); err != nil {
+		return err
 	}
-	out, e := os.OpenFile(to, os.O_WRONLY|os.O_CREATE|os.O_TRUNC|syscall.O_NOFOLLOW, 0640)
-	if e != nil {
-		return e
+	out, err := os.OpenFile(to, os.O_WRONLY|os.O_CREATE|os.O_TRUNC|syscall.O_NOFOLLOW, 0640)
+	if err != nil {
+		return err
 	}
-	_, e = out.Write(b)
-	return joinClose(e, out.Close())
+	_, err = out.Write(b)
+	return joinClose(err, out.Close())
 }
 
 // logTail is ": LINE" for the last line of a helper's log, or "" when it is
 // empty, so a failed start can say why.
 func logTail(path string) string {
-	lines, e := tail(path, 1)
-	if e != nil || len(lines) == 0 {
+	lines, err := tail(path, 1)
+	if err != nil || len(lines) == 0 {
 		return ""
 	}
 	return ": " + lines[0]
@@ -190,12 +190,12 @@ func kernelRegistered(text string, aliases []string) bool {
 }
 func guestPartition(text, provider string) string {
 	for _, line := range strings.Split(text, "\n") {
-		f := strings.Fields(line)
-		for i, v := range f {
+		fields := strings.Fields(line)
+		for i, v := range fields {
 			if v != "freebsd-ufs" || i == 0 {
 				continue
 			}
-			s, ok := strings.CutPrefix(f[i-1], provider+"p")
+			s, ok := strings.CutPrefix(fields[i-1], provider+"p")
 			if !ok || s == "" {
 				continue
 			}
@@ -204,7 +204,7 @@ func guestPartition(text, provider string) string {
 				digits = digits && c >= '0' && c <= '9'
 			}
 			if digits {
-				return f[i-1]
+				return fields[i-1]
 			}
 		}
 	}
@@ -243,8 +243,8 @@ func tapUnits(list string) map[uint16]bool {
 		if !ok {
 			continue
 		}
-		n, e := strconv.ParseUint(unit, 10, 16)
-		if e == nil && strconv.FormatUint(n, 10) == unit {
+		n, err := strconv.ParseUint(unit, 10, 16)
+		if err == nil && strconv.FormatUint(n, 10) == unit {
 			out[uint16(n)] = true
 		}
 	}
@@ -259,4 +259,11 @@ func bridgeMember(text, iface string) bool {
 		}
 	}
 	return false
+}
+
+// tapUnit is the unit number of a lab tap named tapN, and whether tap has
+// one.
+func tapUnit(tap string) (unit uint16, ok bool) {
+	_, err := fmt.Sscanf(tap, "tap%d", &unit)
+	return unit, err == nil
 }

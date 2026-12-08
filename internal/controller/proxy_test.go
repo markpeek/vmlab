@@ -83,29 +83,29 @@ func TestProxySettingsForSSHSessions(t *testing.T) {
 func TestMountedFreeBSDGuestProxySettingsFollowConfig(t *testing.T) {
 	dir, _, c := testController(t)
 	seed(t, c, dir)
-	v := createTest(t, c, "proxied", false, true)
-	symbols, e := c.namedKernel("debug")
-	if e != nil {
-		t.Fatal(e)
+	vm := createTest(t, c, "proxied", false, true)
+	symbols, err := c.namedKernel("debug")
+	if err != nil {
+		t.Fatal(err)
 	}
 	root := filepath.Join(dir, "guest")
 	for _, p := range []string{"etc/pkg", "boot", "etc/ssh"} {
-		if e := os.MkdirAll(filepath.Join(root, p), 0700); e != nil {
-			t.Fatal(e)
+		if err := os.MkdirAll(filepath.Join(root, p), 0700); err != nil {
+			t.Fatal(err)
 		}
 	}
 	writeTest(t, filepath.Join(root, "etc/ssh/sshd_config"), "PermitRootLogin no\n")
 	writeTest(t, filepath.Join(root, "etc/pkg/FreeBSD.conf"), freebsdPkgConf)
 	read := func(p string) string {
-		b, e := os.ReadFile(filepath.Join(root, p))
-		if e != nil && !os.IsNotExist(e) {
-			t.Fatal(e)
+		b, err := os.ReadFile(filepath.Join(root, p))
+		if err != nil && !os.IsNotExist(err) {
+			t.Fatal(err)
 		}
 		return string(b)
 	}
 	c.Config.GuestProxy = "http://192.0.2.1:3128"
-	if e := c.configureGuest(v, symbols, root); e != nil {
-		t.Fatal(e)
+	if err := c.configureGuest(vm, symbols, root); err != nil {
+		t.Fatal(err)
 	}
 	if ssh := read("etc/ssh/sshd_config"); !strings.HasPrefix(ssh, managedStart) || !strings.Contains(ssh, "SetEnv http_proxy=http://192.0.2.1:3128 ") || !strings.HasSuffix(ssh, "PermitRootLogin no\n") {
 		t.Fatal(ssh)
@@ -115,8 +115,8 @@ func TestMountedFreeBSDGuestProxySettingsFollowConfig(t *testing.T) {
 	}
 	// Unsetting the proxy removes both on the next start.
 	c.Config.GuestProxy = ""
-	if e := c.configureGuest(v, symbols, root); e != nil {
-		t.Fatal(e)
+	if err := c.configureGuest(vm, symbols, root); err != nil {
+		t.Fatal(err)
 	}
 	if ssh := read("etc/ssh/sshd_config"); strings.Contains(ssh, "SetEnv") || !strings.Contains(ssh, "PermitRootLogin no") {
 		t.Fatal(ssh)
@@ -130,8 +130,8 @@ func TestLinuxProxyScriptConfiguresAndRemoves(t *testing.T) {
 	_, _, c := testController(t)
 	root := t.TempDir()
 	for _, p := range []string{"etc/apt/apt.conf.d", "etc/apt/mirrors", "etc/ssh/sshd_config.d", "etc/dnf"} {
-		if e := os.MkdirAll(filepath.Join(root, p), 0755); e != nil {
-			t.Fatal(e)
+		if err := os.MkdirAll(filepath.Join(root, p), 0755); err != nil {
+			t.Fatal(err)
 		}
 	}
 	writeTest(t, filepath.Join(root, "etc/apt/mirrors/debian.list"), "https://deb.debian.org/debian\n")
@@ -141,14 +141,14 @@ func TestLinuxProxyScriptConfiguresAndRemoves(t *testing.T) {
 		t.Helper()
 		script := filepath.Join(t.TempDir(), "proxy.sh")
 		writeTest(t, script, "set -u\n"+c.linuxProxyScript(root))
-		if out, e := exec.Command("/bin/sh", script).CombinedOutput(); e != nil {
-			t.Fatal(string(out), e)
+		if out, err := exec.Command("/bin/sh", script).CombinedOutput(); err != nil {
+			t.Fatal(string(out), err)
 		}
 	}
 	read := func(p string) string {
-		b, e := os.ReadFile(filepath.Join(root, p))
-		if e != nil && !os.IsNotExist(e) {
-			t.Fatal(e)
+		b, err := os.ReadFile(filepath.Join(root, p))
+		if err != nil && !os.IsNotExist(err) {
+			t.Fatal(err)
 		}
 		return string(b)
 	}
@@ -183,9 +183,9 @@ func TestLinuxProxyScriptConfiguresAndRemoves(t *testing.T) {
 
 // The FreeBSD rc.d hook computes the same override in the guest with awk.
 func TestFreeBSDHookPkgOverrideMatchesController(t *testing.T) {
-	hook, e := os.ReadFile("../../guest/freebsd/vmlab")
-	if e != nil {
-		t.Fatal(e)
+	hook, err := os.ReadFile("../../guest/freebsd/vmlab")
+	if err != nil {
+		t.Fatal(err)
 	}
 	text := string(hook)
 	start, end := strings.Index(text, "pkg_proxy_file="), strings.Index(text, "vmlab_start()")
@@ -200,9 +200,9 @@ func TestFreeBSDHookPkgOverrideMatchesController(t *testing.T) {
 	fn := strings.NewReplacer("/etc/pkg/*.conf", etc+"/*.conf", "/usr/local/etc/pkg/repos/*.conf", local+"/*.conf").Replace(text[start:end])
 	script := filepath.Join(dir, "hook.sh")
 	writeTest(t, script, fn+"pkg_proxy_override\n")
-	out, e := exec.Command("/bin/sh", script).Output()
-	if e != nil {
-		t.Fatal(e)
+	out, err := exec.Command("/bin/sh", script).Output()
+	if err != nil {
+		t.Fatal(err)
 	}
 	if want := pkgProxyOverrides([]string{freebsdPkgConf, later}); string(out) != want || want == "" {
 		t.Fatalf("hook:\n%s\ncontroller:\n%s", out, want)
@@ -253,9 +253,9 @@ func TestProbeProxySendsAbsoluteRequestToProxy(t *testing.T) {
 		w.WriteHeader(http.StatusForbidden)
 	}))
 	defer proxy.Close()
-	status, e := probeProxy(context.Background(), proxy.URL, "http://deb.debian.org/debian/")
-	if e != nil || status != http.StatusForbidden {
-		t.Fatal(status, e)
+	status, err := probeProxy(context.Background(), proxy.URL, "http://deb.debian.org/debian/")
+	if err != nil || status != http.StatusForbidden {
+		t.Fatal(status, err)
 	}
 	if got := <-seen; got != "HEAD http://deb.debian.org/debian/" {
 		t.Fatal(got)

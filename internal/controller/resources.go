@@ -26,24 +26,24 @@ import (
 // Callers open the import through the returned root by its relative name, so
 // a symlink swapped into the path after this check cannot escape the root.
 func (c *Controller) openImport(path string) (root *os.Root, rel, canonical string, err error) {
-	canonical, e := filepath.EvalSymlinks(path)
-	if e != nil {
-		return nil, "", "", e
+	canonical, err = filepath.EvalSymlinks(path)
+	if err != nil {
+		return nil, "", "", err
 	}
-	canonical, e = filepath.Abs(canonical)
-	if e != nil {
-		return nil, "", "", e
+	canonical, err = filepath.Abs(canonical)
+	if err != nil {
+		return nil, "", "", err
 	}
 	for _, allowed := range c.Config.AllowedImportRoots {
-		r, e := filepath.EvalSymlinks(allowed)
-		if e != nil || !withinPath(r, canonical) {
+		r, err := filepath.EvalSymlinks(allowed)
+		if err != nil || !withinPath(r, canonical) {
 			continue
 		}
-		if rel, e = filepath.Rel(r, canonical); e != nil {
-			return nil, "", "", e
+		if rel, err = filepath.Rel(r, canonical); err != nil {
+			return nil, "", "", err
 		}
-		root, e = os.OpenRoot(r)
-		return root, rel, canonical, e
+		root, err = os.OpenRoot(r)
+		return root, rel, canonical, err
 	}
 	return nil, "", "", fmt.Errorf("import %s outside allowed_import_roots", canonical)
 }
@@ -56,21 +56,21 @@ func guestOS(s string) (string, error) {
 	}
 	return "", fmt.Errorf("guest OS must be freebsd or linux")
 }
-func (c *Controller) importTemplate(r protocol.Request) (t model.Template, err error) {
+func (c *Controller) importTemplate(r protocol.Request) (tmpl model.Template, err error) {
 	if exists(c.path("templates", r.Name)) {
-		return t, fmt.Errorf("template already exists")
+		return tmpl, fmt.Errorf("template already exists")
 	}
-	osName, e := guestOS(r.GuestOS)
-	if e != nil {
-		return t, e
+	osName, err := guestOS(r.GuestOS)
+	if err != nil {
+		return tmpl, err
 	}
 	switch {
 	case osName == model.Linux && r.RootDevice == "":
-		return t, fmt.Errorf("a Linux template needs --root-device, the root= argument for the guest's root file system")
+		return tmpl, fmt.Errorf("a Linux template needs --root-device, the root= argument for the guest's root file system")
 	case osName != model.Linux && r.RootDevice != "":
-		return t, fmt.Errorf("a root device applies only to Linux templates")
+		return tmpl, fmt.Errorf("a root device applies only to Linux templates")
 	case r.RootDevice != "" && !rootDeviceRE.MatchString(r.RootDevice):
-		return t, fmt.Errorf("invalid root device %q", r.RootDevice)
+		return tmpl, fmt.Errorf("invalid root device %q", r.RootDevice)
 	}
 	arch := r.Arch
 	if arch == "" {
@@ -78,80 +78,80 @@ func (c *Controller) importTemplate(r protocol.Request) (t model.Template, err e
 	}
 	switch {
 	case !slices.Contains(model.Arches, arch):
-		return t, fmt.Errorf("unsupported architecture %q; use one of %s", arch, strings.Join(model.Arches, ", "))
+		return tmpl, fmt.Errorf("unsupported architecture %q; use one of %s", arch, strings.Join(model.Arches, ", "))
 	case arch != model.AMD64 && osName != model.FreeBSD:
-		return t, fmt.Errorf("%s templates must be FreeBSD", arch)
+		return tmpl, fmt.Errorf("%s templates must be FreeBSD", arch)
 	}
-	root, rel, source, e := c.openImport(r.Source)
-	if e != nil {
-		return t, e
+	root, rel, source, err := c.openImport(r.Source)
+	if err != nil {
+		return tmpl, err
 	}
 	defer func() { _ = root.Close() }()
-	in, e := root.Open(rel)
-	if e != nil {
-		return t, e
+	in, err := root.Open(rel)
+	if err != nil {
+		return tmpl, err
 	}
 	defer func() { _ = in.Close() }()
-	info, e := in.Stat()
-	if e != nil {
-		return t, e
+	info, err := in.Stat()
+	if err != nil {
+		return tmpl, err
 	}
 	if !info.Mode().IsRegular() || info.Size() == 0 {
-		return t, fmt.Errorf("template source must be a nonempty regular file")
+		return tmpl, fmt.Errorf("template source must be a nonempty regular file")
 	}
 	size := fmt.Sprint(((uint64(info.Size()) + 1048575) / 1048576) * 1048576)
 	if r.Size != nil {
 		size = *r.Size
 	}
-	if e = config.Size(size); e != nil {
-		return t, e
+	if err = config.Size(size); err != nil {
+		return tmpl, err
 	}
 	rootFS := ""
 	if osName == model.FreeBSD {
-		if rootFS, e = imageRootFS(in, info.Size()); e != nil {
-			return t, e
+		if rootFS, err = imageRootFS(in, info.Size()); err != nil {
+			return tmpl, err
 		}
 	}
 	// The host never mounts a ZFS root, so its volume needn't be tasted.
-	t, e = c.importDisk(r.Name, source, size, in, rootFS == model.RootZFS)
-	if e != nil {
-		return t, e
+	tmpl, err = c.importDisk(r.Name, source, size, in, rootFS == model.RootZFS)
+	if err != nil {
+		return tmpl, err
 	}
 	defer func() {
 		if err != nil {
-			_ = c.removeTemplateDisk(t)
+			_ = c.removeTemplateDisk(tmpl)
 		}
 	}()
-	t.Bytes = uint64(info.Size())
+	tmpl.Bytes = uint64(info.Size())
 	if osName != model.FreeBSD {
-		t.GuestOSName = osName
+		tmpl.GuestOSName = osName
 	}
 	if arch != model.AMD64 {
-		t.ArchName = arch
+		tmpl.ArchName = arch
 	}
-	t.RootFS = rootFS
-	t.RootDevice = r.RootDevice
-	if t.TPM, e = tpmType(r.TPM, ""); e != nil {
-		return t, e
+	tmpl.RootFS = rootFS
+	tmpl.RootDevice = r.RootDevice
+	if tmpl.TPM, err = tpmType(r.TPM, ""); err != nil {
+		return tmpl, err
 	}
-	return t, store.Write(c.path("templates", r.Name), t)
+	return tmpl, store.Write(c.path("templates", r.Name), tmpl)
 }
 func (c *Controller) removeTemplate(r protocol.Request) error {
 	if !r.Confirm {
 		return fmt.Errorf("template removal requires --confirm")
 	}
-	var t model.Template
-	if e := store.Read(c.path("templates", r.Name), &t); e != nil {
-		if errors.Is(e, fs.ErrNotExist) {
+	var tmpl model.Template
+	if err := store.Read(c.path("templates", r.Name), &tmpl); err != nil {
+		if errors.Is(err, fs.ErrNotExist) {
 			return fmt.Errorf("no template named %s", r.Name)
 		}
-		return e
+		return err
 	}
-	if e := c.validateTemplate(t, r.Name); e != nil {
-		return e
+	if err := c.validateTemplate(tmpl, r.Name); err != nil {
+		return err
 	}
-	if e := c.removeTemplateDisk(t); e != nil {
-		return e
+	if err := c.removeTemplateDisk(tmpl); err != nil {
+		return err
 	}
 	return os.Remove(c.path("templates", r.Name))
 }
@@ -162,24 +162,24 @@ func kernelFileName(name string) bool {
 }
 func collectKernelFiles(fsys fs.FS) ([]string, error) {
 	out := []string{}
-	e := fs.WalkDir(fsys, ".", func(path string, d fs.DirEntry, e error) error {
-		if e != nil {
-			return e
+	err := fs.WalkDir(fsys, ".", func(path string, entry fs.DirEntry, err error) error {
+		if err != nil {
+			return err
 		}
-		if d.Type()&os.ModeSymlink != 0 {
-			target, e := fs.Stat(fsys, path)
-			if e == nil && target.IsDir() {
+		if entry.Type()&os.ModeSymlink != 0 {
+			target, err := fs.Stat(fsys, path)
+			if err == nil && target.IsDir() {
 				return nil
 			}
-			if kernelFileName(d.Name()) {
+			if kernelFileName(entry.Name()) {
 				return fmt.Errorf("kernel file is a symlink: %s", path)
 			}
 			return nil
 		}
-		if !d.IsDir() && kernelFileName(d.Name()) {
-			info, e := d.Info()
-			if e != nil {
-				return e
+		if !entry.IsDir() && kernelFileName(entry.Name()) {
+			info, err := entry.Info()
+			if err != nil {
+				return err
 			}
 			if !info.Mode().IsRegular() {
 				return fmt.Errorf("kernel file is not regular: %s", path)
@@ -189,7 +189,7 @@ func collectKernelFiles(fsys fs.FS) ([]string, error) {
 		return nil
 	})
 	slices.Sort(out)
-	return out, e
+	return out, err
 }
 
 // kernelCopy is a file to store in a kernel, from its path in the source tree
@@ -203,7 +203,7 @@ type kernelCopy struct{ from, to string }
 func linuxKernelFiles(fsys fs.FS, kind string) ([]kernelCopy, string, error) {
 	pick := func(names ...string) string {
 		for _, n := range names {
-			if info, e := fs.Stat(fsys, n); e == nil && info.Mode().IsRegular() {
+			if info, err := fs.Stat(fsys, n); err == nil && info.Mode().IsRegular() {
 				return n
 			}
 		}
@@ -212,12 +212,12 @@ func linuxKernelFiles(fsys fs.FS, kind string) ([]kernelCopy, string, error) {
 	kernel, release := "", ""
 	if kind == model.KernelKindBuild {
 		kernel = pick("arch/x86/boot/bzImage")
-		if b, e := fs.ReadFile(fsys, "include/config/kernel.release"); e == nil {
+		if b, err := fs.ReadFile(fsys, "include/config/kernel.release"); err == nil {
 			release = strings.TrimSpace(string(b))
 		}
 	} else {
 		kernel = pick("bzImage", "vmlinuz")
-		if b, e := fs.ReadFile(fsys, "release"); e == nil {
+		if b, err := fs.ReadFile(fsys, "release"); err == nil {
 			release = strings.TrimSpace(string(b))
 		}
 	}
@@ -230,8 +230,8 @@ func linuxKernelFiles(fsys fs.FS, kind string) ([]kernelCopy, string, error) {
 			out = append(out, kernelCopy{from, to})
 		}
 	}
-	entries, e := fs.ReadDir(fsys, "lib/modules")
-	if e == nil {
+	entries, err := fs.ReadDir(fsys, "lib/modules")
+	if err == nil {
 		dirs := []string{}
 		for _, d := range entries {
 			if d.IsDir() {
@@ -248,17 +248,17 @@ func linuxKernelFiles(fsys fs.FS, kind string) ([]kernelCopy, string, error) {
 			release = dirs[0]
 			root := "lib/modules/" + release
 			// Symlinks such as build and source point back into the tree.
-			e = fs.WalkDir(fsys, root, func(p string, d fs.DirEntry, e error) error {
-				if e != nil {
-					return e
+			err = fs.WalkDir(fsys, root, func(p string, d fs.DirEntry, err error) error {
+				if err != nil {
+					return err
 				}
 				if d.Type().IsRegular() {
 					out = append(out, kernelCopy{p, p})
 				}
 				return nil
 			})
-			if e != nil {
-				return nil, "", e
+			if err != nil {
+				return nil, "", err
 			}
 		}
 	}
@@ -273,14 +273,14 @@ var releaseRE = regexp.MustCompile(`^[A-Za-z0-9._+-]{1,64}$`)
 
 // elfArch is the architecture of an ELF file, or "" for another kind of file.
 func elfArch(path string) (string, error) {
-	f, e := os.Open(path)
-	if e != nil {
-		return "", e
+	f, err := os.Open(path)
+	if err != nil {
+		return "", err
 	}
 	defer func() { _ = f.Close() }()
 	// e_ident and e_machine; every supported architecture is little-endian.
 	b := make([]byte, 20)
-	if _, e = io.ReadFull(f, b); e != nil || string(b[:4]) != "\x7fELF" {
+	if _, err = io.ReadFull(f, b); err != nil || string(b[:4]) != "\x7fELF" {
 		return "", nil
 	}
 	switch machine := elf.Machine(binary.LittleEndian.Uint16(b[18:])); machine {
@@ -296,14 +296,14 @@ func elfArch(path string) (string, error) {
 }
 
 func hashFile(path string) (string, error) {
-	f, e := os.Open(path)
-	if e != nil {
-		return "", e
+	f, err := os.Open(path)
+	if err != nil {
+		return "", err
 	}
 	defer func() { _ = f.Close() }()
 	h := sha256.New()
-	if _, e = io.Copy(h, f); e != nil {
-		return "", e
+	if _, err = io.Copy(h, f); err != nil {
+		return "", err
 	}
 	return hex.EncodeToString(h.Sum(nil)), nil
 }
@@ -311,36 +311,36 @@ func hashFile(path string) (string, error) {
 // copyFile refuses a final symlink on either side so a planted link cannot
 // redirect a root-owned copy.
 func copyFile(from, to string) error {
-	in, e := os.OpenFile(from, os.O_RDONLY|syscall.O_NOFOLLOW, 0)
-	if e != nil {
-		return e
+	in, err := os.OpenFile(from, os.O_RDONLY|syscall.O_NOFOLLOW, 0)
+	if err != nil {
+		return err
 	}
 	defer func() { _ = in.Close() }()
-	_, _, e = copyFrom(in, to)
-	return e
+	_, _, err = copyFrom(in, to)
+	return err
 }
 
 // copyFrom copies an open regular file and returns the SHA-256 and size of
 // exactly the bytes written.
 func copyFrom(in *os.File, to string) (string, uint64, error) {
-	info, e := in.Stat()
-	if e != nil {
-		return "", 0, e
+	info, err := in.Stat()
+	if err != nil {
+		return "", 0, err
 	}
 	if !info.Mode().IsRegular() {
 		return "", 0, fmt.Errorf("not a regular file: %s", in.Name())
 	}
-	if e = os.MkdirAll(filepath.Dir(to), 0750); e != nil {
-		return "", 0, e
+	if err = os.MkdirAll(filepath.Dir(to), 0750); err != nil {
+		return "", 0, err
 	}
-	out, e := os.OpenFile(to, os.O_WRONLY|os.O_CREATE|os.O_TRUNC|syscall.O_NOFOLLOW, 0640)
-	if e != nil {
-		return "", 0, e
+	out, err := os.OpenFile(to, os.O_WRONLY|os.O_CREATE|os.O_TRUNC|syscall.O_NOFOLLOW, 0640)
+	if err != nil {
+		return "", 0, err
 	}
 	h := sha256.New()
 	n, copyErr := io.Copy(io.MultiWriter(out, h), in)
-	if e = joinClose(copyErr, out.Close()); e != nil {
-		return "", 0, e
+	if err = joinClose(copyErr, out.Close()); err != nil {
+		return "", 0, err
 	}
 	return hex.EncodeToString(h.Sum(nil)), uint64(n), nil
 }
@@ -348,9 +348,9 @@ func copyFrom(in *os.File, to string) (string, uint64, error) {
 // writeVolume writes an image to an existing zvol in 1 MiB blocks, as
 // dd bs=1m did, from a file the caller has already opened and checked.
 func writeVolume(device string, in io.Reader) error {
-	out, e := os.OpenFile(device, os.O_WRONLY, 0)
-	if e != nil {
-		return e
+	out, err := os.OpenFile(device, os.O_WRONLY, 0)
+	if err != nil {
+		return err
 	}
 	// Hide ReaderFrom/WriterTo so copy_file_range is never tried on a device.
 	_, copyErr := io.CopyBuffer(struct{ io.Writer }{out}, struct{ io.Reader }{in}, make([]byte, 1<<20))
@@ -359,9 +359,9 @@ func writeVolume(device string, in io.Reader) error {
 	}
 	return joinClose(copyErr, out.Close())
 }
-func joinClose(e, closeErr error) error {
-	if e != nil {
-		return e
+func joinClose(err, closeErr error) error {
+	if err != nil {
+		return err
 	}
 	return closeErr
 }

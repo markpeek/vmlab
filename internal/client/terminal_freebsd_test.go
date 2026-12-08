@@ -26,44 +26,44 @@ func TestTerminalRestoredOnDetachEOFAndCancellation(t *testing.T) {
 			}
 			master := os.NewFile(fd, "pty-master")
 			defer func() { _ = master.Close() }()
-			unit, e := unix.IoctlGetInt(int(fd), unix.TIOCGPTN)
-			if e != nil {
-				t.Fatal(e)
+			unit, err := unix.IoctlGetInt(int(fd), unix.TIOCGPTN)
+			if err != nil {
+				t.Fatal(err)
 			}
-			slave, e := os.OpenFile(fmt.Sprintf("/dev/pts/%d", unit), os.O_RDWR, 0)
-			if e != nil {
-				t.Fatal(e)
+			slave, err := os.OpenFile(fmt.Sprintf("/dev/pts/%d", unit), os.O_RDWR, 0)
+			if err != nil {
+				t.Fatal(err)
 			}
 			defer func() { _ = slave.Close() }()
-			before, e := term.GetState(int(slave.Fd()))
-			if e != nil {
-				t.Fatal(e)
+			before, err := term.GetState(int(slave.Fd()))
+			if err != nil {
+				t.Fatal(err)
 			}
-			dir, e := os.MkdirTemp("/tmp", "vmlab-terminal-")
-			if e != nil {
-				t.Fatal(e)
+			dir, err := os.MkdirTemp("/tmp", "vmlab-terminal-")
+			if err != nil {
+				t.Fatal(err)
 			}
 			defer func() { _ = os.RemoveAll(dir) }()
 			socket := filepath.Join(dir, "s")
-			listener, e := net.Listen("unix", socket)
-			if e != nil {
-				t.Fatal(e)
+			listener, err := net.Listen("unix", socket)
+			if err != nil {
+				t.Fatal(err)
 			}
 			defer func() { _ = listener.Close() }()
 			ctx, cancel := context.WithCancel(context.Background())
 			defer cancel()
 			done := make(chan error, 1)
 			go func() { done <- Attach(ctx, socket, slave, io.Discard) }()
-			conn, e := listener.Accept()
-			if e != nil {
-				t.Fatal(e)
+			conn, err := listener.Accept()
+			if err != nil {
+				t.Fatal(err)
 			}
 			defer func() { _ = conn.Close() }()
 			raw := false
 			for i := 0; i < 100; i++ {
-				state, e := term.GetState(int(slave.Fd()))
-				if e != nil {
-					t.Fatal(e)
+				state, err := term.GetState(int(slave.Fd()))
+				if err != nil {
+					t.Fatal(err)
 				}
 				if !reflect.DeepEqual(before, state) {
 					raw = true
@@ -78,23 +78,23 @@ func TestTerminalRestoredOnDetachEOFAndCancellation(t *testing.T) {
 			case "cancel":
 				cancel()
 			case "detach":
-				if _, e = master.Write([]byte{0x1d}); e != nil {
-					t.Fatal(e)
+				if _, err = master.Write([]byte{0x1d}); err != nil {
+					t.Fatal(err)
 				}
 			case "eof":
 				_ = conn.Close()
 			}
 			select {
-			case e := <-done:
-				if mode != "cancel" && e != nil {
-					t.Fatal(e)
+			case err := <-done:
+				if mode != "cancel" && err != nil {
+					t.Fatal(err)
 				}
 			case <-time.After(2 * time.Second):
 				t.Fatal("attach did not return")
 			}
-			after, e := term.GetState(int(slave.Fd()))
-			if e != nil || !reflect.DeepEqual(before, after) {
-				t.Fatal("terminal state not restored", e)
+			after, err := term.GetState(int(slave.Fd()))
+			if err != nil || !reflect.DeepEqual(before, after) {
+				t.Fatal("terminal state not restored", err)
 			}
 		})
 	}

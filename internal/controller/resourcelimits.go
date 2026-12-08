@@ -17,57 +17,57 @@ import (
 // checkLimits refuses a VM whose vCPUs or memory exceed the administrator's
 // per-VM limits, or bhyve's hw.vmm.maxcpu. fix says how to bring an
 // existing VM within them; it is empty for a VM being created.
-func (c *Controller) checkLimits(v model.VM, fix string) error {
-	memory, e := config.MemoryBytes(v.Memory)
-	if e != nil {
-		return fmt.Errorf("%w%s", e, fix)
+func (c *Controller) checkLimits(vm model.VM, fix string) error {
+	memory, err := config.MemoryBytes(vm.Memory)
+	if err != nil {
+		return fmt.Errorf("%w%s", err, fix)
 	}
-	if v.CPUs == 0 {
+	if vm.CPUs == 0 {
 		return fmt.Errorf("cpus must be positive")
 	}
-	if n := c.Config.MaxCPUs; n > 0 && v.CPUs > n {
-		return fmt.Errorf("%d vCPUs exceeds max_cpus %d%s", v.CPUs, n, fix)
+	if n := c.Config.MaxCPUs; n > 0 && vm.CPUs > n {
+		return fmt.Errorf("%d vCPUs exceeds max_cpus %d%s", vm.CPUs, n, fix)
 	}
-	if v.Hypervisor() == config.Bhyve && !v.Emulated {
-		if n, ok := c.VMMMaxCPUs(); ok && v.CPUs > n {
-			return fmt.Errorf("%d vCPUs exceeds the host's hw.vmm.maxcpu %d%s", v.CPUs, n, fix)
+	if vm.Hypervisor() == config.Bhyve && !vm.Emulated {
+		if n, ok := c.VMMMaxCPUs(); ok && vm.CPUs > n {
+			return fmt.Errorf("%d vCPUs exceeds the host's hw.vmm.maxcpu %d%s", vm.CPUs, n, fix)
 		}
 	}
 	if s := c.Config.MaxMemory; s != "" {
 		if n, _ := config.MemoryBytes(s); memory > n {
-			return fmt.Errorf("memory %s exceeds max_memory %s%s", v.Memory, s, fix)
+			return fmt.Errorf("memory %s exceeds max_memory %s%s", vm.Memory, s, fix)
 		}
 	}
 	return nil
 }
 
-// checkRunningMemory refuses to start v when its memory and that of the
+// checkRunningMemory refuses to start vm when its memory and that of the
 // VMs already running would exceed max_running_memory.
-func (c *Controller) checkRunningMemory(v model.VM) error {
+func (c *Controller) checkRunningMemory(vm model.VM) error {
 	if c.Config.MaxRunningMemory == "" {
 		return nil
 	}
 	limit, _ := config.MemoryBytes(c.Config.MaxRunningMemory)
-	total, e := config.MemoryBytes(v.Memory)
-	if e != nil {
-		return e
+	total, err := config.MemoryBytes(vm.Memory)
+	if err != nil {
+		return err
 	}
-	vms, e := c.list()
-	if e != nil {
-		return e
+	vms, err := c.list()
+	if err != nil {
+		return err
 	}
 	for _, other := range vms {
-		if other.Name == v.Name || other.Phase != model.Running {
+		if other.Name == vm.Name || other.Phase != model.Running {
 			continue
 		}
-		n, e := config.MemoryBytes(other.Memory)
-		if e != nil {
-			return fmt.Errorf("VM %s: %w; stop it and set its memory with vm set", other.Name, e)
+		n, err := config.MemoryBytes(other.Memory)
+		if err != nil {
+			return fmt.Errorf("VM %s: %w; stop it and set its memory with vm set", other.Name, err)
 		}
 		total += n
 	}
 	if total > limit {
-		return fmt.Errorf("starting VM %s would put %s of memory in running VMs, over max_running_memory %s; stop a VM or lower this one's memory with vm set", v.Name, sizeString(total), c.Config.MaxRunningMemory)
+		return fmt.Errorf("starting VM %s would put %s of memory in running VMs, over max_running_memory %s; stop a VM or lower this one's memory with vm set", vm.Name, sizeString(total), c.Config.MaxRunningMemory)
 	}
 	return nil
 }
@@ -79,43 +79,43 @@ func (c *Controller) checkDataDisks(sizes []string, others []model.VM) ([]model.
 	if len(sizes) == 0 {
 		return nil, nil
 	}
-	l := c.Config
-	if l.MaxDataDisks == 0 {
+	cfg := c.Config
+	if cfg.MaxDataDisks == 0 {
 		return nil, fmt.Errorf("data disks are disabled on this host: max_data_disks is 0")
 	}
-	if len(sizes) > int(l.MaxDataDisks) {
-		return nil, fmt.Errorf("%d data disks exceeds max_data_disks %d", len(sizes), l.MaxDataDisks)
+	if len(sizes) > int(cfg.MaxDataDisks) {
+		return nil, fmt.Errorf("%d data disks exceeds max_data_disks %d", len(sizes), cfg.MaxDataDisks)
 	}
-	limit, _ := config.SizeBytes(l.MaxDataDiskSize)
+	limit, _ := config.SizeBytes(cfg.MaxDataDiskSize)
 	disks := []model.DataDisk{}
 	var total uint64
 	for _, s := range sizes {
-		n, e := config.DiskSize(s)
-		if e != nil {
-			return nil, e
+		n, err := config.DiskSize(s)
+		if err != nil {
+			return nil, err
 		}
-		if l.MaxDataDiskSize != "" && n > limit {
-			return nil, fmt.Errorf("data disk %s exceeds max_data_disk_size %s", s, l.MaxDataDiskSize)
+		if cfg.MaxDataDiskSize != "" && n > limit {
+			return nil, fmt.Errorf("data disk %s exceeds max_data_disk_size %s", s, cfg.MaxDataDiskSize)
 		}
 		total = addBytes(total, n)
 		disks = append(disks, model.DataDisk{Size: s})
 	}
-	if l.MaxDataDiskTotal == "" {
+	if cfg.MaxDataDiskTotal == "" {
 		return disks, nil
 	}
-	for _, v := range others {
-		total = addBytes(total, dataDiskBytes(v))
+	for _, vm := range others {
+		total = addBytes(total, dataDiskBytes(vm))
 	}
-	if most, _ := config.SizeBytes(l.MaxDataDiskTotal); total > most {
-		return nil, fmt.Errorf("these data disks would bring all VMs' data disks to %s, over max_data_disk_total %s; destroy VMs you no longer need or ask for less", sizeString(total), l.MaxDataDiskTotal)
+	if most, _ := config.SizeBytes(cfg.MaxDataDiskTotal); total > most {
+		return nil, fmt.Errorf("these data disks would bring all VMs' data disks to %s, over max_data_disk_total %s; destroy VMs you no longer need or ask for less", sizeString(total), cfg.MaxDataDiskTotal)
 	}
 	return disks, nil
 }
 
-// dataDiskBytes is the declared size of v's data disks.
-func dataDiskBytes(v model.VM) uint64 {
+// dataDiskBytes is the declared size of vm's data disks.
+func dataDiskBytes(vm model.VM) uint64 {
 	var n uint64
-	for _, d := range v.DataDisks {
+	for _, d := range vm.DataDisks {
 		size, _ := config.DiskSize(d.Size)
 		n = addBytes(n, size)
 	}
@@ -147,7 +147,7 @@ func sizeString(n uint64) string {
 
 // limits reports the resource limits and defaults for host doctor.
 func (c *Controller) limits() protocol.Limits {
-	l := protocol.Limits{
+	limits := protocol.Limits{
 		DefaultCPUs:      c.Config.DefaultCPUs,
 		DefaultMemory:    c.Config.DefaultMemory,
 		MaxCPUs:          c.Config.MaxCPUs,
@@ -159,33 +159,33 @@ func (c *Controller) limits() protocol.Limits {
 	}
 	if c.Config.Hypervisor == config.Bhyve {
 		if n, ok := c.VMMMaxCPUs(); ok {
-			l.VMMMaxCPUs = n
+			limits.VMMMaxCPUs = n
 		}
 	}
-	return l
+	return limits
 }
 
 // setResources changes a stopped VM's vCPUs or memory, for its next start.
 func (c *Controller) setResources(r protocol.Request) (model.VM, error) {
-	v, e := c.status(r.Name)
-	if e != nil {
-		return v, e
+	vm, err := c.status(r.Name)
+	if err != nil {
+		return vm, err
 	}
 	if r.CPUs == nil && r.Memory == nil {
-		return v, fmt.Errorf("give --cpus, --memory or both")
+		return vm, fmt.Errorf("give --cpus, --memory or both")
 	}
-	if v.Phase == model.Running {
-		return v, fmt.Errorf("stop VM %s before changing its vCPUs or memory", v.Name)
+	if vm.Phase == model.Running {
+		return vm, fmt.Errorf("stop VM %s before changing its vCPUs or memory", vm.Name)
 	}
-	next := v
+	next := vm
 	if r.CPUs != nil {
 		next.CPUs = *r.CPUs
 	}
 	if r.Memory != nil {
 		next.Memory = *r.Memory
 	}
-	if e = c.checkLimits(next, ""); e != nil {
-		return v, fmt.Errorf("VM %s: %w", v.Name, e)
+	if err = c.checkLimits(next, ""); err != nil {
+		return vm, fmt.Errorf("VM %s: %w", vm.Name, err)
 	}
 	return next, c.save(next)
 }
@@ -203,14 +203,14 @@ func (c *Controller) dataDisksCheck() protocol.DoctorCheck {
 		check.Detail = "disabled (max_data_disks = 0)"
 		return check
 	}
-	vms, e := store.List[model.VM](c.stateDir("vms"))
-	if e != nil {
-		check.OK, check.Detail = false, e.Error()
+	vms, err := store.List[model.VM](c.stateDir("vms"))
+	if err != nil {
+		check.OK, check.Detail = false, err.Error()
 		return check
 	}
 	var declared uint64
-	for _, v := range vms {
-		declared = addBytes(declared, dataDiskBytes(v))
+	for _, vm := range vms {
+		declared = addBytes(declared, dataDiskBytes(vm))
 	}
 	budget, name := declared, "the "+sizeString(declared)+" of data disks declared"
 	if c.Config.MaxDataDiskTotal != "" {
@@ -224,11 +224,11 @@ func (c *Controller) dataDisksCheck() protocol.DoctorCheck {
 	if c.Config.MaxDataDiskTotal != "" {
 		check.Detail += " of max_data_disk_total " + c.Config.MaxDataDiskTotal
 	}
-	free, where, e := c.storageFree()
+	free, where, err := c.storageFree()
 	switch {
-	case e != nil:
+	case err != nil:
 		check.Warn = true
-		check.Detail += "; free space unknown: " + e.Error()
+		check.Detail += "; free space unknown: " + err.Error()
 	case budget > free:
 		check.Warn = true
 		fix := "Lower max_data_disk_total, or set max_data_disks = 0"
@@ -252,17 +252,17 @@ func gib(n uint64) float64 { return float64(n) / (1 << 30) }
 func (c *Controller) storageFree() (uint64, string, error) {
 	if c.Config.StorageBackend == config.StorageFile {
 		var st unix.Statfs_t
-		if e := unix.Statfs(c.Config.StorageRoot, &st); e != nil {
-			return 0, c.Config.StorageRoot, e
+		if err := unix.Statfs(c.Config.StorageRoot, &st); err != nil {
+			return 0, c.Config.StorageRoot, err
 		}
 		return uint64(st.Bavail) * uint64(st.Bsize), c.Config.StorageRoot, nil
 	}
-	out, e := c.run(zfs, "get", "-Hp", "-o", "value", "available", c.Config.ZFSRoot)
-	if e != nil {
-		return 0, c.Config.ZFSRoot, e
+	out, err := c.run(zfs, "get", "-Hp", "-o", "value", "available", c.Config.ZFSRoot)
+	if err != nil {
+		return 0, c.Config.ZFSRoot, err
 	}
-	n, e := strconv.ParseUint(strings.TrimSpace(out), 10, 64)
-	if e != nil {
+	n, err := strconv.ParseUint(strings.TrimSpace(out), 10, 64)
+	if err != nil {
 		return 0, c.Config.ZFSRoot, fmt.Errorf("zfs reported available %q", strings.TrimSpace(out))
 	}
 	return n, c.Config.ZFSRoot, nil

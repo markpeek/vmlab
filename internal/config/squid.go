@@ -21,19 +21,19 @@ func (c Config) SquidDomainsFile() string {
 // domains, and caches package files. goos selects the platform's cache and
 // log paths.
 func SquidConfig(c Config, goos string) (string, error) {
-	gateway, e := c.Gateway()
-	if e != nil {
-		return "", e
+	gateway, err := c.Gateway()
+	if err != nil {
+		return "", err
 	}
-	prefix, e := CIDR(c.LabCIDR)
-	if e != nil {
-		return "", e
+	prefix, err := CIDR(c.LabCIDR)
+	if err != nil {
+		return "", err
 	}
 	port := "3128"
 	if c.GuestProxy != "" {
-		u, e := url.Parse(c.GuestProxy)
-		if e != nil {
-			return "", e
+		u, err := url.Parse(c.GuestProxy)
+		if err != nil {
+			return "", err
 		}
 		port = u.Port()
 	}

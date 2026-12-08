@@ -14,9 +14,9 @@ import (
 )
 
 func main() {
-	args, detached, e := detach.Main(os.Args[1:])
-	if e != nil {
-		_, _ = fmt.Fprintln(os.Stderr, "vmlab-console:", e)
+	args, detached, err := detach.Main(os.Args[1:])
+	if err != nil {
+		_, _ = fmt.Fprintln(os.Stderr, "vmlab-console:", err)
 		os.Exit(1)
 	}
 	if detached {
@@ -49,8 +49,8 @@ func main() {
 	}
 	ctx, cancel := signal.NotifyContext(context.Background(), syscall.SIGTERM, syscall.SIGINT)
 	defer cancel()
-	if e := cmd.ExecuteContext(ctx); e != nil {
-		_, _ = fmt.Fprintln(os.Stderr, "vmlab-console:", e)
+	if err := cmd.ExecuteContext(ctx); err != nil {
+		_, _ = fmt.Fprintln(os.Stderr, "vmlab-console:", err)
 		os.Exit(1)
 	}
 }

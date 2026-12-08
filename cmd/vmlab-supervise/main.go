@@ -10,9 +10,9 @@ import (
 )
 
 func main() {
-	args, detached, e := detach.Main(os.Args[1:])
-	if e != nil {
-		_, _ = fmt.Fprintln(os.Stderr, "vmlab-supervise:", e)
+	args, detached, err := detach.Main(os.Args[1:])
+	if err != nil {
+		_, _ = fmt.Fprintln(os.Stderr, "vmlab-supervise:", err)
 		os.Exit(125)
 	}
 	if detached {
@@ -40,7 +40,7 @@ func main() {
 		_, _ = fmt.Fprintln(os.Stderr, "--status is required")
 		os.Exit(125)
 	}
-	o := supervisor.Options{
+	opts := supervisor.Options{
 		Status:     *status,
 		QMPEvents:  *events,
 		Reboots:    *reboots,
@@ -48,14 +48,14 @@ func main() {
 		Command:    flags.Args(),
 	}
 	if tpm.Program != "" {
-		o.TPM = &tpm
+		opts.TPM = &tpm
 	}
 	if loader != (supervisor.Loader{}) {
-		o.Loader = &loader
+		opts.Loader = &loader
 	}
-	code, e := supervisor.Run(o)
-	if e != nil {
-		_, _ = fmt.Fprintln(os.Stderr, "vmlab-supervise:", e)
+	code, err := supervisor.Run(opts)
+	if err != nil {
+		_, _ = fmt.Fprintln(os.Stderr, "vmlab-supervise:", err)
 	}
 	os.Exit(code)
 }

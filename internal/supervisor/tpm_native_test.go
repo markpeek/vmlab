@@ -37,67 +37,67 @@ const (
 
 // tpmCommand sends one command and returns the response and its code.
 func tpmCommand(conn net.Conn, command string) ([]byte, uint32, error) {
-	b, e := hex.DecodeString(command)
-	if e != nil {
-		return nil, 0, e
+	data, err := hex.DecodeString(command)
+	if err != nil {
+		return nil, 0, err
 	}
-	binary.BigEndian.PutUint32(b[2:], uint32(len(b)))
+	binary.BigEndian.PutUint32(data[2:], uint32(len(data)))
 	_ = conn.SetDeadline(time.Now().Add(10 * time.Second))
-	if _, e = conn.Write(b); e != nil {
-		return nil, 0, e
+	if _, err = conn.Write(data); err != nil {
+		return nil, 0, err
 	}
 	header := make([]byte, 10)
-	if _, e = io.ReadFull(conn, header); e != nil {
-		return nil, 0, e
+	if _, err = io.ReadFull(conn, header); err != nil {
+		return nil, 0, err
 	}
 	body := make([]byte, binary.BigEndian.Uint32(header[2:])-10)
-	if _, e = io.ReadFull(conn, body); e != nil {
-		return nil, 0, e
+	if _, err = io.ReadFull(conn, body); err != nil {
+		return nil, 0, err
 	}
 	return append(header, body...), binary.BigEndian.Uint32(header[6:]), nil
 }
 
 // fakeHypervisor connects once, as bhyve does, and acts as a guest.
 func fakeHypervisor(mode, socket string) error {
-	conn, e := net.Dial("unix", socket)
-	if e != nil {
-		return e
+	conn, err := net.Dial("unix", socket)
+	if err != nil {
+		return err
 	}
 	run := func(command string, want bool) ([]byte, error) {
-		response, code, e := tpmCommand(conn, command)
-		if e != nil {
-			return nil, e
+		response, code, err := tpmCommand(conn, command)
+		if err != nil {
+			return nil, err
 		}
 		if (code == 0) != want {
 			return nil, fmt.Errorf("command %s: response code %#x", command, code)
 		}
 		return response, nil
 	}
-	if _, e = run(tpmStartup, true); e != nil {
-		return e
+	if _, err = run(tpmStartup, true); err != nil {
+		return err
 	}
 	zero := make([]byte, 32)
-	response, e := run(tpmRead23, true)
-	if e != nil {
-		return e
+	response, err := run(tpmRead23, true)
+	if err != nil {
+		return err
 	}
 	if !bytes.HasSuffix(response, zero) {
 		return fmt.Errorf("PCR 23 not reset: %x", response)
 	}
 	// The NV index exists only once an earlier run has defined it.
-	if _, e = run(tpmNVReadPublic, mode == "second"); e != nil {
-		return e
+	if _, err = run(tpmNVReadPublic, mode == "second"); err != nil {
+		return err
 	}
 	if mode == "second" {
 		return nil
 	}
 	for _, command := range []string{tpmNVDefine, tpmExtend23} {
-		if _, e = run(command, true); e != nil {
-			return e
+		if _, err = run(command, true); err != nil {
+			return err
 		}
 	}
-	if response, e = run(tpmRead23, true); e != nil || bytes.HasSuffix(response, zero) {
-		return fmt.Errorf("PCR 23 not extended: %x %v", response, e)
+	if response, err = run(tpmRead23, true); err != nil || bytes.HasSuffix(response, zero) {
+		return fmt.Errorf("PCR 23 not extended: %x %v", response, err)
 	}
 	return nil
 }
@@ -107,7 +107,7 @@ func nativeTPM(t *testing.T) TPM {
 	tpm := fakeTPM(t)
 	t.Setenv("FAKE_SWTPM", "")
 	for _, p := range config.SwtpmPrograms {
-		if _, e := os.Stat(p); e == nil {
+		if _, err := os.Stat(p); err == nil {
 			tpm.Program = p
 			return tpm
 		}
@@ -118,9 +118,9 @@ func nativeTPM(t *testing.T) TPM {
 
 func hypervisorCommand(t *testing.T, mode string, tpm TPM) []string {
 	t.Helper()
-	self, e := os.Executable()
-	if e != nil {
-		t.Fatal(e)
+	self, err := os.Executable()
+	if err != nil {
+		t.Fatal(err)
 	}
 	return []string{"/usr/bin/env", "FAKE_HYPERVISOR=" + mode, self, tpm.Socket}
 }
@@ -131,18 +131,18 @@ func TestNativeTPMStatePersistsAndPCRsReset(t *testing.T) {
 	tpm := nativeTPM(t)
 	for _, mode := range []string{"first", "second"} {
 		status := filepath.Join(t.TempDir(), "exit.json")
-		code, e := runChild(context.Background(), Options{
+		code, err := runChild(context.Background(), Options{
 			Status:  status,
 			TPM:     &tpm,
 			Command: hypervisorCommand(t, mode, tpm),
 		}, make(chan os.Signal))
 		log, _ := os.ReadFile(tpm.Log)
-		if e != nil || code != 0 {
-			t.Fatal(mode, code, e, string(log))
+		if err != nil || code != 0 {
+			t.Fatal(mode, code, err, string(log))
 		}
 		for _, p := range []string{tpm.Socket, tpm.PIDFile, tpm.ExitedMarker} {
-			if _, e = os.Stat(p); !os.IsNotExist(e) {
-				t.Fatal(p, e)
+			if _, err = os.Stat(p); !os.IsNotExist(err) {
+				t.Fatal(p, err)
 			}
 		}
 	}
@@ -152,17 +152,17 @@ func TestNativeTPMStatePersistsAndPCRsReset(t *testing.T) {
 func TestNativeTPMKilled(t *testing.T) {
 	tpm := nativeTPM(t)
 	status := filepath.Join(t.TempDir(), "exit.json")
-	code, e := runChild(context.Background(), Options{
+	code, err := runChild(context.Background(), Options{
 		Status:  status,
 		TPM:     &tpm,
 		Command: []string{"/bin/sh", "-c", `kill -9 $(cat "$0"); for i in $(seq 50); do [ -e "$1" ] && exit 1; sleep 0.1; done; exit 9`, tpm.PIDFile, tpm.ExitedMarker},
 	}, make(chan os.Signal))
-	if e != nil || code != 1 {
-		t.Fatal(code, e)
+	if err != nil || code != 1 {
+		t.Fatal(code, err)
 	}
 	var record model.ExitRecord
-	if e = store.Read(status, &record); e != nil || record.Reason != model.ExitTPM {
-		t.Fatal(record, e)
+	if err = store.Read(status, &record); err != nil || record.Reason != model.ExitTPM {
+		t.Fatal(record, err)
 	}
 }
 
@@ -171,46 +171,46 @@ func TestNativeTPMStartupFailure(t *testing.T) {
 	tpm := nativeTPM(t)
 	tpm.State = filepath.Join(tpm.State, "missing")
 	status := filepath.Join(t.TempDir(), "exit.json")
-	if _, e := runChild(context.Background(), Options{
+	if _, err := runChild(context.Background(), Options{
 		Status:  status,
 		TPM:     &tpm,
 		Command: []string{"/usr/bin/true"},
-	}, make(chan os.Signal)); e == nil {
+	}, make(chan os.Signal)); err == nil {
 		t.Fatal("ran without a TPM")
 	}
 	var record model.ExitRecord
-	if e := store.Read(status, &record); e != nil || record.Reason != model.ExitTPM {
-		t.Fatal(record, e)
+	if err := store.Read(status, &record); err != nil || record.Reason != model.ExitTPM {
+		t.Fatal(record, err)
 	}
 }
 
 // Two swtpm processes must not serve one state directory.
 func TestNativeTPMStateIsExclusive(t *testing.T) {
 	first := nativeTPM(t)
-	p, e := startTPM(first)
-	if e != nil {
-		t.Fatal(e)
+	p, err := startTPM(first)
+	if err != nil {
+		t.Fatal(err)
 	}
 	defer p.stop()
-	conn, e := net.Dial("unix", first.Socket)
-	if e != nil {
-		t.Fatal(e)
+	conn, err := net.Dial("unix", first.Socket)
+	if err != nil {
+		t.Fatal(err)
 	}
 	defer func() { _ = conn.Close() }()
-	if _, code, e := tpmCommand(conn, tpmStartup); e != nil || code != 0 {
-		t.Fatal(code, e)
+	if _, code, err := tpmCommand(conn, tpmStartup); err != nil || code != 0 {
+		t.Fatal(code, err)
 	}
 	second := first
 	second.Socket += "2"
 	second.PIDFile += "2"
-	if q, e := startTPM(second); e == nil {
+	if q, err := startTPM(second); err == nil {
 		defer q.stop()
-		c2, e := net.Dial("unix", second.Socket)
-		if e != nil {
-			t.Fatal(e)
+		c2, err := net.Dial("unix", second.Socket)
+		if err != nil {
+			t.Fatal(err)
 		}
 		defer func() { _ = c2.Close() }()
-		if _, code, e := tpmCommand(c2, tpmStartup); e == nil && code == 0 {
+		if _, code, err := tpmCommand(c2, tpmStartup); err == nil && code == 0 {
 			t.Fatal("two swtpm processes share one state")
 		}
 	}
@@ -220,16 +220,16 @@ func TestNativeTPMStateIsExclusive(t *testing.T) {
 func TestNativeTPMStopsAfterDisconnect(t *testing.T) {
 	tpm := nativeTPM(t)
 	for i := 0; i < 5; i++ {
-		p, e := startTPM(tpm)
-		if e != nil {
-			t.Fatal(e)
+		p, err := startTPM(tpm)
+		if err != nil {
+			t.Fatal(err)
 		}
-		conn, e := net.Dial("unix", tpm.Socket)
-		if e != nil {
-			t.Fatal(e)
+		conn, err := net.Dial("unix", tpm.Socket)
+		if err != nil {
+			t.Fatal(err)
 		}
-		if _, code, e := tpmCommand(conn, tpmStartup); e != nil || code != 0 {
-			t.Fatal(code, e)
+		if _, code, err := tpmCommand(conn, tpmStartup); err != nil || code != 0 {
+			t.Fatal(code, err)
 		}
 		_ = conn.Close()
 		p.stop()
@@ -242,21 +242,21 @@ func TestNativeTPMStopsAfterDisconnect(t *testing.T) {
 // The PID file names the process the supervisor started.
 func TestNativeTPMPIDFile(t *testing.T) {
 	tpm := nativeTPM(t)
-	p, e := startTPM(tpm)
-	if e != nil {
-		t.Fatal(e)
+	p, err := startTPM(tpm)
+	if err != nil {
+		t.Fatal(err)
 	}
 	defer p.stop()
-	b, e := os.ReadFile(tpm.PIDFile)
-	if e != nil {
-		t.Fatal(e)
+	b, err := os.ReadFile(tpm.PIDFile)
+	if err != nil {
+		t.Fatal(err)
 	}
-	pid, e := strconv.Atoi(strings.TrimSpace(string(b)))
-	if e != nil || pid != p.cmd.Process.Pid || syscall.Kill(pid, 0) != nil {
-		t.Fatal(string(b), p.cmd.Process.Pid, e)
+	pid, err := strconv.Atoi(strings.TrimSpace(string(b)))
+	if err != nil || pid != p.cmd.Process.Pid || syscall.Kill(pid, 0) != nil {
+		t.Fatal(string(b), p.cmd.Process.Pid, err)
 	}
-	if out, e := exec.Command("/bin/ps", "-o", "args=", "-p", strconv.Itoa(pid)).Output(); e != nil || !strings.Contains(string(out), "dir="+tpm.State) {
-		t.Fatal(string(out), e)
+	if out, err := exec.Command("/bin/ps", "-o", "args=", "-p", strconv.Itoa(pid)).Output(); err != nil || !strings.Contains(string(out), "dir="+tpm.State) {
+		t.Fatal(string(out), err)
 	}
 }
 
@@ -267,7 +267,7 @@ func TestNativeTPMNormalQEMUExit(t *testing.T) {
 	tpm.Control = true
 	program := ""
 	for _, p := range config.QEMUPrograms {
-		if _, e := os.Stat(p); e == nil {
+		if _, err := os.Stat(p); err == nil {
 			program = p
 			break
 		}
@@ -279,7 +279,7 @@ func TestNativeTPMNormalQEMUExit(t *testing.T) {
 	events := filepath.Join(filepath.Dir(tpm.Socket), "qmp")
 	signals := make(chan os.Signal, 1)
 	go func() { time.Sleep(4 * time.Second); signals <- syscall.SIGTERM }()
-	code, e := runChild(context.Background(), Options{
+	code, err := runChild(context.Background(), Options{
 		Status:    status,
 		QMPEvents: events,
 		TPM:       &tpm,
@@ -288,14 +288,14 @@ func TestNativeTPMNormalQEMUExit(t *testing.T) {
 			"-qmp", "unix:" + events + ",server=on,wait=off",
 			"-chardev", "socket,id=chrtpm,path=" + tpm.Socket, "-tpmdev", "emulator,id=tpm0,chardev=chrtpm", "-device", "tpm-crb,tpmdev=tpm0"},
 	}, signals)
-	if e != nil || code != 0 {
-		t.Fatal(code, e)
+	if err != nil || code != 0 {
+		t.Fatal(code, err)
 	}
 	var record model.ExitRecord
-	if e = store.Read(status, &record); e != nil || record.Reason != model.ExitSignal {
-		t.Fatalf("%+v %v", record, e)
+	if err = store.Read(status, &record); err != nil || record.Reason != model.ExitSignal {
+		t.Fatalf("%+v %v", record, err)
 	}
-	if _, e = os.Stat(tpm.ExitedMarker); !os.IsNotExist(e) {
-		t.Fatal("marked a normal exit as a TPM failure", e)
+	if _, err = os.Stat(tpm.ExitedMarker); !os.IsNotExist(err) {
+		t.Fatal("marked a normal exit as a TPM failure", err)
 	}
 }

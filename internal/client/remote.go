@@ -50,8 +50,8 @@ func RemoteArgs(verb string, vm model.VM, remote Remote, operands []string) (str
 	if vm.Phase != model.Running {
 		return "", nil, fmt.Errorf("VM is not running")
 	}
-	addr, e := netip.ParseAddr(vm.Address)
-	if e != nil || !addr.Is4() {
+	addr, err := netip.ParseAddr(vm.Address)
+	if err != nil || !addr.Is4() {
 		return "", nil, fmt.Errorf("invalid VM address")
 	}
 	args := []string{"-o", "BatchMode=yes", "-o", "StrictHostKeyChecking=no", "-o", "UserKnownHostsFile=/dev/null"}
@@ -60,8 +60,8 @@ func RemoteArgs(verb string, vm model.VM, remote Remote, operands []string) (str
 	}
 	// ssh uses the first value it sees for an option.
 	for _, option := range remote.Options {
-		if e := validateSSHOption(option); e != nil {
-			return "", nil, e
+		if err := validateSSHOption(option); err != nil {
+			return "", nil, err
 		}
 		args = append(args, "-o", option)
 	}

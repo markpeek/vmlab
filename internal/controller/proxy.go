@@ -201,34 +201,34 @@ fi
 // HTTP status. It speaks just enough HTTP/1.1 over TCP for one status line,
 // so the daemon needs no HTTP client.
 func probeProxy(ctx context.Context, proxy, target string) (int, error) {
-	p, e := url.Parse(proxy)
-	if e != nil {
-		return 0, e
+	proxyURL, err := url.Parse(proxy)
+	if err != nil {
+		return 0, err
 	}
-	t, e := url.Parse(target)
-	if e != nil || t.Scheme != "http" || t.Host == "" {
+	targetURL, err := url.Parse(target)
+	if err != nil || targetURL.Scheme != "http" || targetURL.Host == "" {
 		return 0, fmt.Errorf("probe URL must be http")
 	}
 	ctx, cancel := context.WithTimeout(ctx, 10*time.Second)
 	defer cancel()
-	conn, e := (&net.Dialer{}).DialContext(ctx, "tcp", p.Host)
-	if e != nil {
-		return 0, e
+	conn, err := (&net.Dialer{}).DialContext(ctx, "tcp", proxyURL.Host)
+	if err != nil {
+		return 0, err
 	}
 	defer func() { _ = conn.Close() }()
 	if deadline, ok := ctx.Deadline(); ok {
 		_ = conn.SetDeadline(deadline)
 	}
-	if _, e = fmt.Fprintf(conn, "HEAD %s HTTP/1.1\r\nHost: %s\r\nUser-Agent: vmlab-doctor\r\nConnection: close\r\n\r\n", t.String(), t.Host); e != nil {
-		return 0, e
+	if _, err = fmt.Fprintf(conn, "HEAD %s HTTP/1.1\r\nHost: %s\r\nUser-Agent: vmlab-doctor\r\nConnection: close\r\n\r\n", targetURL.String(), targetURL.Host); err != nil {
+		return 0, err
 	}
-	line, e := bufio.NewReader(io.LimitReader(conn, 4096)).ReadString('\n')
-	if e != nil {
-		return 0, fmt.Errorf("no HTTP response: %w", e)
+	line, err := bufio.NewReader(io.LimitReader(conn, 4096)).ReadString('\n')
+	if err != nil {
+		return 0, fmt.Errorf("no HTTP response: %w", err)
 	}
 	var version string
 	var status int
-	if _, e = fmt.Sscanf(line, "%s %d", &version, &status); e != nil || !strings.HasPrefix(version, "HTTP/") {
+	if _, err = fmt.Sscanf(line, "%s %d", &version, &status); err != nil || !strings.HasPrefix(version, "HTTP/") {
 		return 0, fmt.Errorf("not an HTTP response: %q", strings.TrimSpace(line))
 	}
 	return status, nil
@@ -239,10 +239,10 @@ func probeProxy(ctx context.Context, proxy, target string) (int, error) {
 func (c *Controller) proxyCheck() protocol.DoctorCheck {
 	proxy, target := c.Config.ProxyURL(), c.Config.ProbeURL()
 	check := protocol.DoctorCheck{Name: "guest-proxy"}
-	status, e := c.ProxyProbe(c.ctx, proxy, target)
+	status, err := c.ProxyProbe(c.ctx, proxy, target)
 	switch {
-	case e != nil:
-		check.Detail = fmt.Sprintf("%s: %v", proxy, e)
+	case err != nil:
+		check.Detail = fmt.Sprintf("%s: %v", proxy, err)
 		if gateway, ge := c.Config.Gateway(); ge == nil && !localAddress(gateway.String()) {
 			check.Detail += fmt.Sprintf("; no interface has %s yet, so the proxy can't listen there: create %s with that address at boot", gateway, c.Config.Bridge)
 		}
@@ -257,8 +257,8 @@ func (c *Controller) proxyCheck() protocol.DoctorCheck {
 
 // localAddress reports whether an interface of this host has address a.
 func localAddress(a string) bool {
-	addrs, e := net.InterfaceAddrs()
-	if e != nil {
+	addrs, err := net.InterfaceAddrs()
+	if err != nil {
 		return false
 	}
 	for _, addr := range addrs {

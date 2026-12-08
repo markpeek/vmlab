@@ -20,21 +20,31 @@ import (
 	"vmlab/internal/store"
 )
 
-func bhyveArgs(c *Controller, v model.VM) []string {
-	args, e := (&bhyveEngine{c}).args(v)
-	if e != nil {
-		panic(e)
+func bhyveArgs(c *Controller, vm model.VM) []string {
+	args, err := (&bhyveEngine{c}).args(vm)
+	if err != nil {
+		panic(err)
 	}
 	return args
 }
 func writeTest(t *testing.T, path, body string) {
 	t.Helper()
-	if e := os.MkdirAll(filepath.Dir(path), 0700); e != nil {
-		t.Fatal(e)
+	if err := os.MkdirAll(filepath.Dir(path), 0700); err != nil {
+		t.Fatal(err)
 	}
-	if e := os.WriteFile(path, []byte(body), 0600); e != nil {
-		t.Fatal(e)
+	if err := os.WriteFile(path, []byte(body), 0600); err != nil {
+		t.Fatal(err)
 	}
+}
+
+// readTest is the contents of the file at path.
+func readTest(t *testing.T, path string) string {
+	t.Helper()
+	body, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return string(body)
 }
 
 // testPublicKey and userPublicKey are throwaway ed25519 keys with no private
@@ -48,8 +58,8 @@ const (
 // and an sshd_config for the managed key settings.
 func makeGuestRoot(root string) error {
 	for _, d := range []string{"etc/ssh", "boot"} {
-		if e := os.MkdirAll(filepath.Join(root, d), 0700); e != nil {
-			return e
+		if err := os.MkdirAll(filepath.Join(root, d), 0700); err != nil {
+			return err
 		}
 	}
 	return os.WriteFile(filepath.Join(root, "etc/ssh/sshd_config"), nil, 0644)
@@ -72,9 +82,9 @@ func testController(t *testing.T) (string, *runner.Real, *Controller) {
 	writeTest(t, cfg.Firmware, "firmware")
 	writeTest(t, cfg.SSHAuthorizedKeys, testPublicKey+"\n")
 	r := &runner.Real{DryRun: true}
-	c, e := New(cfg, r)
-	if e != nil {
-		t.Fatal(e)
+	c, err := New(cfg, r)
+	if err != nil {
+		t.Fatal(err)
 	}
 	// Tests don't depend on the host's hw.vmm.maxcpu.
 	c.VMMMaxCPUs = func() (uint16, bool) { return 0, false }
@@ -83,41 +93,41 @@ func testController(t *testing.T) (string, *runner.Real, *Controller) {
 func seed(t *testing.T, c *Controller, dir string) {
 	t.Helper()
 	writeTest(t, filepath.Join(dir, "base.raw"), "disk")
-	if _, e := c.importTemplate(protocol.Request{Name: "base", Source: filepath.Join(dir, "base.raw")}); e != nil {
-		t.Fatal(e)
+	if _, err := c.importTemplate(protocol.Request{Name: "base", Source: filepath.Join(dir, "base.raw")}); err != nil {
+		t.Fatal(err)
 	}
 	writeTest(t, filepath.Join(dir, "symbols/kernel"), "kernel")
 	writeTest(t, filepath.Join(dir, "symbols/kernel.debug"), "debug")
-	if _, e := c.registerKernel(protocol.Request{
+	if _, err := c.registerKernel(protocol.Request{
 		Name:   "debug",
 		Source: filepath.Join(dir, "symbols"),
 		Kind:   model.KernelKindBundle,
-	}); e != nil {
-		t.Fatal(e)
+	}); err != nil {
+		t.Fatal(err)
 	}
 }
 func createTest(t *testing.T, c *Controller, name string, share, disposable bool) model.VM {
 	t.Helper()
-	v, e := c.create(protocol.Request{
+	vm, err := c.create(protocol.Request{
 		Name:       name,
 		Template:   "base",
 		Kernel:     "debug",
 		Disposable: disposable,
 		Share9P:    share,
 	})
-	if e != nil {
-		t.Fatal(e)
+	if err != nil {
+		t.Fatal(err)
 	}
-	return v
+	return vm
 }
 func TestCreatesDisposableVMWithExactResources(t *testing.T) {
 	dir, r, c := testController(t)
 	seed(t, c, dir)
-	v := createTest(t, c, "case-one", false, true)
-	if v.Dataset != "tank/vmlab/vms/case-one" || v.Disk != "/dev/zvol/"+v.Dataset+"/disk" || v.DumpDataset != v.Dataset+"/dump" || v.ConsoleUnit != 0 || v.Address != "192.0.2.10" {
-		t.Fatalf("%+v", v)
+	vm := createTest(t, c, "case-one", false, true)
+	if vm.Dataset != "tank/vmlab/vms/case-one" || vm.Disk != "/dev/zvol/"+vm.Dataset+"/disk" || vm.DumpDataset != vm.Dataset+"/dump" || vm.ConsoleUnit != 0 || vm.Address != "192.0.2.10" {
+		t.Fatalf("%+v", vm)
 	}
-	for _, args := range [][]string{{"create", "-p", "-o", "canmount=off", "-o", "mountpoint=none", "tank/vmlab/vms"}, {"create", "-o", "canmount=off", "-o", "mountpoint=none", v.Dataset}, {"clone", "tank/vmlab/templates/base@ready", v.Dataset + "/disk"}} {
+	for _, args := range [][]string{{"create", "-p", "-o", "canmount=off", "-o", "mountpoint=none", "tank/vmlab/vms"}, {"create", "-o", "canmount=off", "-o", "mountpoint=none", vm.Dataset}, {"clone", "tank/vmlab/templates/base@ready", vm.Dataset + "/disk"}} {
 		found := false
 		for _, record := range r.Records() {
 			found = found || reflect.DeepEqual(args, record.Args)
@@ -147,16 +157,16 @@ func TestCreateRecordsTheCallerAsOwner(t *testing.T) {
 	if !response.OK {
 		t.Fatal(response.Message)
 	}
-	v, e := c.load("owned")
-	if e != nil {
-		t.Fatal(e)
+	vm, err := c.load("owned")
+	if err != nil {
+		t.Fatal(err)
 	}
 	want := &model.Owner{UID: uid}
-	if u, e := user.Current(); e == nil {
+	if u, err := user.Current(); err == nil {
 		want.User = u.Username
 	}
-	if !reflect.DeepEqual(v.Owner, want) {
-		t.Fatalf("owner %+v, want %+v", v.Owner, want)
+	if !reflect.DeepEqual(vm.Owner, want) {
+		t.Fatalf("owner %+v, want %+v", vm.Owner, want)
 	}
 	// A request with no peer credentials, as from these tests' direct
 	// calls, records no owner rather than a wrong one.
@@ -167,18 +177,18 @@ func TestCreateRecordsTheCallerAsOwner(t *testing.T) {
 func TestNinePShareIsConfinedToVMState(t *testing.T) {
 	dir, _, c := testController(t)
 	seed(t, c, dir)
-	v := createTest(t, c, "shared", true, true)
-	share := c.share(v.Name)
-	info, e := os.Stat(share)
-	if e != nil || info.Mode().Perm() != 0700 {
-		t.Fatal(info, e)
+	vm := createTest(t, c, "shared", true, true)
+	share := c.share(vm.Name)
+	info, err := os.Stat(share)
+	if err != nil || info.Mode().Perm() != 0700 {
+		t.Fatal(info, err)
 	}
-	if !slices.Contains(bhyveArgs(c, v), "30,virtio-9p,labshare="+share) {
-		t.Fatal(bhyveArgs(c, v))
+	if !slices.Contains(bhyveArgs(c, vm), "30,virtio-9p,labshare="+share) {
+		t.Fatal(bhyveArgs(c, vm))
 	}
 	writeTest(t, filepath.Join(share, "guest-dir/nested-file"), "data")
-	if e = c.destroy(v.Name, false); e != nil {
-		t.Fatal(e)
+	if err = c.destroy(vm.Name, false); err != nil {
+		t.Fatal(err)
 	}
 	if exists(share) {
 		t.Fatal("share remains")
@@ -187,12 +197,12 @@ func TestNinePShareIsConfinedToVMState(t *testing.T) {
 func TestRejectsPassthroughOutsideAllowlist(t *testing.T) {
 	dir, _, c := testController(t)
 	seed(t, c, dir)
-	if _, e := c.create(protocol.Request{
+	if _, err := c.create(protocol.Request{
 		Name:        "case",
 		Template:    "base",
 		Kernel:      "debug",
 		Passthrough: []string{"0/1/0"},
-	}); e == nil {
+	}); err == nil {
 		t.Fatal("accepted passthrough")
 	}
 }
@@ -203,17 +213,17 @@ func TestNonDisposableDestroyNeedsConfirmation(t *testing.T) {
 	if c.destroy("keeper", false) == nil {
 		t.Fatal("destroyed without confirmation")
 	}
-	if e := c.destroy("keeper", true); e != nil {
-		t.Fatal(e)
+	if err := c.destroy("keeper", true); err != nil {
+		t.Fatal(err)
 	}
 }
 func TestBhyveKeepsGuestRTCInUTC(t *testing.T) {
 	dir, _, c := testController(t)
 	seed(t, c, dir)
 	for _, os := range []string{model.FreeBSD, model.Linux} {
-		v := createTest(t, c, "rtc-"+os, false, true)
-		v.GuestOSName = os
-		if args := bhyveArgs(c, v); !slices.Contains(args, "-u") {
+		vm := createTest(t, c, "rtc-"+os, false, true)
+		vm.GuestOSName = os
+		if args := bhyveArgs(c, vm); !slices.Contains(args, "-u") {
 			t.Fatal(os, args)
 		}
 	}
@@ -222,72 +232,72 @@ func TestBhyveDebugServerIsLoopbackOnly(t *testing.T) {
 	dir, _, c := testController(t)
 	seed(t, c, dir)
 	port := uint16(2345)
-	v, e := c.create(protocol.Request{
+	vm, err := c.create(protocol.Request{
 		Name:     "debugger",
 		Template: "base",
 		Kernel:   "debug",
 		GDBPort:  &port,
 	})
-	if e != nil {
-		t.Fatal(e)
+	if err != nil {
+		t.Fatal(err)
 	}
-	args := bhyveArgs(c, v)
+	args := bhyveArgs(c, vm)
 	if !slices.Contains(args, "127.0.0.1:2345") {
 		t.Fatal(args)
 	}
 	port = 22
-	if _, e = c.create(protocol.Request{
+	if _, err = c.create(protocol.Request{
 		Name:     "bad",
 		Template: "base",
 		Kernel:   "debug",
 		GDBPort:  &port,
-	}); e == nil {
+	}); err == nil {
 		t.Fatal("accepted privileged GDB port")
 	}
 }
 func TestMountedGuestGetsKernelNetworkAndDumpSettings(t *testing.T) {
 	dir, _, c := testController(t)
 	seed(t, c, dir)
-	v := createTest(t, c, "prepared", false, true)
-	symbols, e := c.namedKernel("debug")
-	if e != nil {
-		t.Fatal(e)
+	vm := createTest(t, c, "prepared", false, true)
+	symbols, err := c.namedKernel("debug")
+	if err != nil {
+		t.Fatal(err)
 	}
 	root := filepath.Join(dir, "guest")
 	for _, p := range []string{"etc", "boot", "etc/ssh", "root"} {
-		if e := os.MkdirAll(filepath.Join(root, p), 0700); e != nil {
-			t.Fatal(e)
+		if err := os.MkdirAll(filepath.Join(root, p), 0700); err != nil {
+			t.Fatal(err)
 		}
 	}
 	writeTest(t, filepath.Join(root, "etc/ssh/sshd_config"), "PermitRootLogin no\n")
-	if e := c.configureGuest(v, symbols, root); e != nil {
-		t.Fatal(e)
+	if err := c.configureGuest(vm, symbols, root); err != nil {
+		t.Fatal(err)
 	}
-	rc, e := os.ReadFile(filepath.Join(root, "etc/rc.conf"))
-	if e != nil || !strings.Contains(string(rc), `ifconfig_vtnet0="inet 192.0.2.10/24"`) || !strings.Contains(string(rc), `dumpdev="/dev/vtbd1"`) {
-		t.Fatalf("%s %v", rc, e)
+	rc, err := os.ReadFile(filepath.Join(root, "etc/rc.conf"))
+	if err != nil || !strings.Contains(string(rc), `ifconfig_vtnet0="inet 192.0.2.10/24"`) || !strings.Contains(string(rc), `dumpdev="/dev/vtbd1"`) {
+		t.Fatalf("%s %v", rc, err)
 	}
-	b, e := os.ReadFile(filepath.Join(root, "boot/kernel/kernel"))
-	if e != nil || string(b) != "kernel" {
-		t.Fatal(string(b), e)
+	data, err := os.ReadFile(filepath.Join(root, "boot/kernel/kernel"))
+	if err != nil || string(data) != "kernel" {
+		t.Fatal(string(data), err)
 	}
-	ssh, e := os.ReadFile(filepath.Join(root, "etc/ssh/sshd_config"))
-	if e != nil || !strings.HasPrefix(string(ssh), managedStart) {
-		t.Fatal(string(ssh), e)
+	ssh, err := os.ReadFile(filepath.Join(root, "etc/ssh/sshd_config"))
+	if err != nil || !strings.HasPrefix(string(ssh), managedStart) {
+		t.Fatal(string(ssh), err)
 	}
 	outside := filepath.Join(dir, "outside")
 	writeTest(t, outside, "original")
-	if e = os.Remove(filepath.Join(root, "etc/rc.conf")); e != nil {
-		t.Fatal(e)
+	if err = os.Remove(filepath.Join(root, "etc/rc.conf")); err != nil {
+		t.Fatal(err)
 	}
-	if e = os.Symlink(outside, filepath.Join(root, "etc/rc.conf")); e != nil {
-		t.Fatal(e)
+	if err = os.Symlink(outside, filepath.Join(root, "etc/rc.conf")); err != nil {
+		t.Fatal(err)
 	}
-	if c.configureGuest(v, symbols, root) == nil {
+	if c.configureGuest(vm, symbols, root) == nil {
 		t.Fatal("guest symlink escaped mount")
 	}
-	b, e = os.ReadFile(outside)
-	if e != nil || string(b) != "original" {
+	data, err = os.ReadFile(outside)
+	if err != nil || string(data) != "original" {
 		t.Fatal("outside changed")
 	}
 }
@@ -295,29 +305,29 @@ func TestSymbolImportSymlinks(t *testing.T) {
 	dir, _, c := testController(t)
 	seed(t, c, dir)
 	source := filepath.Join(dir, "symbols")
-	if e := os.Symlink("kernel", filepath.Join(source, "alias.ko")); e != nil {
-		t.Fatal(e)
+	if err := os.Symlink("kernel", filepath.Join(source, "alias.ko")); err != nil {
+		t.Fatal(err)
 	}
-	if _, e := c.registerKernel(protocol.Request{
+	if _, err := c.registerKernel(protocol.Request{
 		Name:   "unsafe",
 		Source: source,
 		Kind:   model.KernelKindBundle,
-	}); e == nil {
+	}); err == nil {
 		t.Fatal("accepted symbol symlink")
 	}
-	if e := os.Remove(filepath.Join(source, "alias.ko")); e != nil {
-		t.Fatal(e)
+	if err := os.Remove(filepath.Join(source, "alias.ko")); err != nil {
+		t.Fatal(err)
 	}
-	if e := os.Symlink(source, filepath.Join(source, "machine")); e != nil {
-		t.Fatal(e)
+	if err := os.Symlink(source, filepath.Join(source, "machine")); err != nil {
+		t.Fatal(err)
 	}
-	s, e := c.registerKernel(protocol.Request{
+	s, err := c.registerKernel(protocol.Request{
 		Name:   "compat",
 		Source: source,
 		Kind:   model.KernelKindBuild,
 	})
-	if e != nil || len(s.Files) != 2 {
-		t.Fatal(s, e)
+	if err != nil || len(s.Files) != 2 {
+		t.Fatal(s, err)
 	}
 }
 func TestManagedSettings(t *testing.T) {
@@ -363,8 +373,8 @@ func TestCoreVerification(t *testing.T) {
 	dir := t.TempDir()
 	writeTest(t, filepath.Join(dir, "vmcore.0"), "core")
 	writeTest(t, filepath.Join(dir, "info.0"), "info")
-	if e := verifyCore(dir); e != nil {
-		t.Fatal(e)
+	if err := verifyCore(dir); err != nil {
+		t.Fatal(err)
 	}
 	writeTest(t, filepath.Join(dir, "info.0"), "")
 	if verifyCore(dir) == nil {
@@ -377,36 +387,36 @@ func TestAnalysisModulesAndKgdbOrdering(t *testing.T) {
 	writeTest(t, source, "module")
 	writeTest(t, source+".debug", "debug")
 	run := filepath.Join(dir, "analysis-run")
-	m, e := c.snapshotModule(run, source, true)
-	if e != nil {
-		t.Fatal(e)
+	module, err := c.snapshotModule(run, source, true)
+	if err != nil {
+		t.Fatal(err)
 	}
-	b, e := os.ReadFile(m.Module)
-	if e != nil || string(b) != "module" {
-		t.Fatal(string(b), e)
+	data, err := os.ReadFile(module.Module)
+	if err != nil || string(data) != "module" {
+		t.Fatal(string(data), err)
 	}
-	h, e := hashFile(source)
-	if e != nil || h != m.ModuleSHA256 {
-		t.Fatal(m, e)
+	sum, err := hashFile(source)
+	if err != nil || sum != module.ModuleSHA256 {
+		t.Fatal(module, err)
 	}
-	commands, e := kgdbCommands([]model.AnalysisModule{m})
-	if e != nil || strings.Index(commands, "add-kld") > strings.Index(commands, "p panicstr") {
-		t.Fatal(commands, e)
+	commands, err := kgdbCommands([]model.AnalysisModule{module})
+	if err != nil || strings.Index(commands, "add-kld") > strings.Index(commands, "p panicstr") {
+		t.Fatal(commands, err)
 	}
-	m.Module = "/tmp/a b/driver.ko"
-	if _, e = kgdbCommands([]model.AnalysisModule{m}); e == nil {
+	module.Module = "/tmp/a b/driver.ko"
+	if _, err = kgdbCommands([]model.AnalysisModule{module}); err == nil {
 		t.Fatal("accepted whitespace")
 	}
-	if e = os.Remove(source + ".debug"); e != nil {
-		t.Fatal(e)
+	if err = os.Remove(source + ".debug"); err != nil {
+		t.Fatal(err)
 	}
-	if _, e = c.snapshotModule(run, source, true); e == nil {
+	if _, err = c.snapshotModule(run, source, true); err == nil {
 		t.Fatal("accepted missing debug")
 	}
 	outside := filepath.Join(t.TempDir(), "outside.ko")
 	writeTest(t, outside, "module")
 	writeTest(t, outside+".debug", "debug")
-	if _, e = c.snapshotModule(run, outside, true); e == nil {
+	if _, err = c.snapshotModule(run, outside, true); err == nil {
 		t.Fatal("accepted outside module")
 	}
 }
@@ -415,10 +425,10 @@ func TestImportConfinement(t *testing.T) {
 	outside := filepath.Join(t.TempDir(), "outside.raw")
 	writeTest(t, outside, "data")
 	link := filepath.Join(dir, "link.raw")
-	if e := os.Symlink(outside, link); e != nil {
-		t.Fatal(e)
+	if err := os.Symlink(outside, link); err != nil {
+		t.Fatal(err)
 	}
-	if _, _, _, e := c.openImport(link); e == nil {
+	if _, _, _, err := c.openImport(link); err == nil {
 		t.Fatal("symlink escaped import root")
 	}
 	for _, ds := range []string{"tank/vmlab-other/vms/x", "tank/vmlab/vms/../x", "tank/vmlab/vms/x@snap"} {
@@ -504,26 +514,26 @@ func (p *fakeProcesses) Signal(pid uint32) error {
 func TestRestartRecoveryAndPIDReuse(t *testing.T) {
 	dir, _, c := testController(t)
 	seed(t, c, dir)
-	v := createTest(t, c, "case", false, true)
+	vm := createTest(t, c, "case", false, true)
 	c.Config.DryRun = false
 	c.Clock = fakeClock{}
 	p := &fakeProcesses{owned: true, live: true}
 	c.Processes = p
-	writeTest(t, filepath.Join(c.runtime(v.Name), "hypervisor.pid"), "42\n")
-	v, e := c.status(v.Name)
-	if e != nil || v.Phase != model.Running || v.PID == nil || *v.PID != 42 {
-		t.Fatal(v, e)
+	writeTest(t, filepath.Join(c.runtime(vm.Name), "hypervisor.pid"), "42\n")
+	vm, err := c.status(vm.Name)
+	if err != nil || vm.Phase != model.Running || vm.PID == nil || *vm.PID != 42 {
+		t.Fatal(vm, err)
 	}
 	p.owned = false
-	v, e = c.status(v.Name)
-	if e != nil || v.Phase != model.Stopped || len(p.signaled) != 0 {
-		t.Fatal(v, e)
+	vm, err = c.status(vm.Name)
+	if err != nil || vm.Phase != model.Stopped || len(p.signaled) != 0 {
+		t.Fatal(vm, err)
 	}
 	p.owned = true
 	p.live = true
-	v, e = c.stop(v.Name, false)
-	if e != nil || v.Phase != model.Stopped || !slices.Equal(p.signaled, []uint32{42}) {
-		t.Fatal(v, e, p.signaled)
+	vm, err = c.stop(vm.Name, false)
+	if err != nil || vm.Phase != model.Stopped || !slices.Equal(p.signaled, []uint32{42}) {
+		t.Fatal(vm, err, p.signaled)
 	}
 }
 
@@ -540,11 +550,11 @@ func (r *failingRunner) Run(_ context.Context, p string, args []string, input []
 		return runner.Output{}, fmt.Errorf("injected failure")
 	}
 	if p == savecore && args[0] == "-k" && r.extract {
-		if e := os.WriteFile(filepath.Join(args[1], "vmcore.0"), []byte("core"), 0600); e != nil {
-			return runner.Output{}, e
+		if err := os.WriteFile(filepath.Join(args[1], "vmcore.0"), []byte("core"), 0600); err != nil {
+			return runner.Output{}, err
 		}
-		if e := os.WriteFile(filepath.Join(args[1], "info.0"), []byte("info"), 0600); e != nil {
-			return runner.Output{}, e
+		if err := os.WriteFile(filepath.Join(args[1], "info.0"), []byte("info"), 0600); err != nil {
+			return runner.Output{}, err
 		}
 	}
 	return runner.Output{Stdout: []byte("report")}, nil
@@ -561,16 +571,16 @@ func TestCollectionFailuresPreserveEvidence(t *testing.T) {
 			c.Clock = fakeClock{}
 			r := &failingRunner{fail: scenario.fail, extract: scenario.extract}
 			c.Runner = r
-			out, e := c.collect("case")
-			if (e == nil) != scenario.success {
-				t.Fatal(out, e)
+			out, err := c.collect("case")
+			if (err == nil) != scenario.success {
+				t.Fatal(out, err)
 			}
-			v, e := c.load("case")
-			if e != nil {
-				t.Fatal(e)
+			vm, err := c.load("case")
+			if err != nil {
+				t.Fatal(err)
 			}
-			if (v.Phase == model.Collected) != scenario.success {
-				t.Fatal(v.Phase)
+			if (vm.Phase == model.Collected) != scenario.success {
+				t.Fatal(vm.Phase)
 			}
 			clear := false
 			for _, record := range r.records {
@@ -587,8 +597,8 @@ func TestCollectionFailuresPreserveEvidence(t *testing.T) {
 				}
 			}
 			if scenario.success {
-				if report, e := c.analyze("case", nil); e != nil || !exists(report) {
-					t.Fatal(report, e)
+				if report, err := c.analyze("case", nil); err != nil || !exists(report) {
+					t.Fatal(report, err)
 				}
 				found := false
 				for _, cmd := range r.records {
@@ -611,11 +621,11 @@ func TestCreateRollback(t *testing.T) {
 	seed(t, c, dir)
 	r := &failingRunner{fail: "clone"}
 	c.Runner = r
-	if _, e := c.create(protocol.Request{
+	if _, err := c.create(protocol.Request{
 		Name:     "failed",
 		Template: "base",
 		Kernel:   "debug",
-	}); e == nil {
+	}); err == nil {
 		t.Fatal("failure ignored")
 	}
 	if exists(c.path("vms", "failed")) {
@@ -659,14 +669,14 @@ func TestHostInitIsScopedAndRequiresConfirmation(t *testing.T) {
 	}
 	r.fail = ""
 	before := len(r.records)
-	if e := c.initHost(true); e != nil {
-		t.Fatal(e)
+	if err := c.initHost(true); err != nil {
+		t.Fatal(err)
 	}
 	if len(r.records) != before+1 {
 		t.Fatal("existing root recreated")
 	}
 	c.Config.ZFSRoot = "tank"
-	if e := c.initHost(true); e == nil {
+	if err := c.initHost(true); err == nil {
 		t.Fatal("pool-only namespace accepted")
 	}
 }
@@ -682,9 +692,9 @@ func TestDestroyReleasesKernelVMBeforeDisksAndRetainsStateOnFailure(t *testing.T
 				r.fail = "--destroy"
 			}
 			c.Runner = r
-			e := c.destroy("reset-case", false)
-			if (e != nil) != fail {
-				t.Fatal(e)
+			err := c.destroy("reset-case", false)
+			if (err != nil) != fail {
+				t.Fatal(err)
 			}
 			if r.records[0].Program != bhyvectl || !slices.Equal(r.records[0].Args, []string{"--vm=reset-case", "--destroy"}) {
 				t.Fatal(r.records)
@@ -713,45 +723,45 @@ func (f functionRunner) Run(ctx context.Context, p string, args []string, input 
 func TestGuestPreparationKeepsConsoleParentAccessibleToLabGroup(t *testing.T) {
 	dir, _, c := testController(t)
 	seed(t, c, dir)
-	v := createTest(t, c, "prepared-access", false, true)
+	vm := createTest(t, c, "prepared-access", false, true)
 	c.Config.DryRun = false
 	c.Runner = functionRunner(func(_ context.Context, p string, _ []string, _ []byte) (runner.Output, error) {
 		if p == "/sbin/gpart" {
-			return runner.Output{Stdout: []byte("40 100 " + strings.TrimPrefix(v.Disk, "/dev/") + "p2 freebsd-ufs\n")}, nil
+			return runner.Output{Stdout: []byte("40 100 " + strings.TrimPrefix(vm.Disk, "/dev/") + "p2 freebsd-ufs\n")}, nil
 		}
 		return runner.Output{}, nil
 	})
 	// The fake mount contains no guest root, so preparation fails after creating
 	// the directories. Their permissions must still preserve console traversal.
-	if _, e := c.start(v.Name); e == nil {
+	if _, err := c.start(vm.Name); err == nil {
 		t.Fatal("empty mounted root accepted")
 	}
-	info, e := os.Stat(c.runtime(v.Name))
-	if e != nil {
-		t.Fatal(e)
+	info, err := os.Stat(c.runtime(vm.Name))
+	if err != nil {
+		t.Fatal(err)
 	}
 	if info.Mode().Perm() != 0750 {
 		t.Fatal("console parent is not accessible to the lab group", info.Mode())
 	}
-	info, e = os.Stat(filepath.Join(c.runtime(v.Name), "mount"))
-	if e != nil || info.Mode().Perm() != 0700 {
-		t.Fatal("mount directory is not private", e)
+	info, err = os.Stat(filepath.Join(c.runtime(vm.Name), "mount"))
+	if err != nil || info.Mode().Perm() != 0700 {
+		t.Fatal("mount directory is not private", err)
 	}
 }
 func TestLoadRejectsTamperedPassthrough(t *testing.T) {
 	dir, _, c := testController(t)
 	seed(t, c, dir)
-	v := createTest(t, c, "tampered", false, true)
-	v.Passthrough = []string{"0/1/0"}
-	if e := c.save(v); e != nil {
-		t.Fatal(e)
+	vm := createTest(t, c, "tampered", false, true)
+	vm.Passthrough = []string{"0/1/0"}
+	if err := c.save(vm); err != nil {
+		t.Fatal(err)
 	}
-	if _, e := c.start(v.Name); e == nil || !strings.Contains(e.Error(), "not allowlisted") {
-		t.Fatal("started VM with tampered passthrough", e)
+	if _, err := c.start(vm.Name); err == nil || !strings.Contains(err.Error(), "not allowlisted") {
+		t.Fatal("started VM with tampered passthrough", err)
 	}
-	info, e := os.Stat(c.path("vms", v.Name))
-	if e != nil || info.Mode().Perm() != 0640 {
-		t.Fatal("VM state is writable by the lab group", info.Mode(), e)
+	info, err := os.Stat(c.path("vms", vm.Name))
+	if err != nil || info.Mode().Perm() != 0640 {
+		t.Fatal("VM state is writable by the lab group", info.Mode(), err)
 	}
 }
 func plantSymlink(t *testing.T) (dir, target, link string) {
@@ -760,73 +770,73 @@ func plantSymlink(t *testing.T) (dir, target, link string) {
 	target = filepath.Join(dir, "target")
 	writeTest(t, target, "original")
 	link = filepath.Join(dir, "link")
-	if e := os.Symlink(target, link); e != nil {
-		t.Fatal(e)
+	if err := os.Symlink(target, link); err != nil {
+		t.Fatal(err)
 	}
 	return dir, target, link
 }
 func TestCopyRefusesPlantedSymlinks(t *testing.T) {
 	dir, target, link := plantSymlink(t)
 	writeTest(t, filepath.Join(dir, "source"), "copied")
-	if e := copyFile(filepath.Join(dir, "source"), link); e == nil {
+	if err := copyFile(filepath.Join(dir, "source"), link); err == nil {
 		t.Fatal("copied through destination symlink")
 	}
 	if b, _ := os.ReadFile(target); string(b) != "original" {
 		t.Fatal("copy followed symlink:", string(b))
 	}
-	if e := copyFile(link, filepath.Join(dir, "out")); e == nil {
+	if err := copyFile(link, filepath.Join(dir, "out")); err == nil {
 		t.Fatal("copied from source symlink")
 	}
 }
 func TestReportReplacesPlantedSymlink(t *testing.T) {
 	_, target, link := plantSymlink(t)
-	if e := replaceFile(link, []byte("report")); e != nil {
-		t.Fatal(e)
+	if err := replaceFile(link, []byte("report")); err != nil {
+		t.Fatal(err)
 	}
 	if b, _ := os.ReadFile(target); string(b) != "original" {
 		t.Fatal("report followed symlink:", string(b))
 	}
-	if info, e := os.Lstat(link); e != nil || !info.Mode().IsRegular() {
-		t.Fatal("report did not replace symlink", e)
+	if info, err := os.Lstat(link); err != nil || !info.Mode().IsRegular() {
+		t.Fatal("report did not replace symlink", err)
 	}
 }
 func TestAnalyzeRejectsEscapingSymbolName(t *testing.T) {
 	dir, _, c := testController(t)
 	seed(t, c, dir)
-	v := createTest(t, c, "forged", false, true)
-	run := filepath.Join(c.Config.ArtifactRoot, v.Name+"-99999")
-	if e := store.Write(filepath.Join(run, "collection.json"), collectionRecord{
+	vm := createTest(t, c, "forged", false, true)
+	run := filepath.Join(c.Config.ArtifactRoot, vm.Name+"-99999")
+	if err := store.Write(filepath.Join(run, "collection.json"), collectionRecord{
 		Record:     model.NewRecord(),
 		SavecoreOK: true,
 		Verified:   true,
 		ClearOK:    true,
-	}); e != nil {
-		t.Fatal(e)
+	}); err != nil {
+		t.Fatal(err)
 	}
 	forged := model.Kernel{
 		Record: model.NewRecord(),
 		Name:   "forged",
 		Files:  []model.KernelFile{{Path: "../../../elsewhere/kernel.debug", SHA256: strings.Repeat("a", 64)}},
 	}
-	if e := store.Write(filepath.Join(run, "kernel.json"), forged); e != nil {
-		t.Fatal(e)
+	if err := store.Write(filepath.Join(run, "kernel.json"), forged); err != nil {
+		t.Fatal(err)
 	}
-	if _, e := c.analyze(v.Name, nil); e == nil || !strings.Contains(e.Error(), "unsafe kernel file") {
-		t.Fatal("accepted an escaping kernel path", e)
+	if _, err := c.analyze(vm.Name, nil); err == nil || !strings.Contains(err.Error(), "unsafe kernel file") {
+		t.Fatal("accepted an escaping kernel path", err)
 	}
 }
 func TestLatestRunIgnoresOtherVMsAndOrdersNumerically(t *testing.T) {
 	root := t.TempDir()
 	for _, d := range []string{"foo-999", "foo-1000", "foo-bar-2000", "foo-0999x", "foo-01001"} {
-		if e := os.Mkdir(filepath.Join(root, d), 0700); e != nil {
-			t.Fatal(e)
+		if err := os.Mkdir(filepath.Join(root, d), 0700); err != nil {
+			t.Fatal(err)
 		}
 	}
-	got, e := latestRun(root, "foo")
-	if e != nil || filepath.Base(got) != "foo-1000" {
-		t.Fatal(got, e)
+	got, err := latestRun(root, "foo")
+	if err != nil || filepath.Base(got) != "foo-1000" {
+		t.Fatal(got, err)
 	}
-	if _, e = latestRun(root, "fo"); e == nil {
+	if _, err = latestRun(root, "fo"); err == nil {
 		t.Fatal("matched another VM's runs")
 	}
 }
@@ -836,22 +846,22 @@ func TestImportSwappedForSymlinkCannotEscapeRoot(t *testing.T) {
 	writeTest(t, outside, "secret")
 	staged := filepath.Join(dir, "stage", "image.raw")
 	writeTest(t, staged, "image")
-	root, rel, _, e := c.openImport(staged)
-	if e != nil {
-		t.Fatal(e)
+	root, rel, _, err := c.openImport(staged)
+	if err != nil {
+		t.Fatal(err)
 	}
 	defer func() { _ = root.Close() }()
 	// Swap a path component after the check, as a racing lab user could.
-	if e = os.Rename(filepath.Join(dir, "stage"), filepath.Join(dir, "stage.old")); e != nil {
-		t.Fatal(e)
+	if err = os.Rename(filepath.Join(dir, "stage"), filepath.Join(dir, "stage.old")); err != nil {
+		t.Fatal(err)
 	}
-	if e = os.Symlink(filepath.Dir(outside), filepath.Join(dir, "stage")); e != nil {
-		t.Fatal(e)
+	if err = os.Symlink(filepath.Dir(outside), filepath.Join(dir, "stage")); err != nil {
+		t.Fatal(err)
 	}
-	if e = os.Rename(outside, filepath.Join(filepath.Dir(outside), "image.raw")); e != nil {
-		t.Fatal(e)
+	if err = os.Rename(outside, filepath.Join(filepath.Dir(outside), "image.raw")); err != nil {
+		t.Fatal(err)
 	}
-	if f, e := root.Open(rel); e == nil {
+	if f, err := root.Open(rel); err == nil {
 		_ = f.Close()
 		t.Fatal("opened a file outside the import root")
 	}
@@ -861,13 +871,13 @@ func TestWriteVolumeCopiesWholeImage(t *testing.T) {
 	image := strings.Repeat("0123456789abcdef", 100000)
 	device := filepath.Join(dir, "zvol")
 	writeTest(t, device, "")
-	if e := writeVolume(device, strings.NewReader(image)); e != nil {
-		t.Fatal(e)
+	if err := writeVolume(device, strings.NewReader(image)); err != nil {
+		t.Fatal(err)
 	}
 	if b, _ := os.ReadFile(device); string(b) != image {
 		t.Fatal("volume content differs", len(b))
 	}
-	if e := writeVolume(filepath.Join(dir, "missing"), strings.NewReader(image)); e == nil {
+	if err := writeVolume(filepath.Join(dir, "missing"), strings.NewReader(image)); err == nil {
 		t.Fatal("created a missing device node")
 	}
 }
@@ -902,7 +912,7 @@ func TestFailedStartReleasesConsoleAndTap(t *testing.T) {
 		t.Run(scenario.name, func(t *testing.T) {
 			dir, _, c := testController(t)
 			seed(t, c, dir)
-			v := createTest(t, c, "failing", false, true)
+			vm := createTest(t, c, "failing", false, true)
 			c.Config.DryRun = false
 			c.Clock = fakeClock{}
 			p := &programProcesses{owned: map[string]bool{c.helper(consoleProgram): scenario.consoleReady}, live: true}
@@ -913,28 +923,28 @@ func TestFailedStartReleasesConsoleAndTap(t *testing.T) {
 				records = append(records, joined)
 				switch {
 				case program == "/sbin/gpart":
-					return runner.Output{Stdout: []byte("40 100 " + strings.TrimPrefix(v.Disk, "/dev/") + "p2 freebsd-ufs\n")}, nil
+					return runner.Output{Stdout: []byte("40 100 " + strings.TrimPrefix(vm.Disk, "/dev/") + "p2 freebsd-ufs\n")}, nil
 				case program == "/sbin/mount":
-					if e := makeGuestRoot(args[len(args)-1]); e != nil {
-						return runner.Output{}, e
+					if err := makeGuestRoot(args[len(args)-1]); err != nil {
+						return runner.Output{}, err
 					}
-				case joined == ifconfig+" "+v.Tap:
-					return runner.Output{}, fmt.Errorf("interface %s does not exist", v.Tap)
+				case joined == ifconfig+" "+vm.Tap:
+					return runner.Output{}, fmt.Errorf("interface %s does not exist", vm.Tap)
 				case program == c.helper(consoleProgram):
-					writeTest(t, filepath.Join(c.runtime(v.Name), "console.pid"), "50\n")
-					writeTest(t, filepath.Join(c.runtime(v.Name), "console.sock"), "")
+					writeTest(t, filepath.Join(c.runtime(vm.Name), "console.pid"), "50\n")
+					writeTest(t, filepath.Join(c.runtime(vm.Name), "console.sock"), "")
 				case program == c.helper(supervisorProgram) && scenario.bhyveMayRun:
-					writeTest(t, filepath.Join(c.runtime(v.Name), "hypervisor.pid"), "60\n")
+					writeTest(t, filepath.Join(c.runtime(vm.Name), "hypervisor.pid"), "60\n")
 				}
 				return runner.Output{}, nil
 			})
-			if _, e := c.start(v.Name); e == nil {
+			if _, err := c.start(vm.Name); err == nil {
 				t.Fatal("start succeeded")
 			}
 			if got := len(p.signaled) > 0; got != scenario.wantSignal {
 				t.Fatal("console signaled:", p.signaled)
 			}
-			if got := slices.Contains(records, ifconfig+" "+v.Tap+" destroy"); got != scenario.wantTapDelete {
+			if got := slices.Contains(records, ifconfig+" "+vm.Tap+" destroy"); got != scenario.wantTapDelete {
 				t.Fatal("tap destroyed:", got, records)
 			}
 		})
@@ -954,15 +964,15 @@ func TestCreateRejectsDeviceAndPortClashes(t *testing.T) {
 			GDBPort:     gdb,
 		}
 	}
-	if _, e := c.create(request("first", []string{"0/1/0"}, &port)); e != nil {
-		t.Fatal(e)
+	if _, err := c.create(request("first", []string{"0/1/0"}, &port)); err != nil {
+		t.Fatal(err)
 	}
 	for _, r := range []protocol.Request{
 		request("twice", []string{"0/2/0", "0/2/0"}, nil),
 		request("device", []string{"0/1/0"}, nil),
 		request("port", nil, &port),
 	} {
-		if _, e := c.create(r); e == nil {
+		if _, err := c.create(r); err == nil {
 			t.Fatal("accepted clash for", r.Name)
 		}
 		if exists(c.path("vms", r.Name)) {
@@ -970,8 +980,8 @@ func TestCreateRejectsDeviceAndPortClashes(t *testing.T) {
 		}
 	}
 	other := uint16(2346)
-	if _, e := c.create(request("second", []string{"0/2/0"}, &other)); e != nil {
-		t.Fatal(e)
+	if _, err := c.create(request("second", []string{"0/2/0"}, &other)); err != nil {
+		t.Fatal(err)
 	}
 }
 func TestCreateKeepsLeftoverDataset(t *testing.T) {
@@ -990,17 +1000,17 @@ func TestCreateKeepsLeftoverDataset(t *testing.T) {
 				r.fail = "create -V 1048576 " + ds
 			}
 			c.Runner = r
-			var e error
+			var err error
 			if operation == "vm" {
-				_, e = c.create(protocol.Request{
+				_, err = c.create(protocol.Request{
 					Name:     "orphan",
 					Template: "base",
 					Kernel:   "debug",
 				})
 			} else {
-				_, e = c.importTemplate(protocol.Request{Name: "orphan", Source: filepath.Join(dir, "base.raw")})
+				_, err = c.importTemplate(protocol.Request{Name: "orphan", Source: filepath.Join(dir, "base.raw")})
 			}
-			if e == nil {
+			if err == nil {
 				t.Fatal("reused an existing dataset")
 			}
 			for _, record := range r.records {
@@ -1065,21 +1075,21 @@ func TestCreateSkipsHostTaps(t *testing.T) {
 	seed(t, c, dir)
 	c.Config.DryRun = false
 	c.Runner = &hostNetwork{interfaces: []string{"igc0", "bridge99", "tap0", "tap2"}}
-	first, e := c.create(protocol.Request{
+	first, err := c.create(protocol.Request{
 		Name:     "first",
 		Template: "base",
 		Kernel:   "debug",
 	})
-	if e != nil || first.Tap != "tap1" || first.Address != "192.0.2.11" {
-		t.Fatal(first.Tap, first.Address, e)
+	if err != nil || first.Tap != "tap1" || first.Address != "192.0.2.11" {
+		t.Fatal(first.Tap, first.Address, err)
 	}
-	second, e := c.create(protocol.Request{
+	second, err := c.create(protocol.Request{
 		Name:     "second",
 		Template: "base",
 		Kernel:   "debug",
 	})
-	if e != nil || second.Tap != "tap3" {
-		t.Fatal(second.Tap, e)
+	if err != nil || second.Tap != "tap3" {
+		t.Fatal(second.Tap, err)
 	}
 }
 func TestTapOwnershipAtStartAndDestroy(t *testing.T) {
@@ -1101,21 +1111,21 @@ func TestTapOwnershipAtStartAndDestroy(t *testing.T) {
 		t.Run(scenario.name, func(t *testing.T) {
 			dir, _, c := testController(t)
 			seed(t, c, dir)
-			v := createTest(t, c, "case", false, true)
+			vm := createTest(t, c, "case", false, true)
 			c.Config.DryRun = false
-			h := &hostNetwork{interfaces: []string{"bridge99"}, descriptions: map[string]string{v.Tap: scenario.description}}
+			h := &hostNetwork{interfaces: []string{"bridge99"}, descriptions: map[string]string{vm.Tap: scenario.description}}
 			if scenario.exists {
-				h.interfaces = append(h.interfaces, v.Tap)
+				h.interfaces = append(h.interfaces, vm.Tap)
 			}
 			if scenario.member {
-				h.members = []string{v.Tap}
+				h.members = []string{vm.Tap}
 			}
 			c.Runner = h
-			_, e := c.platform.network(v)
-			if (e == nil) != scenario.owned {
-				t.Fatal("network:", e)
+			_, err := c.platform.network(vm)
+			if (err == nil) != scenario.owned {
+				t.Fatal("network:", err)
 			}
-			labelled := slices.Contains(h.calls, v.Tap+" description vmlab:case")
+			labelled := slices.Contains(h.calls, vm.Tap+" description vmlab:case")
 			if labelled != scenario.owned {
 				t.Fatal("labelled:", labelled, h.calls)
 			}
@@ -1123,13 +1133,13 @@ func TestTapOwnershipAtStartAndDestroy(t *testing.T) {
 				return
 			}
 			h.calls = nil
-			if e = c.destroy(v.Name, false); e != nil {
-				t.Fatal(e)
+			if err = c.destroy(vm.Name, false); err != nil {
+				t.Fatal(err)
 			}
-			if destroyed := slices.Contains(h.calls, v.Tap+" destroy"); destroyed != scenario.owned {
+			if destroyed := slices.Contains(h.calls, vm.Tap+" destroy"); destroyed != scenario.owned {
 				t.Fatal("destroyed:", destroyed, h.calls)
 			}
-			if exists(c.path("vms", v.Name)) {
+			if exists(c.path("vms", vm.Name)) {
 				t.Fatal("VM state kept")
 			}
 		})
@@ -1142,7 +1152,7 @@ func TestProcstatIdentityAfterUpgrade(t *testing.T) {
 	args := "  PID COMM             ARGS\n 9032 vmlab-console    " + program + " --socket /run/vm/console.sock\n"
 	root := "  PID COMM EUID RUID SVUID EGID RGID SVGID UMASK FLAGS GROUPS\n 9032 vmlab-console 0 0 0 0 0 0 022 - 0\n"
 	user := strings.Replace(root, " 0 0 0 0 0 0 ", " 1001 1001 1001 1001 1001 1001 ", 1)
-	for _, c := range []struct {
+	for _, tc := range []struct {
 		name, binary, args, creds string
 		owned                     bool
 	}{
@@ -1154,18 +1164,18 @@ func TestProcstatIdentityAfterUpgrade(t *testing.T) {
 		{"other path", header + " 9032 vmlab-console 1501000 /tmp/vmlab-console\n", args, root, false},
 		{"other identity", header, strings.Replace(args, "/run/vm/", "/run/other/", 1), root, false},
 	} {
-		t.Run(c.name, func(t *testing.T) {
+		t.Run(tc.name, func(t *testing.T) {
 			r := functionRunner(func(_ context.Context, _ string, a []string, _ []byte) (runner.Output, error) {
 				switch a[0] {
 				case "-b":
-					return runner.Output{Stdout: []byte(c.binary)}, nil
+					return runner.Output{Stdout: []byte(tc.binary)}, nil
 				case "-s":
-					return runner.Output{Stdout: []byte(c.creds)}, nil
+					return runner.Output{Stdout: []byte(tc.creds)}, nil
 				}
-				return runner.Output{Stdout: []byte(c.args)}, nil
+				return runner.Output{Stdout: []byte(tc.args)}, nil
 			})
 			p := procstatProcesses{r: r, uid: 0}
-			if got := p.Owned(context.Background(), uint32(os.Getpid()), program, "/run/vm/console.sock"); got != c.owned {
+			if got := p.Owned(context.Background(), uint32(os.Getpid()), program, "/run/vm/console.sock"); got != tc.owned {
 				t.Fatal(got)
 			}
 		})
@@ -1184,9 +1194,9 @@ func TestListReportsLivePhaseOfEveryVM(t *testing.T) {
 	c.Config.DryRun = false
 	c.Processes = &fakeProcesses{owned: true, live: true}
 	writeTest(t, filepath.Join(c.runtime(running.Name), "hypervisor.pid"), "42\n")
-	vms, e := c.list()
-	if e != nil || len(vms) != 2 {
-		t.Fatal(vms, e)
+	vms, err := c.list()
+	if err != nil || len(vms) != 2 {
+		t.Fatal(vms, err)
 	}
 	if vms[0].Name != "case-one" || vms[0].Phase != model.Created || vms[0].PID != nil {
 		t.Fatalf("%+v", vms[0])
@@ -1199,11 +1209,11 @@ func TestListReportsLivePhaseOfEveryVM(t *testing.T) {
 // kernelBlob is where the store keeps a file of a named kernel.
 func kernelBlob(t *testing.T, c *Controller, kernel, path string) string {
 	t.Helper()
-	k, e := c.namedKernel(kernel)
-	if e != nil {
-		t.Fatal(e)
+	kern, err := c.namedKernel(kernel)
+	if err != nil {
+		t.Fatal(err)
 	}
-	for _, f := range k.Files {
+	for _, f := range kern.Files {
 		if f.Path == path {
 			return c.blob(f.SHA256)
 		}
@@ -1214,7 +1224,7 @@ func kernelBlob(t *testing.T, c *Controller, kernel, path string) string {
 
 func TestMissingRecordsAreNamed(t *testing.T) {
 	_, _, c := testController(t)
-	for _, r := range []struct {
+	for _, tc := range []struct {
 		request protocol.Request
 		want    string
 	}{
@@ -1233,9 +1243,9 @@ func TestMissingRecordsAreNamed(t *testing.T) {
 			Kernel:    "k",
 		}, "no template named nope"},
 	} {
-		r.request.Version = protocol.Version
-		if got := c.Handle(context.Background(), r.request); got.OK || got.Message != r.want {
-			t.Errorf("%s: %q, want %q", r.request.Operation, got.Message, r.want)
+		tc.request.Version = protocol.Version
+		if got := c.Handle(context.Background(), tc.request); got.OK || got.Message != tc.want {
+			t.Errorf("%s: %q, want %q", tc.request.Operation, got.Message, tc.want)
 		}
 	}
 }

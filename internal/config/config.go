@@ -191,9 +191,9 @@ const DefaultProxyProbe = "http://deb.debian.org/debian/"
 // Gateway is the host's address on the lab bridge: the first address of
 // lab_cidr.
 func (c Config) Gateway() (netip.Addr, error) {
-	p, e := CIDR(c.LabCIDR)
-	if e != nil {
-		return netip.Addr{}, e
+	p, err := CIDR(c.LabCIDR)
+	if err != nil {
+		return netip.Addr{}, err
 	}
 	return p.Addr().Next(), nil
 }
@@ -202,7 +202,7 @@ func (c Config) Gateway() (netip.Addr, error) {
 // guest_proxy.
 func (c Config) NoProxy() string {
 	list := "localhost,127.0.0.1,::1"
-	if p, e := CIDR(c.LabCIDR); e == nil {
+	if p, err := CIDR(c.LabCIDR); err == nil {
 		list += "," + p.String()
 	}
 	return list
@@ -217,13 +217,13 @@ func (c Config) validateGuestProxy() error {
 		}
 		return nil
 	}
-	gateway, e := c.Gateway()
-	if e != nil {
-		return e
+	gateway, err := c.Gateway()
+	if err != nil {
+		return err
 	}
-	u, e := url.Parse(c.GuestProxy)
+	u, err := url.Parse(c.GuestProxy)
 	want := fmt.Sprintf("guest_proxy must be http://%s:PORT, the bridge address", gateway)
-	if e != nil || u.Scheme != "http" || u.User != nil || (u.Path != "" && u.Path != "/") || u.RawQuery != "" || u.Fragment != "" {
+	if err != nil || u.Scheme != "http" || u.User != nil || (u.Path != "" && u.Path != "/") || u.RawQuery != "" || u.Fragment != "" {
 		return errors.New(want)
 	}
 	host, port := u.Hostname(), u.Port()
@@ -232,8 +232,8 @@ func (c Config) validateGuestProxy() error {
 		return errors.New(want)
 	}
 	if c.GuestProxyProbe != "" {
-		p, e := url.Parse(c.GuestProxyProbe)
-		if e != nil || p.Scheme != "http" || p.Host == "" || p.User != nil {
+		p, err := url.Parse(c.GuestProxyProbe)
+		if err != nil || p.Scheme != "http" || p.Host == "" || p.User != nil {
 			return fmt.Errorf("guest_proxy_probe must be an http:// URL")
 		}
 	}
@@ -271,14 +271,14 @@ func Default() Config {
 	}
 }
 func Load(path string) (Config, error) {
-	b, e := os.ReadFile(path)
-	if e != nil {
-		return Config{}, e
+	b, err := os.ReadFile(path)
+	if err != nil {
+		return Config{}, err
 	}
 	c := Default()
-	e = toml.NewDecoder(bytes.NewReader(b)).DisallowUnknownFields().Decode(&c)
-	if e != nil {
-		return c, removedSettingError(b, e)
+	err = toml.NewDecoder(bytes.NewReader(b)).DisallowUnknownFields().Decode(&c)
+	if err != nil {
+		return c, removedSettingError(b, err)
 	}
 	c.Normalize()
 	return c, c.Validate()
@@ -307,10 +307,10 @@ func removedSettingError(b []byte, cause error) error {
 // UnknownSettings names the settings and lines behind a strict decoding
 // error, which go-toml otherwise reports without them. Other errors are
 // returned unchanged.
-func UnknownSettings(e error) error {
+func UnknownSettings(err error) error {
 	var strict *toml.StrictMissingError
-	if !errors.As(e, &strict) {
-		return e
+	if !errors.As(err, &strict) {
+		return err
 	}
 	unknown := []string{}
 	for _, d := range strict.Errors {
@@ -395,13 +395,13 @@ func Name(s string) error {
 	return nil
 }
 
-// SuggestName returns a valid name close to s, or "" when nothing of s is
+// SuggestName returns a valid name close to name, or "" when nothing of it is
 // usable: letters are lowercased, every other run of invalid characters
 // becomes one '-', and the result is trimmed to the length limit.
-func SuggestName(s string) string {
+func SuggestName(name string) string {
 	var b strings.Builder
 	dash := false
-	for _, r := range strings.ToLower(s) {
+	for _, r := range strings.ToLower(name) {
 		if r >= 'a' && r <= 'z' || r >= '0' && r <= '9' {
 			b.WriteRune(r)
 			dash = false
@@ -461,16 +461,16 @@ func Size(s string) error {
 
 // SizeBytes is the number of bytes in a size such as "4G".
 func SizeBytes(s string) (uint64, error) {
-	if e := Size(s); e != nil {
-		return 0, e
+	if err := Size(s); err != nil {
+		return 0, err
 	}
 	shift := map[byte]uint{'k': 10, 'm': 20, 'g': 30, 't': 40}[s[len(s)-1]|0x20]
 	digits := s
 	if shift > 0 {
 		digits = s[:len(s)-1]
 	}
-	n, e := strconv.ParseUint(digits, 10, 64)
-	if e != nil || n > (1<<63)>>shift {
+	n, err := strconv.ParseUint(digits, 10, 64)
+	if err != nil || n > (1<<63)>>shift {
 		return 0, fmt.Errorf("invalid size %q", s)
 	}
 	return n << shift, nil
@@ -488,8 +488,8 @@ func MemoryBytes(s string) (uint64, error) {
 }
 
 func CIDR(s string) (netip.Prefix, error) {
-	p, e := netip.ParsePrefix(s)
-	if e != nil || !p.Addr().Is4() || p.Bits() > 30 {
+	p, err := netip.ParsePrefix(s)
+	if err != nil || !p.Addr().Is4() || p.Bits() > 30 {
 		return netip.Prefix{}, fmt.Errorf("lab_cidr must be IPv4 with prefix 30 or shorter")
 	}
 	return p.Masked(), nil
@@ -518,11 +518,11 @@ func (c Config) Validate() error {
 	if c.GenerationsRetain < 1 || c.GenerationsRetain > 1000 {
 		return fmt.Errorf("generations_retain must be 1 to 1000")
 	}
-	if _, e := SizeBytes(c.BuildMaxBytes); e != nil {
-		return fmt.Errorf("build_max_bytes: %w", e)
+	if _, err := SizeBytes(c.BuildMaxBytes); err != nil {
+		return fmt.Errorf("build_max_bytes: %w", err)
 	}
-	if e := c.validateEmulation(); e != nil {
-		return e
+	if err := c.validateEmulation(); err != nil {
+		return err
 	}
 	if !slices.Contains(SwtpmPrograms, c.Swtpm) {
 		return fmt.Errorf("swtpm must be one of %s", strings.Join(SwtpmPrograms, ", "))
@@ -536,8 +536,8 @@ func (c Config) Validate() error {
 	}
 	switch c.StorageBackend {
 	case "", StorageZFS:
-		if e := Dataset(c.ZFSRoot); e != nil {
-			return e
+		if err := Dataset(c.ZFSRoot); err != nil {
+			return err
 		}
 	case StorageFile:
 		if !filepath.IsAbs(c.StorageRoot) || filepath.Clean(c.StorageRoot) != c.StorageRoot || c.StorageRoot == "/" || strings.ContainsAny(c.StorageRoot, ", \t\x00\r\n") {
@@ -561,18 +561,18 @@ func (c Config) Validate() error {
 	if c.DefaultCPUs == 0 {
 		return fmt.Errorf("default_cpus must be positive")
 	}
-	if _, e := CIDR(c.LabCIDR); e != nil {
-		return e
+	if _, err := CIDR(c.LabCIDR); err != nil {
+		return err
 	}
-	if e := Interface(c.Bridge); e != nil {
-		return e
+	if err := Interface(c.Bridge); err != nil {
+		return err
 	}
-	if e := c.validateGuestProxy(); e != nil {
-		return e
+	if err := c.validateGuestProxy(); err != nil {
+		return err
 	}
 	for _, s := range c.AllowedPassthrough {
-		if e := PassthroughSelector(c.Hypervisor, s); e != nil {
-			return e
+		if err := PassthroughSelector(c.Hypervisor, s); err != nil {
+			return err
 		}
 	}
 	if !groupRE.MatchString(c.SocketGroup) {
@@ -586,8 +586,8 @@ func (c Config) Validate() error {
 	if c.SSHAuthorizedKeys != "" && !filepath.IsAbs(c.SSHAuthorizedKeys) {
 		return fmt.Errorf("ssh_authorized_keys must be absolute")
 	}
-	if e := Size(c.DumpSize); e != nil {
-		return e
+	if err := Size(c.DumpSize); err != nil {
+		return err
 	}
 	return c.validateLimits()
 }
@@ -598,16 +598,16 @@ func (c Config) validateLimits() error {
 	if c.MaxCPUs > 0 && c.DefaultCPUs > c.MaxCPUs {
 		return fmt.Errorf("default_cpus %d exceeds max_cpus %d", c.DefaultCPUs, c.MaxCPUs)
 	}
-	memory, e := MemoryBytes(c.DefaultMemory)
-	if e != nil {
-		return fmt.Errorf("default_memory: %w", e)
+	memory, err := MemoryBytes(c.DefaultMemory)
+	if err != nil {
+		return fmt.Errorf("default_memory: %w", err)
 	}
 	for _, limit := range []struct{ key, value string }{{"max_memory", c.MaxMemory}, {"max_running_memory", c.MaxRunningMemory}} {
 		if limit.value == "" {
 			continue
 		}
-		n, e := MemoryBytes(limit.value)
-		if e != nil || n == 0 {
+		n, err := MemoryBytes(limit.value)
+		if err != nil || n == 0 {
 			return fmt.Errorf("%s must be a positive size in M, G or T, such as 16G", limit.key)
 		}
 		if memory > n {
@@ -633,8 +633,8 @@ func (c Config) validateDataDiskLimits() error {
 		if limit.value == "" {
 			continue
 		}
-		if _, e := DiskSize(limit.value); e != nil {
-			return fmt.Errorf("%s: %w", limit.key, e)
+		if _, err := DiskSize(limit.value); err != nil {
+			return fmt.Errorf("%s: %w", limit.key, err)
 		}
 	}
 	if c.MaxDataDiskSize != "" && c.MaxDataDiskTotal != "" {
@@ -650,8 +650,8 @@ func (c Config) validateDataDiskLimits() error {
 // DiskSize is the bytes in a data disk size: positive whole MiB, such as
 // "512M" or "50G", so it suits a zvol's block size.
 func DiskSize(s string) (uint64, error) {
-	n, e := SizeBytes(s)
-	if e != nil || n == 0 || n%(1<<20) != 0 {
+	n, err := SizeBytes(s)
+	if err != nil || n == 0 || n%(1<<20) != 0 {
 		return 0, fmt.Errorf("disk size %q must be a whole number of MiB, such as 512M or 50G", s)
 	}
 	return n, nil

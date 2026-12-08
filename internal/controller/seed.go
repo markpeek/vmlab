@@ -26,71 +26,71 @@ func (c *Controller) seedDir(name string) string {
 	return filepath.Join(c.Config.StateRoot, "seeds", name)
 }
 
-func (c *Controller) removeSeeds(v model.VM) error {
-	return os.RemoveAll(c.seedDir(v.Name))
+func (c *Controller) removeSeeds(vm model.VM) error {
+	return os.RemoveAll(c.seedDir(vm.Name))
 }
 
 // writeImage builds a FAT image beside dest and renames it into place.
 func writeImage(dest, label string, files []fat.File) error {
 	tmp := dest + ".new"
-	if e := os.Remove(tmp); e != nil && !os.IsNotExist(e) {
-		return e
+	if err := os.Remove(tmp); err != nil && !os.IsNotExist(err) {
+		return err
 	}
-	if e := fat.Write(tmp, label, files); e != nil {
-		return e
+	if err := fat.Write(tmp, label, files); err != nil {
+		return err
 	}
 	return os.Rename(tmp, dest)
 }
 
 // writeSeeds regenerates the VM's seed disk and, when the guest needs one,
 // its payload disk of kernel files.
-func (c *Controller) writeSeeds(v model.VM) (model.VM, error) {
-	kern, e := c.kernelFor(v)
-	if e != nil {
-		return v, e
+func (c *Controller) writeSeeds(vm model.VM) (model.VM, error) {
+	kern, err := c.kernelFor(vm)
+	if err != nil {
+		return vm, err
 	}
-	files, e := c.verifiedKernel(kern)
-	if e != nil {
-		return v, e
+	files, err := c.verifiedKernel(kern)
+	if err != nil {
+		return vm, err
 	}
-	return c.writeSeedsWith(v, kern, files)
+	return c.writeSeedsWith(vm, kern, files)
 }
 
 // writeSeedsWith writes the seeds for a kernel whose files are verified.
-func (c *Controller) writeSeedsWith(v model.VM, kern model.Kernel, files []kernelFile) (model.VM, error) {
-	dir := c.seedDir(v.Name)
-	e := os.MkdirAll(dir, 0700)
-	if e != nil {
-		return v, e
+func (c *Controller) writeSeedsWith(vm model.VM, kern model.Kernel, files []kernelFile) (model.VM, error) {
+	dir := c.seedDir(vm.Name)
+	err := os.MkdirAll(dir, 0700)
+	if err != nil {
+		return vm, err
 	}
-	if e = os.Chmod(dir, 0700); e != nil {
-		return v, e
+	if err = os.Chmod(dir, 0700); err != nil {
+		return vm, err
 	}
-	keys, e := c.authorizedKeys(v)
-	if e != nil {
-		return v, e
+	keys, err := c.authorizedKeys(vm)
+	if err != nil {
+		return vm, err
 	}
-	payload, e := c.payloadFiles(v, kern, files)
-	if e != nil {
-		return v, e
+	payload, err := c.payloadFiles(vm, kern, files)
+	if err != nil {
+		return vm, err
 	}
-	v.Payload, v.PayloadManifest = "", ""
+	vm.Payload, vm.PayloadManifest = "", ""
 	if len(payload) > 0 {
-		v.Payload = filepath.Join(dir, "payload.img")
-		v.PayloadManifest = kern.ManifestSHA256
+		vm.Payload = filepath.Join(dir, "payload.img")
+		vm.PayloadManifest = kern.ManifestSHA256
 		payload = append(payload, fat.File{Path: "MANIFEST", Data: []byte(kern.ManifestSHA256 + "\n")})
-		if e = writeImage(v.Payload, payloadLabel, payload); e != nil {
-			return v, e
+		if err = writeImage(vm.Payload, payloadLabel, payload); err != nil {
+			return vm, err
 		}
-	} else if e = os.Remove(filepath.Join(dir, "payload.img")); e != nil && !os.IsNotExist(e) {
-		return v, e
+	} else if err = os.Remove(filepath.Join(dir, "payload.img")); err != nil && !os.IsNotExist(err) {
+		return vm, err
 	}
-	seed, e := c.seedFiles(v, kern, keys)
-	if e != nil {
-		return v, e
+	seed, err := c.seedFiles(vm, kern, keys)
+	if err != nil {
+		return vm, err
 	}
-	v.Seed = filepath.Join(dir, "seed.img")
-	return v, writeImage(v.Seed, seedLabel, seed)
+	vm.Seed = filepath.Join(dir, "seed.img")
+	return vm, writeImage(vm.Seed, seedLabel, seed)
 }
 
 // payloadFiles selects what the guest installs. FreeBSD guests receive the
@@ -101,35 +101,35 @@ func (c *Controller) writeSeedsWith(v model.VM, kern model.Kernel, files []kerne
 // Linux module trees contain names that differ only in case, such as
 // xt_dscp.ko and xt_DSCP.ko, which FAT cannot hold, so they travel as one
 // tar archive, modules/RELEASE.tar.
-func (c *Controller) payloadFiles(v model.VM, s model.Kernel, files []kernelFile) ([]fat.File, error) {
+func (c *Controller) payloadFiles(vm model.VM, kern model.Kernel, files []kernelFile) ([]fat.File, error) {
 	out := []fat.File{}
 	modules := []kernelFile{}
-	for _, f := range files {
-		base := path.Base(f.rel)
-		switch v.GuestOS() {
+	for _, file := range files {
+		base := path.Base(file.rel)
+		switch vm.GuestOS() {
 		case model.FreeBSD:
 			dir := "boot/kernel/"
-			if f.role != "" {
+			if file.role != "" {
 				dir = "boot/modules/"
 			}
-			if base == "kernel" || strings.HasSuffix(base, ".ko") || (v.GuestDebug && strings.HasSuffix(base, ".debug")) {
-				out = append(out, fat.File{Path: dir + base, Source: f.abs})
+			if base == "kernel" || strings.HasSuffix(base, ".ko") || (vm.GuestDebug && strings.HasSuffix(base, ".debug")) {
+				out = append(out, fat.File{Path: dir + base, Source: file.abs})
 			}
 		case model.Linux:
 			switch {
-			case strings.HasPrefix(f.rel, "lib/modules/"+s.Release+"/") && s.Release != "":
-				modules = append(modules, f)
-			case v.Hypervisor() == config.Bhyve && (f.rel == linuxKernel || f.rel == linuxInitrd):
-				out = append(out, fat.File{Path: "boot/" + f.rel, Source: f.abs})
+			case strings.HasPrefix(file.rel, "lib/modules/"+kern.Release+"/") && kern.Release != "":
+				modules = append(modules, file)
+			case vm.Hypervisor() == config.Bhyve && (file.rel == linuxKernel || file.rel == linuxInitrd):
+				out = append(out, fat.File{Path: "boot/" + file.rel, Source: file.abs})
 			}
 		}
 	}
 	if len(modules) > 0 {
-		archive := filepath.Join(c.seedDir(v.Name), "modules.tar")
-		if e := writeModuleArchive(archive, "lib/modules/"+s.Release+"/", modules); e != nil {
-			return nil, e
+		archive := filepath.Join(c.seedDir(vm.Name), "modules.tar")
+		if err := writeModuleArchive(archive, "lib/modules/"+kern.Release+"/", modules); err != nil {
+			return nil, err
 		}
-		out = append(out, fat.File{Path: "modules/" + s.Release + ".tar", Source: archive})
+		out = append(out, fat.File{Path: "modules/" + kern.Release + ".tar", Source: archive})
 	}
 	return out, nil
 }
@@ -150,27 +150,27 @@ func writeModuleArchive(dest, prefix string, files []kernelFile) (err error) {
 		}
 	}()
 	tw := tar.NewWriter(f)
-	for _, m := range files {
-		in, e := os.Open(m.abs)
-		if e != nil {
-			return e
+	for _, file := range files {
+		var in *os.File
+		if in, err = os.Open(file.abs); err != nil {
+			return err
 		}
-		info, e := in.Stat()
-		if e == nil {
-			e = tw.WriteHeader(&tar.Header{
+		var info os.FileInfo
+		if info, err = in.Stat(); err == nil {
+			err = tw.WriteHeader(&tar.Header{
 				Typeflag: tar.TypeReg,
-				Name:     strings.TrimPrefix(m.rel, prefix),
+				Name:     strings.TrimPrefix(file.rel, prefix),
 				Mode:     0644,
 				Size:     info.Size(),
 				Format:   tar.FormatPAX,
 			})
 		}
-		if e == nil {
-			_, e = io.Copy(tw, in)
+		if err == nil {
+			_, err = io.Copy(tw, in)
 		}
 		_ = in.Close()
-		if e != nil {
-			return e
+		if err != nil {
+			return err
 		}
 	}
 	if err = tw.Close(); err != nil {
@@ -182,40 +182,40 @@ func writeModuleArchive(dest, prefix string, files []kernelFile) (err error) {
 	return os.Rename(dest+".new", dest)
 }
 
-func (c *Controller) seedFiles(v model.VM, s model.Kernel, keys []string) ([]fat.File, error) {
+func (c *Controller) seedFiles(vm model.VM, kern model.Kernel, keys []string) ([]fat.File, error) {
 	_, prefix, _ := strings.Cut(c.Config.LabCIDR, "/")
-	instance := v.Name + "-" + fmt.Sprint(v.CreatedAt)
-	if s.ManifestSHA256 != "" {
-		instance += "-" + s.ManifestSHA256[:12]
+	instance := vm.Name + "-" + fmt.Sprint(vm.CreatedAt)
+	if kern.ManifestSHA256 != "" {
+		instance += "-" + kern.ManifestSHA256[:12]
 	}
 	files := []fat.File{
-		{Path: "meta-data", Data: []byte(fmt.Sprintf("instance-id: %s\nlocal-hostname: %s\n", instance, v.Name))},
-		{Path: "network-config", Data: []byte(fmt.Sprintf("version: 2\nethernets:\n  lab:\n    match:\n      macaddress: \"%s\"\n    dhcp4: false\n    dhcp6: false\n    addresses: [\"%s/%s\"]\n", v.MAC, v.Address, prefix))},
+		{Path: "meta-data", Data: []byte(fmt.Sprintf("instance-id: %s\nlocal-hostname: %s\n", instance, vm.Name))},
+		{Path: "network-config", Data: []byte(fmt.Sprintf("version: 2\nethernets:\n  lab:\n    match:\n      macaddress: \"%s\"\n    dhcp4: false\n    dhcp6: false\n    addresses: [\"%s/%s\"]\n", vm.MAC, vm.Address, prefix))},
 	}
-	if v.GuestOS() == model.FreeBSD {
+	if vm.GuestOS() == model.FreeBSD {
 		// Read by the vmlab rc.d hook baked into FreeBSD templates.
-		files = append(files, fat.File{Path: "vmlab/rc.conf", Data: []byte(c.freebsdRCConf(v) + "\n")}, fat.File{Path: "vmlab/sshd_config", Data: []byte(c.sshdManagedSettings() + "\n")})
+		files = append(files, fat.File{Path: "vmlab/rc.conf", Data: []byte(c.freebsdRCConf(vm) + "\n")}, fat.File{Path: "vmlab/sshd_config", Data: []byte(c.sshdManagedSettings() + "\n")})
 		if c.Config.GuestProxy != "" {
 			// Tells the template's vmlab rc.d hook to write the pkg override.
 			files = append(files, fat.File{Path: "vmlab/pkg-proxy", Data: []byte(c.Config.ProxyURL() + "\n")})
 		}
 		// The guest installs authorized_keys whenever the seed has one, even
 		// an empty one.
-		if managesKeys(v, keys) {
+		if managesKeys(vm, keys) {
 			files = append(files, fat.File{Path: "vmlab/authorized_keys", Data: authorizedKeysFile(keys)})
 		}
 		return append(files, fat.File{Path: "user-data", Data: []byte("#cloud-config\n")}), nil
 	}
-	script := linuxGuestScript(v, s, c.linuxProxyScript(""))
+	script := linuxGuestScript(vm, kern, c.linuxProxyScript(""))
 	files = append(files, fat.File{Path: "vmlab/linux-guest.sh", Data: []byte(script)}, fat.File{Path: "vmlab/sshd_config", Data: []byte(sshdSettings + "\n")})
-	if managesKeys(v, keys) {
+	if managesKeys(vm, keys) {
 		files = append(files, fat.File{Path: "vmlab/authorized_keys", Data: authorizedKeysFile(keys)})
 	}
 	aptHTTP := c.Config.GuestProxy != "" && c.Config.GuestProxyAptHTTP
 	if aptHTTP {
 		files = append(files, fat.File{Path: "vmlab/apt-http.sh", Data: []byte(c.linuxAptHTTPScript(""))})
 	}
-	return append(files, fat.File{Path: "user-data", Data: []byte(linuxUserData(v, aptHTTP))}), nil
+	return append(files, fat.File{Path: "user-data", Data: []byte(linuxUserData(vm, aptHTTP))}), nil
 }
 
 // linuxUserData is the cloud-init configuration for a Linux guest. The guest
@@ -225,9 +225,9 @@ func (c *Controller) seedFiles(v model.VM, s model.Kernel, keys []string) ([]fat
 // panic soon after that boot could leave the guest unreachable. With aptHTTP,
 // the switch to plain-HTTP archives runs again at the end of the instance's
 // first boot, after cloud-init has written apt's mirror lists.
-func linuxUserData(v model.VM, aptHTTP bool) string {
+func linuxUserData(vm model.VM, aptHTTP bool) string {
 	var b strings.Builder
-	fmt.Fprintf(&b, "#cloud-config\nhostname: %s\npreserve_hostname: false\ndisable_root: false\nssh_pwauth: false\nssh_deletekeys: false\n", v.Name)
+	fmt.Fprintf(&b, "#cloud-config\nhostname: %s\npreserve_hostname: false\ndisable_root: false\nssh_pwauth: false\nssh_deletekeys: false\n", vm.Name)
 	b.WriteString("bootcmd:\n  - [/bin/sh, -c, \"mkdir -p /run/vmlab/seed && mount -o ro /dev/disk/by-label/" + seedLabel + " /run/vmlab/seed && /bin/sh /run/vmlab/seed/vmlab/linux-guest.sh; umount /run/vmlab/seed\"]\n")
 	if aptHTTP {
 		b.WriteString("runcmd:\n  - [/bin/sh, -c, \"mkdir -p /run/vmlab/seed && mount -o ro /dev/disk/by-label/" + seedLabel + " /run/vmlab/seed && /bin/sh /run/vmlab/seed/vmlab/apt-http.sh; umount /run/vmlab/seed\"]\n")
@@ -238,9 +238,9 @@ func linuxUserData(v model.VM, aptHTTP bool) string {
 // linuxGuestScript prepares the dump disk, installs payload modules and, on
 // bhyve, installs the delivered kernel and reboots into it once. Every value
 // is validated at VM creation, so it can be embedded in the script.
-func linuxGuestScript(v model.VM, s model.Kernel, proxy string) string {
-	kdump := v.DumpMethodName() == model.DumpKdump
-	install := v.Hypervisor() == config.Bhyve && v.Payload != ""
+func linuxGuestScript(vm model.VM, kern model.Kernel, proxy string) string {
+	kdump := vm.DumpMethodName() == model.DumpKdump
+	install := vm.Hypervisor() == config.Bhyve && vm.Payload != ""
 	return fmt.Sprintf(`#!/bin/sh
 # Generated by vmlab for VM %[1]s. Runs from the seed volume at every boot.
 set -u
@@ -376,7 +376,7 @@ if $install && [ -n "$release" ] && [ -f /run/vmlab/payload/boot/bzImage ] &&
 fi
 umount /run/vmlab/payload
 exit 0
-`, v.Name, s.Release, kdump, install, payloadLabel, dumpSerial, v.KernelArgs, supervisor.RebootMarker, proxy)
+`, vm.Name, kern.Release, kdump, install, payloadLabel, dumpSerial, vm.KernelArgs, supervisor.RebootMarker, proxy)
 }
 
 // Linux kernel layout.
@@ -390,37 +390,37 @@ type linuxBootPlan struct{ kernel, initrd, cmdline string }
 
 // linuxBoot plans QEMU direct kernel boot for a Linux guest; other guests
 // boot from their disk through UEFI.
-func (c *Controller) linuxBoot(v model.VM) (linuxBootPlan, error) {
-	var b linuxBootPlan
-	if v.GuestOS() != model.Linux || v.Hypervisor() != config.QEMU {
-		return b, nil
+func (c *Controller) linuxBoot(vm model.VM) (linuxBootPlan, error) {
+	var boot linuxBootPlan
+	if vm.GuestOS() != model.Linux || vm.Hypervisor() != config.QEMU {
+		return boot, nil
 	}
-	s, e := c.kernelFor(v)
-	if e != nil {
-		return b, e
+	kern, err := c.kernelFor(vm)
+	if err != nil {
+		return boot, err
 	}
-	for _, f := range s.Files {
+	for _, f := range kern.Files {
 		switch f.Path {
 		case linuxInitrd:
-			b.initrd = c.blob(f.SHA256)
+			boot.initrd = c.blob(f.SHA256)
 		case linuxKernel:
-			b.kernel = c.blob(f.SHA256)
+			boot.kernel = c.blob(f.SHA256)
 		}
 	}
-	if b.kernel == "" {
-		return b, fmt.Errorf("kernel %s has no %s", s.Name, linuxKernel)
+	if boot.kernel == "" {
+		return boot, fmt.Errorf("kernel %s has no %s", kern.Name, linuxKernel)
 	}
 	// panic=10 reboots, and so stops the VM, when no pvpanic driver pauses
 	// the guest first.
-	args := []string{"root=" + v.RootDevice, "ro", "console=ttyS0,115200", "panic=10"}
-	if v.DumpMethodName() == model.DumpKdump {
+	args := []string{"root=" + vm.RootDevice, "ro", "console=ttyS0,115200", "panic=10"}
+	if vm.DumpMethodName() == model.DumpKdump {
 		args = append(args, "crashkernel=256M")
 	}
-	if v.KernelArgs != "" {
-		args = append(args, v.KernelArgs)
+	if vm.KernelArgs != "" {
+		args = append(args, vm.KernelArgs)
 	}
-	b.cmdline = strings.Join(args, " ")
-	return b, nil
+	boot.cmdline = strings.Join(args, " ")
+	return boot, nil
 }
 
 // rebootFlags allow one provisioning reboot for a guest that installs its
@@ -428,11 +428,11 @@ func (c *Controller) linuxBoot(v model.VM) (linuxBootPlan, error) {
 // FreeBSD guest with seed provisioning, or a Linux guest on bhyve, which
 // cannot boot a kernel directly. The guest marks that reboot on its dump
 // disk; any other reboot ends the VM.
-func rebootFlags(_ *Controller, v model.VM) []string {
-	installs := v.GuestOS() == model.FreeBSD && v.Provisioning() == model.ProvisionSeed ||
-		v.GuestOS() == model.Linux && v.Hypervisor() == config.Bhyve
-	if installs && v.Payload != "" {
-		return []string{"--reboots", "1", "--reboot-disk", v.DumpDevice}
+func rebootFlags(_ *Controller, vm model.VM) []string {
+	installs := vm.GuestOS() == model.FreeBSD && vm.Provisioning() == model.ProvisionSeed ||
+		vm.GuestOS() == model.Linux && vm.Hypervisor() == config.Bhyve
+	if installs && vm.Payload != "" {
+		return []string{"--reboots", "1", "--reboot-disk", vm.DumpDevice}
 	}
 	return nil
 }

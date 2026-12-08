@@ -23,21 +23,21 @@ func main() {
 		SilenceErrors: true,
 		Args:          cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {
-			cfg, e := config.Load(path)
-			if e != nil {
-				return e
+			cfg, err := config.Load(path)
+			if err != nil {
+				return err
 			}
 			if check {
-				_, e = fmt.Fprintln(cmd.OutOrStdout(), "configuration is valid")
-				return e
+				_, err = fmt.Fprintln(cmd.OutOrStdout(), "configuration is valid")
+				return err
 			}
 			if squid {
-				text, e := config.SquidConfig(cfg, runtime.GOOS)
-				if e != nil {
-					return e
+				text, err := config.SquidConfig(cfg, runtime.GOOS)
+				if err != nil {
+					return err
 				}
-				_, e = fmt.Fprint(cmd.OutOrStdout(), text)
-				return e
+				_, err = fmt.Fprint(cmd.OutOrStdout(), text)
+				return err
 			}
 			return daemon.Run(cmd.Context(), cfg)
 		},
@@ -48,8 +48,8 @@ func main() {
 	cmd.MarkFlagsMutuallyExclusive("check", "print-squid-config")
 	ctx, cancel := signal.NotifyContext(context.Background(), syscall.SIGTERM, syscall.SIGINT)
 	defer cancel()
-	if e := cmd.ExecuteContext(ctx); e != nil {
-		_, _ = fmt.Fprintln(os.Stderr, "vmlabd:", e)
+	if err := cmd.ExecuteContext(ctx); err != nil {
+		_, _ = fmt.Fprintln(os.Stderr, "vmlabd:", err)
 		os.Exit(1)
 	}
 }

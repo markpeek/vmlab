@@ -23,21 +23,21 @@ type rotatingLog struct {
 
 func openRotatingLog(path string, max int64) (*rotatingLog, error) {
 	l := &rotatingLog{path: path, max: max}
-	if e := l.open(); e != nil {
-		return nil, e
+	if err := l.open(); err != nil {
+		return nil, err
 	}
 	return l, nil
 }
 
 func (l *rotatingLog) open() error {
-	f, e := os.OpenFile(l.path, os.O_CREATE|os.O_WRONLY|os.O_APPEND|unix.O_NOFOLLOW, 0640)
-	if e != nil {
-		return e
+	f, err := os.OpenFile(l.path, os.O_CREATE|os.O_WRONLY|os.O_APPEND|unix.O_NOFOLLOW, 0640)
+	if err != nil {
+		return err
 	}
-	info, e := f.Stat()
-	if e != nil {
+	info, err := f.Stat()
+	if err != nil {
 		_ = f.Close()
-		return e
+		return err
 	}
 	l.f, l.size = f, info.Size()
 	return nil
@@ -51,24 +51,24 @@ func (l *rotatingLog) Write(p []byte) (int, error) {
 		p = p[int64(len(p))-l.max:]
 	}
 	if l.size > 0 && l.size+int64(len(p)) > l.max {
-		if e := l.rotate(); e != nil {
-			return 0, e
+		if err := l.rotate(); err != nil {
+			return 0, err
 		}
 	}
-	written, e := l.f.Write(p)
+	written, err := l.f.Write(p)
 	l.size += int64(written)
-	if e != nil {
-		return written, e
+	if err != nil {
+		return written, err
 	}
 	return n, nil
 }
 
 func (l *rotatingLog) rotate() error {
-	if e := l.f.Close(); e != nil {
-		return e
+	if err := l.f.Close(); err != nil {
+		return err
 	}
-	if e := os.Rename(l.path, l.path+".1"); e != nil && !errors.Is(e, os.ErrNotExist) {
-		return e
+	if err := os.Rename(l.path, l.path+".1"); err != nil && !errors.Is(err, os.ErrNotExist) {
+		return err
 	}
 	return l.open()
 }

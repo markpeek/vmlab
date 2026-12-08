@@ -18,14 +18,14 @@ import (
 
 func TestRemoteArguments(t *testing.T) {
 	vm := model.VM{Address: "192.0.2.10", Phase: model.Running}
-	p, args, e := RemoteArgs("ssh", vm, Remote{Identity: "/keys/private"}, []string{"uname", "-a"})
-	if e != nil || p != "/usr/bin/ssh" || !slices.Equal(args[len(args)-4:], []string{"--", "root@192.0.2.10", "uname", "-a"}) {
-		t.Fatal(p, args, e)
+	program, args, err := RemoteArgs("ssh", vm, Remote{Identity: "/keys/private"}, []string{"uname", "-a"})
+	if err != nil || program != "/usr/bin/ssh" || !slices.Equal(args[len(args)-4:], []string{"--", "root@192.0.2.10", "uname", "-a"}) {
+		t.Fatal(program, args, err)
 	}
 	for _, verb := range []string{"push", "pull"} {
-		p, args, e = RemoteArgs(verb, vm, Remote{Recursive: true}, []string{"-source", "-destination"})
-		if e != nil || p != "/usr/bin/scp" || !slices.Contains(args, "--") {
-			t.Fatal(p, args, e)
+		program, args, err = RemoteArgs(verb, vm, Remote{Recursive: true}, []string{"-source", "-destination"})
+		if err != nil || program != "/usr/bin/scp" || !slices.Contains(args, "--") {
+			t.Fatal(program, args, err)
 		}
 	}
 	// Nothing in the user's ssh config can forward their agent, ports or
@@ -39,14 +39,14 @@ func TestRemoteArguments(t *testing.T) {
 		}
 	}
 	vm.Address = "-oProxyCommand=bad"
-	if _, _, e = RemoteArgs("ssh", vm, Remote{}, nil); e == nil {
+	if _, _, err = RemoteArgs("ssh", vm, Remote{}, nil); err == nil {
 		t.Fatal("accepted invalid address")
 	}
 }
 func TestCLIMapsEveryOperation(t *testing.T) {
-	dir, e := os.MkdirTemp("/tmp", "vmlab-client-")
-	if e != nil {
-		t.Fatal(e)
+	dir, err := os.MkdirTemp("/tmp", "vmlab-client-")
+	if err != nil {
+		t.Fatal(err)
 	}
 	defer func() { _ = os.RemoveAll(dir) }()
 	// vm create sends the identity's public key; nothing comes from the
@@ -57,27 +57,27 @@ func TestCLIMapsEveryOperation(t *testing.T) {
 	identity := filepath.Join(dir, "id")
 	t.Setenv(IdentityVariable, identity)
 	for p, body := range map[string]string{identity: "private", identity + ".pub": testPublicKey + "\n"} {
-		if e = os.WriteFile(p, []byte(body), 0600); e != nil {
-			t.Fatal(e)
+		if err = os.WriteFile(p, []byte(body), 0600); err != nil {
+			t.Fatal(err)
 		}
 	}
 	socket := filepath.Join(dir, "s")
-	l, e := net.Listen("unix", socket)
-	if e != nil {
-		t.Fatal(e)
+	listener, err := net.Listen("unix", socket)
+	if err != nil {
+		t.Fatal(err)
 	}
-	defer func() { _ = l.Close() }()
+	defer func() { _ = listener.Close() }()
 	for _, op := range protocol.Operations {
 		t.Run(string(op), func(t *testing.T) {
 			seen := make(chan protocol.Request, 1)
 			go func() {
-				conn, e := l.Accept()
-				if e != nil {
+				conn, err := listener.Accept()
+				if err != nil {
 					return
 				}
 				defer func() { _ = conn.Close() }()
 				var r protocol.Request
-				if e = json.NewDecoder(conn).Decode(&r); e != nil {
+				if err = json.NewDecoder(conn).Decode(&r); err != nil {
 					return
 				}
 				seen <- r
@@ -114,8 +114,8 @@ func TestCLIMapsEveryOperation(t *testing.T) {
 			var out, stderr bytes.Buffer
 			cmd.SetOut(&out)
 			cmd.SetErr(&stderr)
-			if e = cmd.ExecuteContext(context.Background()); e != nil {
-				t.Fatal(args, e)
+			if err = cmd.ExecuteContext(context.Background()); err != nil {
+				t.Fatal(args, err)
 			}
 			r := <-seen
 			if r.Operation != op || r.Version != protocol.Version || stderr.Len() != 0 {
@@ -132,13 +132,13 @@ func TestCLIMapsEveryOperation(t *testing.T) {
 }
 
 func TestVMListShowsUnloadableVMs(t *testing.T) {
-	data, e := json.Marshal([]model.VM{{Name: "bad", Problem: "PCI device 9/9/9 is not allowlisted\x1b[2J"}})
-	if e != nil {
-		t.Fatal(e)
+	data, err := json.Marshal([]model.VM{{Name: "bad", Problem: "PCI device 9/9/9 is not allowlisted\x1b[2J"}})
+	if err != nil {
+		t.Fatal(err)
 	}
 	var out bytes.Buffer
-	if e = render(&out, false, protocol.VMList, protocol.Success("VMs", json.RawMessage(data))); e != nil {
-		t.Fatal(e)
+	if err = render(&out, false, protocol.VMList, protocol.Success("VMs", json.RawMessage(data))); err != nil {
+		t.Fatal(err)
 	}
 	if got := out.String(); !strings.Contains(got, "bad   unloadable  -") || !strings.HasSuffix(got, "bad: PCI device 9/9/9 is not allowlisted?[2J\n") {
 		t.Fatalf("%q", got)
@@ -147,7 +147,7 @@ func TestVMListShowsUnloadableVMs(t *testing.T) {
 
 func TestVMListTable(t *testing.T) {
 	pid, exit, reboot, failed := uint32(42), int32(1), int32(0), int32(4)
-	data, e := json.Marshal([]model.VM{
+	data, err := json.Marshal([]model.VM{
 		{
 			Name:     "alpha",
 			Template: "base",
@@ -212,12 +212,12 @@ func TestVMListTable(t *testing.T) {
 			Phase:          model.Created,
 		},
 	})
-	if e != nil {
-		t.Fatal(e)
+	if err != nil {
+		t.Fatal(err)
 	}
 	var out bytes.Buffer
-	if e = render(&out, false, protocol.VMList, protocol.Success("VMs", json.RawMessage(data))); e != nil {
-		t.Fatal(e)
+	if err = render(&out, false, protocol.VMList, protocol.Success("VMs", json.RawMessage(data))); err != nil {
+		t.Fatal(err)
 	}
 	want := "NAME      PHASE                    PID  ADDRESS     GUEST    ARCH   HYPERVISOR       TEMPLATE  KERNEL\n" +
 		"alpha     running                  42   192.0.2.10  freebsd  amd64  bhyve            base      debug\n" +
@@ -231,8 +231,8 @@ func TestVMListTable(t *testing.T) {
 		t.Fatalf("got\n%s", out.String())
 	}
 	out.Reset()
-	if e = render(&out, false, protocol.VMList, protocol.Success("VMs", []model.VM{})); e != nil || out.String() != "no VMs\n" {
-		t.Fatal(out.String(), e)
+	if err = render(&out, false, protocol.VMList, protocol.Success("VMs", []model.VM{})); err != nil || out.String() != "no VMs\n" {
+		t.Fatal(out.String(), err)
 	}
 }
 
@@ -251,8 +251,8 @@ func TestKernelTables(t *testing.T) {
 		Runs:        2,
 	}}
 	var out bytes.Buffer
-	if e := render(&out, false, protocol.KernelList, protocol.Success("kernels", list)); e != nil {
-		t.Fatal(e)
+	if err := render(&out, false, protocol.KernelList, protocol.Success("kernels", list)); err != nil {
+		t.Fatal(err)
 	}
 	want := "NAME        GUEST    ARCH   RELEASE  FILES  SIZE  ONLY HERE  VMS  RUNS\ngeneric-15  freebsd  amd64  -        3      3M    1M         a,b  2\n"
 	if out.String() != want {
@@ -272,8 +272,8 @@ func TestKernelTables(t *testing.T) {
 		PinnedAs: []string{"good"},
 	}}
 	out.Reset()
-	if e := render(&out, false, protocol.VMGenerations, protocol.Success("generations", gens)); e != nil {
-		t.Fatal(e)
+	if err := render(&out, false, protocol.VMGenerations, protocol.Success("generations", gens)); err != nil {
+		t.Fatal(err)
 	}
 	if !strings.Contains(out.String(), "GENERATION") || !strings.Contains(out.String(), "current,booted") || !strings.Contains(out.String(), "100M") || !strings.Contains(out.String(), "good") {
 		t.Fatal(out.String())
@@ -285,12 +285,12 @@ func TestKernelTables(t *testing.T) {
 		Changed:  []string{"a", "b", "c", "d", "e", "f", "g", "h", "i"},
 		NewBytes: 1 << 20,
 	}
-	if e := render(&out, false, protocol.VMBuild, protocol.Success("new generation dev#2", built)); e != nil || out.String() != "new generation dev#2\ndev#2: 2 files, 4M, 1M new; changed: a, b, c, d, e, f, g, h and 1 more\n" {
-		t.Fatal(out.String(), e)
+	if err := render(&out, false, protocol.VMBuild, protocol.Success("new generation dev#2", built)); err != nil || out.String() != "new generation dev#2\ndev#2: 2 files, 4M, 1M new; changed: a, b, c, d, e, f, g, h and 1 more\n" {
+		t.Fatal(out.String(), err)
 	}
 	out.Reset()
-	if e := render(&out, false, protocol.KernelList, protocol.Success("kernels", []kernelUse{})); e != nil || out.String() != "no kernels\n" {
-		t.Fatal(out.String(), e)
+	if err := render(&out, false, protocol.KernelList, protocol.Success("kernels", []kernelUse{})); err != nil || out.String() != "no kernels\n" {
+		t.Fatal(out.String(), err)
 	}
 }
 
@@ -299,16 +299,16 @@ const testPublicKey = "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIFshvXtKYM7jaPWBGNZKr
 
 func TestSeveralNamesSendOneRequestEach(t *testing.T) {
 	socket := filepath.Join(t.TempDir(), "s")
-	l, e := net.Listen("unix", socket)
-	if e != nil {
-		t.Fatal(e)
+	listener, err := net.Listen("unix", socket)
+	if err != nil {
+		t.Fatal(err)
 	}
-	defer func() { _ = l.Close() }()
+	defer func() { _ = listener.Close() }()
 	seen := make(chan string, 8)
 	go func() {
 		for {
-			conn, e := l.Accept()
-			if e != nil {
+			conn, err := listener.Accept()
+			if err != nil {
 				return
 			}
 			var r protocol.Request
@@ -329,8 +329,8 @@ func TestSeveralNamesSendOneRequestEach(t *testing.T) {
 	cmd.SetOut(&stdout)
 	cmd.SetErr(&stderr)
 	var exit *ExitError
-	if e = cmd.Execute(); !errors.As(e, &exit) || exit.Code != 2 {
-		t.Fatal(e)
+	if err = cmd.Execute(); !errors.As(err, &exit) || exit.Code != 2 {
+		t.Fatal(err)
 	}
 	close(seen)
 	names := []string{}
@@ -349,7 +349,7 @@ func TestSeveralNamesSendOneRequestEach(t *testing.T) {
 	cmd.SetArgs([]string{"--socket", socket, "vm", "start", "a", "b", "--generation", "2"})
 	cmd.SetOut(&stdout)
 	cmd.SetErr(&stderr)
-	if e = cmd.Execute(); e == nil || !strings.Contains(e.Error(), "--generation applies to one VM") {
-		t.Fatal(e)
+	if err = cmd.Execute(); err == nil || !strings.Contains(err.Error(), "--generation applies to one VM") {
+		t.Fatal(err)
 	}
 }

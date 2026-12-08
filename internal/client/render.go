@@ -17,64 +17,64 @@ import (
 )
 
 // renderDoctor prints the readiness checks and the host's capabilities.
-func renderDoctor(w io.Writer, r protocol.Response) error {
-	if len(r.Data) == 0 || string(r.Data) == "null" {
-		_, e := fmt.Fprintln(w, printable(r.Message))
-		return e
+func renderDoctor(w io.Writer, response protocol.Response) error {
+	if len(response.Data) == 0 || string(response.Data) == "null" {
+		_, err := fmt.Fprintln(w, printable(response.Message))
+		return err
 	}
-	var d protocol.Doctor
-	if e := json.Unmarshal(r.Data, &d); e != nil {
-		return e
+	var doctor protocol.Doctor
+	if err := json.Unmarshal(response.Data, &doctor); err != nil {
+		return err
 	}
-	if _, e := fmt.Fprintf(w, "%-48s %-6s DETAIL\n", "CHECK", "STATUS"); e != nil {
-		return e
+	if _, err := fmt.Fprintf(w, "%-48s %-6s DETAIL\n", "CHECK", "STATUS"); err != nil {
+		return err
 	}
-	for _, c := range d.Checks {
+	for _, c := range doctor.Checks {
 		status := "FAIL"
 		if c.OK && c.Warn {
 			status = "WARN"
 		} else if c.OK {
 			status = "PASS"
 		}
-		if _, e := fmt.Fprintf(w, "%-48s %-6s %s\n", c.Name, status, c.Detail); e != nil {
-			return e
+		if _, err := fmt.Fprintf(w, "%-48s %-6s %s\n", c.Name, status, c.Detail); err != nil {
+			return err
 		}
 	}
-	caps := d.Capabilities
-	if _, e := fmt.Fprintf(w, "Hypervisor: %s on %s, storage %s\nGuests: %v\nArchitectures: %v\nDump methods: %v\nAnalyzers: %v\n", caps.Hypervisor, caps.HostOS, caps.Storage, caps.GuestOS, architectures(caps.Architectures), caps.DumpMethods, caps.Analyzers); e != nil {
-		return e
+	caps := doctor.Capabilities
+	if _, err := fmt.Fprintf(w, "Hypervisor: %s on %s, storage %s\nGuests: %v\nArchitectures: %v\nDump methods: %v\nAnalyzers: %v\n", caps.Hypervisor, caps.HostOS, caps.Storage, caps.GuestOS, architectures(caps.Architectures), caps.DumpMethods, caps.Analyzers); err != nil {
+		return err
 	}
-	_, e := fmt.Fprintln(w, "Result:", r.Message)
-	return e
+	_, err := fmt.Fprintln(w, "Result:", response.Message)
+	return err
 }
 
 // renderPath prints the message and the file or directory it produced.
 func renderPath(w io.Writer, r protocol.Response) error {
 	var path string
-	if e := json.Unmarshal(r.Data, &path); e != nil {
-		return e
+	if err := json.Unmarshal(r.Data, &path); err != nil {
+		return err
 	}
-	_, e := fmt.Fprintf(w, "%s: %s\n", printable(r.Message), printable(path))
-	return e
+	_, err := fmt.Fprintf(w, "%s: %s\n", printable(r.Message), printable(path))
+	return err
 }
 
 // renderVMChange prints one line for a request that changed a VM, with
 // the details that change is about.
-func renderVMChange(w io.Writer, operation protocol.Operation, r protocol.Response) error {
-	var v model.VM
-	if e := json.Unmarshal(r.Data, &v); e != nil {
-		return e
+func renderVMChange(w io.Writer, operation protocol.Operation, response protocol.Response) error {
+	var vm model.VM
+	if err := json.Unmarshal(response.Data, &vm); err != nil {
+		return err
 	}
 	details := []string{}
 	switch operation {
 	case protocol.RunStart, protocol.VMStart:
-		if v.PID != nil {
-			details = append(details, fmt.Sprintf("pid %d", *v.PID))
+		if vm.PID != nil {
+			details = append(details, fmt.Sprintf("pid %d", *vm.PID))
 		}
-		details = append(details, "address "+v.Address, "kernel "+kernelLabel(v))
+		details = append(details, "address "+vm.Address, "kernel "+kernelLabel(vm))
 	case protocol.VMCreate:
-		details = append(details, guestLabel(v), resourcesLabel(v), "kernel "+kernelLabel(v), "address "+v.Address)
-		switch n := len(v.DataDisks); n {
+		details = append(details, guestLabel(vm), resourcesLabel(vm), "kernel "+kernelLabel(vm), "address "+vm.Address)
+		switch n := len(vm.DataDisks); n {
 		case 0:
 		case 1:
 			details = append(details, "1 data disk")
@@ -82,42 +82,42 @@ func renderVMChange(w io.Writer, operation protocol.Operation, r protocol.Respon
 			details = append(details, fmt.Sprintf("%d data disks", n))
 		}
 	case protocol.VMSet:
-		details = append(details, resourcesLabel(v))
+		details = append(details, resourcesLabel(vm))
 	case protocol.VMSetKernel:
-		details = append(details, "kernel "+kernelLabel(v))
+		details = append(details, "kernel "+kernelLabel(vm))
 	}
-	line := r.Message + ": " + v.Name
+	line := response.Message + ": " + vm.Name
 	if len(details) > 0 {
 		line += " (" + strings.Join(details, ", ") + ")"
 	}
-	_, e := fmt.Fprintln(w, printable(line))
-	return e
+	_, err := fmt.Fprintln(w, printable(line))
+	return err
 }
 
 // guestLabel is the guest's system and architecture, and what runs it.
-func guestLabel(v model.VM) string {
-	s := v.GuestOS() + "/" + v.Arch() + " on " + v.Hypervisor()
-	if v.Emulated {
+func guestLabel(vm model.VM) string {
+	s := vm.GuestOS() + "/" + vm.Arch() + " on " + vm.Hypervisor()
+	if vm.Emulated {
 		s += " (emulated)"
 	}
 	return s
 }
 
-func resourcesLabel(v model.VM) string {
+func resourcesLabel(vm model.VM) string {
 	unit := "vCPUs"
-	if v.CPUs == 1 {
+	if vm.CPUs == 1 {
 		unit = "vCPU"
 	}
-	return fmt.Sprintf("%d %s, %s memory", v.CPUs, unit, v.Memory)
+	return fmt.Sprintf("%d %s, %s memory", vm.CPUs, unit, vm.Memory)
 }
 
-// dataDisksLabel lists v's data disk sizes, such as "50G, 50G".
-func dataDisksLabel(v model.VM) string {
-	if len(v.DataDisks) == 0 {
+// dataDisksLabel lists vm's data disk sizes, such as "50G, 50G".
+func dataDisksLabel(vm model.VM) string {
+	if len(vm.DataDisks) == 0 {
 		return ""
 	}
 	sizes := []string{}
-	for _, d := range v.DataDisks {
+	for _, d := range vm.DataDisks {
 		sizes = append(sizes, d.Size)
 	}
 	return strings.Join(sizes, ", ")
@@ -125,12 +125,12 @@ func dataDisksLabel(v model.VM) string {
 
 // phaseLabel is the VM's phase with the guest state or, once it stopped,
 // why.
-func phaseLabel(v model.VM) string {
-	phase := string(v.Phase)
-	if v.GuestState != "" {
-		return phase + " (" + v.GuestState + ")"
+func phaseLabel(vm model.VM) string {
+	phase := string(vm.Phase)
+	if vm.GuestState != "" {
+		return phase + " (" + vm.GuestState + ")"
 	}
-	if label := exitLabel(v); (v.Phase == model.Stopped || v.Phase == model.Collected) && label != "" {
+	if label := exitLabel(vm); (vm.Phase == model.Stopped || vm.Phase == model.Collected) && label != "" {
 		return phase + " (" + label + ")"
 	}
 	return phase
@@ -143,112 +143,112 @@ func timeLabel(t uint64) string {
 // renderStatus prints one VM's state, one field per line; --json gives the
 // complete record.
 func renderStatus(w io.Writer, data json.RawMessage) error {
-	var v model.VM
-	if e := json.Unmarshal(data, &v); e != nil {
-		return e
+	var vm model.VM
+	if err := json.Unmarshal(data, &vm); err != nil {
+		return err
 	}
 	rows := [][2]string{
-		{"name", v.Name},
-		{"phase", phaseLabel(v)},
+		{"name", vm.Name},
+		{"phase", phaseLabel(vm)},
 	}
 	add := func(key, value string) {
 		if value != "" {
 			rows = append(rows, [2]string{key, value})
 		}
 	}
-	if v.PID != nil {
-		add("pid", strconv.FormatUint(uint64(*v.PID), 10))
+	if vm.PID != nil {
+		add("pid", strconv.FormatUint(uint64(*vm.PID), 10))
 	}
-	if v.StartedAt != nil {
-		add("started", timeLabel(*v.StartedAt))
+	if vm.StartedAt != nil {
+		add("started", timeLabel(*vm.StartedAt))
 	}
-	if v.StoppedAt != nil && v.Phase != model.Running {
-		add("stopped", timeLabel(*v.StoppedAt))
+	if vm.StoppedAt != nil && vm.Phase != model.Running {
+		add("stopped", timeLabel(*vm.StoppedAt))
 	}
-	add("guest", guestLabel(v))
-	add("template", v.Template)
-	add("kernel", kernelLabel(v))
-	add("resources", resourcesLabel(v))
-	add("address", v.Address)
-	add("tap", v.Tap)
-	add("dump method", v.DumpMethod)
-	add("data disks", dataDisksLabel(v))
-	if v.GDBPort != nil {
-		add("gdb port", strconv.FormatUint(uint64(*v.GDBPort), 10))
+	add("guest", guestLabel(vm))
+	add("template", vm.Template)
+	add("kernel", kernelLabel(vm))
+	add("resources", resourcesLabel(vm))
+	add("address", vm.Address)
+	add("tap", vm.Tap)
+	add("dump method", vm.DumpMethod)
+	add("data disks", dataDisksLabel(vm))
+	if vm.GDBPort != nil {
+		add("gdb port", strconv.FormatUint(uint64(*vm.GDBPort), 10))
 	}
-	if v.Share9P {
+	if vm.Share9P {
 		add("9p share", "yes")
 	}
-	if len(v.Passthrough) > 0 {
-		add("passthrough", strings.Join(v.Passthrough, ", "))
+	if len(vm.Passthrough) > 0 {
+		add("passthrough", strings.Join(vm.Passthrough, ", "))
 	}
-	add("tpm", tpmLabel(v))
-	if v.Owner != nil {
-		add("owner", v.Owner.User)
+	add("tpm", tpmLabel(vm))
+	if vm.Owner != nil {
+		add("owner", vm.Owner.User)
 	}
-	if v.Disposable {
+	if vm.Disposable {
 		add("disposable", "yes")
 	}
 	tw := tabwriter.NewWriter(w, 0, 0, 2, ' ', 0)
 	for _, row := range rows {
-		if _, e := fmt.Fprintf(tw, "%s:\t%s\n", row[0], printable(row[1])); e != nil {
-			return e
+		if _, err := fmt.Fprintf(tw, "%s:\t%s\n", row[0], printable(row[1])); err != nil {
+			return err
 		}
 	}
 	return tw.Flush()
 }
 
 // tpmLabel describes the VM's TPM and its process, if it has one.
-func tpmLabel(v model.VM) string {
-	if v.TPM == "" {
+func tpmLabel(vm model.VM) string {
+	if vm.TPM == "" {
 		return ""
 	}
-	d := v.TPMDevice
+	d := vm.TPMDevice
 	switch {
 	case d == nil:
-		return v.TPM
+		return vm.TPM
 	case d.Exited:
-		return v.TPM + " (exited)"
+		return vm.TPM + " (exited)"
 	case d.PID != nil:
-		return fmt.Sprintf("%s (pid %d)", v.TPM, *d.PID)
+		return fmt.Sprintf("%s (pid %d)", vm.TPM, *d.PID)
 	}
-	return v.TPM
+	return vm.TPM
 }
 
 // renderTemplate prints the message and the imported template.
 func renderTemplate(w io.Writer, r protocol.Response) error {
-	var t model.Template
-	if e := json.Unmarshal(r.Data, &t); e != nil {
-		return e
+	var tmpl model.Template
+	if err := json.Unmarshal(r.Data, &tmpl); err != nil {
+		return err
 	}
-	_, e := fmt.Fprintf(w, "%s: %s (%s/%s, %s)\n", printable(r.Message), printable(t.Name), t.GuestOS(), t.Arch(), mib(t.Bytes))
-	return e
+	_, err := fmt.Fprintf(w, "%s: %s (%s/%s, %s)\n", printable(r.Message), printable(tmpl.Name), tmpl.GuestOS(), tmpl.Arch(), mib(tmpl.Bytes))
+	return err
 }
 
 // renderTemplates prints one line per template.
 func renderTemplates(w io.Writer, data json.RawMessage) error {
 	var list []model.Template
-	if e := json.Unmarshal(data, &list); e != nil {
-		return e
+	if err := json.Unmarshal(data, &list); err != nil {
+		return err
 	}
 	if len(list) == 0 {
-		_, e := fmt.Fprintln(w, "no templates")
-		return e
+		_, err := fmt.Fprintln(w, "no templates")
+		return err
 	}
 	tw := tabwriter.NewWriter(w, 0, 0, 2, ' ', 0)
-	if _, e := fmt.Fprintln(tw, "NAME\tGUEST\tARCH\tROOT\tSIZE\tTPM\tCREATED\tSOURCE"); e != nil {
-		return e
+	if _, err := fmt.Fprintln(tw, "NAME\tGUEST\tARCH\tROOT\tSIZE\tTPM\tCREATED\tSOURCE"); err != nil {
+		return err
 	}
-	for _, t := range list {
-		tpm, root := t.TPM, t.RootFS
+	for _, tmpl := range list {
+		tpm, root := tmpl.TPM, tmpl.RootFS
 		if tpm == "" {
 			tpm = "-"
 		}
 		if root == "" {
 			root = "-"
 		}
-		if _, e := fmt.Fprintf(tw, "%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\n", printable(t.Name), t.GuestOS(), t.Arch(), printable(root), mib(t.Bytes), tpm, timeLabel(t.CreatedAt), printable(t.Source)); e != nil {
-			return e
+		if _, err := fmt.Fprintf(tw, "%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\n", printable(tmpl.Name), tmpl.GuestOS(), tmpl.Arch(), printable(root), mib(tmpl.Bytes), tpm, timeLabel(tmpl.CreatedAt), printable(tmpl.Source)); err != nil {
+			return err
 		}
 	}
 	return tw.Flush()
@@ -262,8 +262,8 @@ var logOrder = []string{"serial", "console", "hypervisor", "fsck", "tpm"}
 // files.
 func renderLogs(w io.Writer, data json.RawMessage) error {
 	var logs map[string][]string
-	if e := json.Unmarshal(data, &logs); e != nil {
-		return e
+	if err := json.Unmarshal(data, &logs); err != nil {
+		return err
 	}
 	names := []string{}
 	for _, name := range logOrder {
@@ -281,17 +281,17 @@ func renderLogs(w io.Writer, data json.RawMessage) error {
 		if i > 0 {
 			heading = "\n" + heading
 		}
-		if _, e := fmt.Fprintln(w, heading); e != nil {
-			return e
+		if _, err := fmt.Fprintln(w, heading); err != nil {
+			return err
 		}
 		if len(logs[name]) == 0 {
-			if _, e := fmt.Fprintln(w, "(empty)"); e != nil {
-				return e
+			if _, err := fmt.Fprintln(w, "(empty)"); err != nil {
+				return err
 			}
 		}
 		for _, line := range logs[name] {
-			if _, e := fmt.Fprintln(w, printable(strings.ReplaceAll(strings.ReplaceAll(line, "\r", ""), "\t", "        "))); e != nil {
-				return e
+			if _, err := fmt.Fprintln(w, printable(strings.ReplaceAll(strings.ReplaceAll(line, "\r", ""), "\t", "        "))); err != nil {
+				return err
 			}
 		}
 	}
@@ -301,29 +301,29 @@ func renderLogs(w io.Writer, data json.RawMessage) error {
 // renderStats prints the counters with a value on any vCPU, one column per
 // vCPU.
 func renderStats(w io.Writer, data json.RawMessage) error {
-	var s stats.VMStats
-	if e := json.Unmarshal(data, &s); e != nil {
-		return e
+	var vmStats stats.VMStats
+	if err := json.Unmarshal(data, &vmStats); err != nil {
+		return err
 	}
-	if len(s.VCPUs) == 0 {
-		_, e := fmt.Fprintln(w, "no vCPU statistics")
-		return e
+	if len(vmStats.VCPUs) == 0 {
+		_, err := fmt.Fprintln(w, "no vCPU statistics")
+		return err
 	}
 	// Counters are matched by description, in the first vCPU's order.
 	order := []string{}
 	values := map[string][]uint64{}
-	for i, cpu := range s.VCPUs {
+	for i, cpu := range vmStats.VCPUs {
 		for _, c := range cpu.Counters {
 			if _, ok := values[c.Description]; !ok {
 				order = append(order, c.Description)
-				values[c.Description] = make([]uint64, len(s.VCPUs))
+				values[c.Description] = make([]uint64, len(vmStats.VCPUs))
 			}
 			values[c.Description][i] = c.Value
 		}
 	}
 	// Names are left-aligned and values right-aligned under each vCPU.
 	rows := [][]string{{"COUNTER"}}
-	for _, cpu := range s.VCPUs {
+	for _, cpu := range vmStats.VCPUs {
 		rows[0] = append(rows[0], fmt.Sprintf("VCPU%d", cpu.ID))
 	}
 	for _, name := range order {
@@ -347,8 +347,8 @@ func renderStats(w io.Writer, data json.RawMessage) error {
 		for i, cell := range row[1:] {
 			line += fmt.Sprintf("  %*s", widths[i+1], cell)
 		}
-		if _, e := fmt.Fprintln(w, line); e != nil {
-			return e
+		if _, err := fmt.Fprintln(w, line); err != nil {
+			return err
 		}
 	}
 	shown := len(rows) - 1
@@ -357,8 +357,8 @@ func renderStats(w io.Writer, data json.RawMessage) error {
 		if hidden == 1 {
 			noun = "counter is"
 		}
-		_, e := fmt.Fprintf(w, "%d more %s zero on every vCPU; --json lists them\n", hidden, noun)
-		return e
+		_, err := fmt.Fprintf(w, "%d more %s zero on every vCPU; --json lists them\n", hidden, noun)
+		return err
 	}
 	return nil
 }

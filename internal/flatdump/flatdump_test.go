@@ -10,11 +10,11 @@ import (
 
 func flattened(records [][2]any, end bool) []byte {
 	var b bytes.Buffer
-	h := make([]byte, headerSize)
-	copy(h, signature)
-	binary.BigEndian.PutUint64(h[16:], 1)
-	binary.BigEndian.PutUint64(h[24:], 1)
-	b.Write(h)
+	header := make([]byte, headerSize)
+	copy(header, signature)
+	binary.BigEndian.PutUint64(header[16:], 1)
+	binary.BigEndian.PutUint64(header[24:], 1)
+	b.Write(header)
 	for _, r := range records {
 		data := r[1].([]byte)
 		_ = binary.Write(&b, binary.BigEndian, r[0].(int64))
@@ -32,27 +32,27 @@ func TestReassemble(t *testing.T) {
 	dir := t.TempDir()
 	src := filepath.Join(dir, "flat")
 	// Records may arrive out of order, as makedumpfile writes them.
-	if e := os.WriteFile(src, flattened([][2]any{{int64(8), []byte("   data")}, {int64(0), []byte("KDUMP   ")}}, true), 0600); e != nil {
-		t.Fatal(e)
+	if err := os.WriteFile(src, flattened([][2]any{{int64(8), []byte("   data")}, {int64(0), []byte("KDUMP   ")}}, true), 0600); err != nil {
+		t.Fatal(err)
 	}
-	if ok, e := Is(src); !ok || e != nil {
-		t.Fatal(ok, e)
+	if ok, err := Is(src); !ok || err != nil {
+		t.Fatal(ok, err)
 	}
 	dest := filepath.Join(dir, "out")
-	if e := Reassemble(src, dest, 1<<30); e != nil {
-		t.Fatal(e)
+	if err := Reassemble(src, dest, 1<<30); err != nil {
+		t.Fatal(err)
 	}
 	b, _ := os.ReadFile(dest)
 	if string(b) != "KDUMP      data" {
 		t.Fatalf("%q", b)
 	}
-	if e := os.WriteFile(src, flattened([][2]any{{int64(0), []byte("x")}}, false), 0600); e != nil {
-		t.Fatal(e)
+	if err := os.WriteFile(src, flattened([][2]any{{int64(0), []byte("x")}}, false), 0600); err != nil {
+		t.Fatal(err)
 	}
-	if e := Reassemble(src, filepath.Join(dir, "truncated"), 1<<30); e == nil {
+	if err := Reassemble(src, filepath.Join(dir, "truncated"), 1<<30); err == nil {
 		t.Fatal("accepted a truncated dump")
 	}
-	if _, e := os.Stat(filepath.Join(dir, "truncated")); !os.IsNotExist(e) {
+	if _, err := os.Stat(filepath.Join(dir, "truncated")); !os.IsNotExist(err) {
 		t.Fatal("left a partial output")
 	}
 }
@@ -67,21 +67,21 @@ func TestReassembleLimit(t *testing.T) {
 		"straddle": {{int64(10), []byte("0123456789")}},
 		"overflow": {{int64(9223372036854775807), []byte("x")}},
 	} {
-		if e := os.WriteFile(src, flattened(records, true), 0600); e != nil {
-			t.Fatal(e)
+		if err := os.WriteFile(src, flattened(records, true), 0600); err != nil {
+			t.Fatal(err)
 		}
 		dest := filepath.Join(dir, name)
-		if e := Reassemble(src, dest, 16); e == nil {
+		if err := Reassemble(src, dest, 16); err == nil {
 			t.Error(name, "accepted a record past the limit")
 		}
-		if _, e := os.Stat(dest); !os.IsNotExist(e) {
+		if _, err := os.Stat(dest); !os.IsNotExist(err) {
 			t.Error(name, "left a partial output")
 		}
 	}
-	if e := os.WriteFile(src, flattened([][2]any{{int64(6), []byte("0123456789")}}, true), 0600); e != nil {
-		t.Fatal(e)
+	if err := os.WriteFile(src, flattened([][2]any{{int64(6), []byte("0123456789")}}, true), 0600); err != nil {
+		t.Fatal(err)
 	}
-	if e := Reassemble(src, filepath.Join(dir, "fits"), 16); e != nil {
-		t.Fatal(e)
+	if err := Reassemble(src, filepath.Join(dir, "fits"), 16); err != nil {
+		t.Fatal(err)
 	}
 }

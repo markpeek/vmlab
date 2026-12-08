@@ -31,24 +31,24 @@ func fileController(t *testing.T) (string, *runner.Real, *Controller) {
 
 func TestFileStorageLifecycle(t *testing.T) {
 	_, r, c := fileController(t)
-	v := createTest(t, c, "file-one", true, true)
+	vm := createTest(t, c, "file-one", true, true)
 	second := createTest(t, c, "file-two", false, true)
-	if v.StorageBackend != config.StorageFile || v.Dataset != "" || v.DumpDataset != "" {
-		t.Fatal(v)
+	if vm.StorageBackend != config.StorageFile || vm.Dataset != "" || vm.DumpDataset != "" {
+		t.Fatal(vm)
 	}
-	if err := c.checkFile(v.Disk); err != nil {
+	if err := c.checkFile(vm.Disk); err != nil {
 		t.Fatal(err)
 	}
-	if err := c.checkFile(v.DumpDevice); err != nil {
+	if err := c.checkFile(vm.DumpDevice); err != nil {
 		t.Fatal(err)
 	}
-	if info, err := os.Stat(v.DumpDevice); err != nil || info.Size() != 4096 {
+	if info, err := os.Stat(vm.DumpDevice); err != nil || info.Size() != 4096 {
 		t.Fatal(info, err)
 	}
-	if !slices.Contains(bhyveArgs(c, v), "2,virtio-blk,"+v.Disk) || !slices.Contains(bhyveArgs(c, v), "3,virtio-blk,"+v.DumpDevice) {
-		t.Fatal(bhyveArgs(c, v))
+	if !slices.Contains(bhyveArgs(c, vm), "2,virtio-blk,"+vm.Disk) || !slices.Contains(bhyveArgs(c, vm), "3,virtio-blk,"+vm.DumpDevice) {
+		t.Fatal(bhyveArgs(c, vm))
 	}
-	writeTest(t, v.Disk, "changed disk")
+	writeTest(t, vm.Disk, "changed disk")
 	original, err := os.ReadFile(c.filePath("templates", "base.raw"))
 	if err != nil {
 		t.Fatal(err)
@@ -57,28 +57,28 @@ func TestFileStorageLifecycle(t *testing.T) {
 	if err != nil || !bytes.Equal(original, other) || !bytes.HasPrefix(original, []byte("disk")) {
 		t.Fatal("template/VM isolation failed", err)
 	}
-	if _, err = c.start(v.Name); err != nil {
+	if _, err = c.start(vm.Name); err != nil {
 		t.Fatal(err)
 	}
-	if info, err := os.Stat(c.runtime(v.Name)); err != nil || info.Mode().Perm() != 0750 {
+	if info, err := os.Stat(c.runtime(vm.Name)); err != nil || info.Mode().Perm() != 0750 {
 		t.Fatal("runtime is writable by the lab group", err)
 	}
-	if _, err = c.stop(v.Name, false); err != nil {
+	if _, err = c.stop(vm.Name, false); err != nil {
 		t.Fatal(err)
 	}
-	if _, err = c.start(v.Name); err != nil {
+	if _, err = c.start(vm.Name); err != nil {
 		t.Fatal(err)
 	}
-	if _, err = c.stop(v.Name, false); err != nil {
+	if _, err = c.stop(vm.Name, false); err != nil {
 		t.Fatal(err)
 	}
-	if got, err := os.ReadFile(v.Disk); err != nil || string(got) != "changed disk" {
+	if got, err := os.ReadFile(vm.Disk); err != nil || string(got) != "changed disk" {
 		t.Fatal("disk lost across restart", err)
 	}
-	if err = c.destroy(v.Name, false); err != nil {
+	if err = c.destroy(vm.Name, false); err != nil {
 		t.Fatal(err)
 	}
-	if exists(filepath.Dir(v.Disk)) || exists(c.share(v.Name)) || !exists(second.Disk) {
+	if exists(filepath.Dir(vm.Disk)) || exists(c.share(vm.Name)) || !exists(second.Disk) {
 		t.Fatal("destroy removed wrong resources")
 	}
 	if err = c.removeTemplate(protocol.Request{Name: "base", Confirm: true}); err != nil {
@@ -127,28 +127,28 @@ func TestFileStorageRollbackAndConfinement(t *testing.T) {
 	})
 	t.Run("symlinks and hard links", func(t *testing.T) {
 		dir, _, c := fileController(t)
-		v := createTest(t, c, "case", false, true)
+		vm := createTest(t, c, "case", false, true)
 		outside := filepath.Join(dir, "outside.raw")
 		writeTest(t, outside, "outside")
-		if err := os.Remove(v.Disk); err != nil {
+		if err := os.Remove(vm.Disk); err != nil {
 			t.Fatal(err)
 		}
-		if err := os.Symlink(outside, v.Disk); err != nil {
+		if err := os.Symlink(outside, vm.Disk); err != nil {
 			t.Fatal(err)
 		}
-		if err := c.checkFile(v.Disk); err == nil {
+		if err := c.checkFile(vm.Disk); err == nil {
 			t.Fatal("accepted image symlink")
 		}
-		if err := c.destroy(v.Name, false); err == nil {
+		if err := c.destroy(vm.Name, false); err == nil {
 			t.Fatal("destroy followed image symlink")
 		}
-		if err := os.Remove(v.Disk); err != nil {
+		if err := os.Remove(vm.Disk); err != nil {
 			t.Fatal(err)
 		}
-		if err := os.Link(outside, v.Disk); err != nil {
+		if err := os.Link(outside, vm.Disk); err != nil {
 			t.Fatal(err)
 		}
-		if err := c.checkFile(v.Disk); err == nil {
+		if err := c.checkFile(vm.Disk); err == nil {
 			t.Fatal("accepted hard-linked image")
 		}
 		if got, err := os.ReadFile(outside); err != nil || string(got) != "outside" {
@@ -165,20 +165,20 @@ func TestFileStorageRollbackAndConfinement(t *testing.T) {
 	})
 	t.Run("tampered state and backend switch", func(t *testing.T) {
 		_, _, c := fileController(t)
-		v := createTest(t, c, "case", false, true)
-		v.Disk = "/etc/rc.conf"
-		if err := c.save(v); err != nil {
+		vm := createTest(t, c, "case", false, true)
+		vm.Disk = "/etc/rc.conf"
+		if err := c.save(vm); err != nil {
 			t.Fatal(err)
 		}
-		if _, err := c.load(v.Name); err == nil {
+		if _, err := c.load(vm.Name); err == nil {
 			t.Fatal("accepted outside image")
 		}
-		v.Disk = filepath.Join(c.filePath("vms", v.Name), "disk.raw")
-		v.StorageBackend = ""
-		if err := c.save(v); err != nil {
+		vm.Disk = filepath.Join(c.filePath("vms", vm.Name), "disk.raw")
+		vm.StorageBackend = ""
+		if err := c.save(vm); err != nil {
 			t.Fatal(err)
 		}
-		if _, err := c.load(v.Name); err == nil {
+		if _, err := c.load(vm.Name); err == nil {
 			t.Fatal("reinterpreted legacy ZFS record as file storage")
 		}
 	})
@@ -242,13 +242,13 @@ type imageRunner struct {
 	original string
 }
 
-func (r *imageRunner) Run(_ context.Context, p string, args []string, _ []byte) (runner.Output, error) {
-	r.records = append(r.records, runner.Command{Program: p, Args: append([]string{}, args...)})
-	if r.fail != "" && strings.Contains(p+" "+strings.Join(args, " "), r.fail) {
+func (r *imageRunner) Run(_ context.Context, program string, args []string, _ []byte) (runner.Output, error) {
+	r.records = append(r.records, runner.Command{Program: program, Args: append([]string{}, args...)})
+	if r.fail != "" && strings.Contains(program+" "+strings.Join(args, " "), r.fail) {
 		return runner.Output{}, fmt.Errorf("injected %s failure", r.fail)
 	}
 	text := ""
-	switch p {
+	switch program {
 	case "/sbin/mount":
 		if slices.Equal(args, []string{"-p"}) {
 			for device, path := range r.mounts {
@@ -316,11 +316,11 @@ func TestImageRecovery(t *testing.T) {
 	}{{"leftover", "", "owned", true}, {"foreign mount", "", "foreign", false}, {"unmount failure", "umount", "owned", false}, {"detach failure", "-d", "", false}, {"discovery failure", "-l", "", false}} {
 		t.Run(scenario.name, func(t *testing.T) {
 			_, _, c := fileController(t)
-			v := createTest(t, c, "case", false, true)
+			vm := createTest(t, c, "case", false, true)
 			c.Config.DryRun = false
-			mountpoint := filepath.Join(c.runtime(v.Name), "mount")
+			mountpoint := filepath.Join(c.runtime(vm.Name), "mount")
 			r := &imageRunner{
-				images: map[string]string{"md7": v.Disk, "md8": "/some/other/image"},
+				images: map[string]string{"md7": vm.Disk, "md8": "/some/other/image"},
 				mounts: map[string]string{},
 				fail:   scenario.fail,
 			}
@@ -331,7 +331,7 @@ func TestImageRecovery(t *testing.T) {
 				r.mounts["/dev/md7p2"] = "/somewhere/else"
 			}
 			c.Runner = r
-			err := c.releaseImage(v.Disk, mountpoint)
+			err := c.releaseImage(vm.Disk, mountpoint)
 			if (err == nil) != scenario.success {
 				t.Fatal(err)
 			}
@@ -352,12 +352,12 @@ func TestImageRecovery(t *testing.T) {
 	}
 	t.Run("callback cleanup", func(t *testing.T) {
 		_, _, c := fileController(t)
-		v := createTest(t, c, "case", false, true)
+		vm := createTest(t, c, "case", false, true)
 		c.Config.DryRun = false
 		r := &imageRunner{}
 		c.Runner = r
 		failure := errors.New("preparation failed")
-		if err := c.withImage(v.Disk, "", func(device string) error {
+		if err := c.withImage(vm.Disk, "", func(device string) error {
 			if device != "/dev/md7" {
 				t.Fatal(device)
 			}
@@ -378,17 +378,17 @@ func TestFileCollectionPreservesEvidence(t *testing.T) {
 	}{{"extract", "-k", true, false}, {"verify", "", false, false}, {"clear", "-c", true, false}, {"detach", "-d", true, false}, {"complete", "", true, true}} {
 		t.Run(scenario.name, func(t *testing.T) {
 			_, _, c := fileController(t)
-			v := createTest(t, c, "case", false, true)
-			writeTest(t, v.DumpDevice, "original crash dump")
+			vm := createTest(t, c, "case", false, true)
+			writeTest(t, vm.DumpDevice, "original crash dump")
 			c.Config.DryRun = false
 			c.Clock = fakeClock{}
 			r := &imageRunner{
 				fail:     scenario.fail,
 				extract:  scenario.extract,
-				original: v.DumpDevice,
+				original: vm.DumpDevice,
 			}
 			c.Runner = r
-			out, err := c.collect(v.Name)
+			out, err := c.collect(vm.Name)
 			if (err == nil) != scenario.success {
 				t.Fatal(out, err)
 			}
@@ -405,7 +405,7 @@ func TestFileCollectionPreservesEvidence(t *testing.T) {
 				t.Fatal("cleared unverified dump", r.cleared)
 			}
 			if !scenario.success {
-				got, err := os.ReadFile(v.DumpDevice)
+				got, err := os.ReadFile(vm.DumpDevice)
 				if err != nil || string(got) != "original crash dump" {
 					t.Fatal("original evidence changed", err)
 				}
@@ -419,7 +419,7 @@ func TestFileCollectionPreservesEvidence(t *testing.T) {
 				if len(r.images) != 0 {
 					t.Fatal("collection leaked devices")
 				}
-				if err = c.destroy(v.Name, false); err != nil {
+				if err = c.destroy(vm.Name, false); err != nil {
 					t.Fatal(err)
 				}
 				if !exists(record.DumpCopy) {
@@ -456,9 +456,9 @@ func TestFileDoctorDoesNotRequireZFS(t *testing.T) {
 
 func TestFilePreparationUsesMDPartitionAndDetaches(t *testing.T) {
 	_, _, c := fileController(t)
-	v := createTest(t, c, "prepared", false, true)
+	vm := createTest(t, c, "prepared", false, true)
 	c.Config.DryRun = false
-	mountpoint := filepath.Join(c.runtime(v.Name), "mount")
+	mountpoint := filepath.Join(c.runtime(vm.Name), "mount")
 	if err := makeGuestRoot(mountpoint); err != nil {
 		t.Fatal(err)
 	}
@@ -478,7 +478,7 @@ func TestFilePreparationUsesMDPartitionAndDetaches(t *testing.T) {
 		}
 		return r.Run(ctx, p, args, input)
 	})
-	if _, err := c.prepareGuest(v, false); err != nil {
+	if _, err := c.prepareGuest(vm, false); err != nil {
 		t.Fatal(err)
 	}
 	if len(r.images) != 0 || len(r.mounts) != 0 {
@@ -496,23 +496,23 @@ func TestFilePreparationUsesMDPartitionAndDetaches(t *testing.T) {
 
 func TestFileFailedCollectionCanRetryImmediately(t *testing.T) {
 	_, _, c := fileController(t)
-	v := createTest(t, c, "retry", false, true)
-	writeTest(t, v.DumpDevice, "crash evidence")
+	vm := createTest(t, c, "retry", false, true)
+	writeTest(t, vm.DumpDevice, "crash evidence")
 	c.Config.DryRun = false
 	c.Clock = fakeClock{}
-	r := &imageRunner{extract: false, original: v.DumpDevice}
+	r := &imageRunner{extract: false, original: vm.DumpDevice}
 	c.Runner = r
 	for range 3 {
-		if _, err := c.collect(v.Name); err == nil {
+		if _, err := c.collect(vm.Name); err == nil {
 			t.Fatal("accepted missing core")
 		}
 	}
 	r.extract = true
-	out, err := c.collect(v.Name)
+	out, err := c.collect(vm.Name)
 	if err != nil {
 		t.Fatal(err)
 	}
-	latest, err := latestRun(c.Config.ArtifactRoot, v.Name)
+	latest, err := latestRun(c.Config.ArtifactRoot, vm.Name)
 	if err != nil || latest != out {
 		t.Fatal("analysis would select wrong retry", latest, out, err)
 	}
@@ -536,16 +536,16 @@ func TestLegacyZFSRecordsRemainUsable(t *testing.T) {
 	if err := store.Write(c.path("templates", "base"), template); err != nil {
 		t.Fatal(err)
 	}
-	v := createTest(t, c, "legacy", false, true)
-	v.StorageBackend = ""
-	if err := c.save(v); err != nil {
+	vm := createTest(t, c, "legacy", false, true)
+	vm.StorageBackend = ""
+	if err := c.save(vm); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := c.load(v.Name); err != nil {
+	if _, err := c.load(vm.Name); err != nil {
 		t.Fatal(err)
 	}
 	c.Config.StorageBackend = config.StorageFile
-	if _, err := c.load(v.Name); err == nil {
+	if _, err := c.load(vm.Name); err == nil {
 		t.Fatal("legacy resource changed backend")
 	}
 }
@@ -645,9 +645,9 @@ func TestLatestRunValidatesAndOrdersRetrySuffixes(t *testing.T) {
 
 func TestFileGuestRejectsSymlinkMountAndCleansAttachment(t *testing.T) {
 	_, _, c := fileController(t)
-	v := createTest(t, c, "mount-link", false, true)
+	vm := createTest(t, c, "mount-link", false, true)
 	outside := t.TempDir()
-	mountpoint := filepath.Join(c.runtime(v.Name), "mount")
+	mountpoint := filepath.Join(c.runtime(vm.Name), "mount")
 	if err := os.MkdirAll(filepath.Dir(mountpoint), 0750); err != nil {
 		t.Fatal(err)
 	}
@@ -662,7 +662,7 @@ func TestFileGuestRejectsSymlinkMountAndCleansAttachment(t *testing.T) {
 		}
 		return r.Run(ctx, p, args, input)
 	})
-	if _, err := c.prepareGuest(v, false); err == nil {
+	if _, err := c.prepareGuest(vm, false); err == nil {
 		t.Fatal("mounted through symlink")
 	}
 	if len(r.images) != 0 {

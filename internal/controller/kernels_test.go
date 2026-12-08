@@ -74,8 +74,8 @@ func writeKernelTree(t *testing.T, dir, stamp string, modules ...string) {
 func storeFiles(t *testing.T, c *Controller) []string {
 	t.Helper()
 	out := []string{}
-	_ = filepath.WalkDir(filepath.Join(c.storeDir(), "sha256"), func(p string, d os.DirEntry, e error) error {
-		if e == nil && d.Type().IsRegular() {
+	_ = filepath.WalkDir(filepath.Join(c.storeDir(), "sha256"), func(p string, d os.DirEntry, err error) error {
+		if err == nil && d.Type().IsRegular() {
 			out = append(out, filepath.Base(p))
 		}
 		return nil
@@ -89,27 +89,27 @@ func TestKernelsShareStoredFiles(t *testing.T) {
 	before := len(storeFiles(t, c))
 	tree := filepath.Join(dir, "obj")
 	writeKernelTree(t, tree, "1", "if_a.ko")
-	if _, e := c.registerKernel(protocol.Request{Name: "one", Source: tree}); e != nil {
-		t.Fatal(e)
+	if _, err := c.registerKernel(protocol.Request{Name: "one", Source: tree}); err != nil {
+		t.Fatal(err)
 	}
 	if got := len(storeFiles(t, c)); got != before+4 {
 		t.Fatal("stored", got-before, "files")
 	}
 	// A rebuilt kernel with the same module stores two new files.
 	writeKernelTree(t, tree, "2")
-	k, e := c.registerKernel(protocol.Request{Name: "two", Source: tree})
-	if e != nil || k.NewBytes == 0 {
-		t.Fatal(k.NewBytes, e)
+	kern, err := c.registerKernel(protocol.Request{Name: "two", Source: tree})
+	if err != nil || kern.NewBytes == 0 {
+		t.Fatal(kern.NewBytes, err)
 	}
 	if got := len(storeFiles(t, c)); got != before+6 {
 		t.Fatal("stored", got-before, "files")
 	}
-	if _, e = c.registerKernel(protocol.Request{Name: "two", Source: tree}); e == nil {
+	if _, err = c.registerKernel(protocol.Request{Name: "two", Source: tree}); err == nil {
 		t.Fatal("replaced a kernel")
 	}
-	list, e := c.listKernels()
-	if e != nil || len(list) != 3 {
-		t.Fatal(list, e)
+	list, err := c.listKernels()
+	if err != nil || len(list) != 3 {
+		t.Fatal(list, err)
 	}
 	for _, u := range list {
 		if u.Name == "one" && (u.UniqueBytes == 0 || u.UniqueBytes >= u.Bytes) {
@@ -118,32 +118,32 @@ func TestKernelsShareStoredFiles(t *testing.T) {
 	}
 	// A kernel a VM boots can't be removed; once the VM is gone it can, and
 	// only the files no other kernel lists go.
-	if _, e = c.create(protocol.Request{
+	if _, err = c.create(protocol.Request{
 		Name:       "uses",
 		Template:   "base",
 		Kernel:     "one",
 		Disposable: true,
-	}); e != nil {
-		t.Fatal(e)
+	}); err != nil {
+		t.Fatal(err)
 	}
-	if e = c.removeKernel("one"); e == nil || !strings.Contains(e.Error(), "used by uses") {
-		t.Fatal(e)
+	if err = c.removeKernel("one"); err == nil || !strings.Contains(err.Error(), "used by uses") {
+		t.Fatal(err)
 	}
-	if e = c.destroy("uses", false); e != nil {
-		t.Fatal(e)
+	if err = c.destroy("uses", false); err != nil {
+		t.Fatal(err)
 	}
-	if e = c.removeKernel("one"); e != nil {
-		t.Fatal(e)
+	if err = c.removeKernel("one"); err != nil {
+		t.Fatal(err)
 	}
 	if got := len(storeFiles(t, c)); got != before+4 {
 		t.Fatal("kept", got-before, "files")
 	}
-	if e = c.removeKernel("one"); e == nil {
+	if err = c.removeKernel("one"); err == nil {
 		t.Fatal("removed a missing kernel")
 	}
 	c.Config.BuildMaxBytes = "100"
-	if _, e = c.registerKernel(protocol.Request{Name: "big", Source: tree}); e == nil || !strings.Contains(e.Error(), "build_max_bytes") {
-		t.Fatal(e)
+	if _, err = c.registerKernel(protocol.Request{Name: "big", Source: tree}); err == nil || !strings.Contains(err.Error(), "build_max_bytes") {
+		t.Fatal(err)
 	}
 }
 
@@ -153,42 +153,42 @@ func TestIncompleteBuildsAreRefused(t *testing.T) {
 	writeKernelTree(t, tree, "1", "if_a.ko")
 	// The linker has written a new kernel, but not yet its debug file.
 	writeTest(t, filepath.Join(tree, "kernel"), string(elfWithDebugLink(machineAMD64, "kernel.debug", 12345)))
-	if _, e := c.registerKernel(protocol.Request{Name: "partial", Source: tree}); e == nil || !strings.Contains(e.Error(), "in progress or failed") {
-		t.Fatal(e)
+	if _, err := c.registerKernel(protocol.Request{Name: "partial", Source: tree}); err == nil || !strings.Contains(err.Error(), "in progress or failed") {
+		t.Fatal(err)
 	}
 	writeKernelTree(t, tree, "1")
-	if e := os.Remove(filepath.Join(tree, "if_a.ko.debug")); e != nil {
-		t.Fatal(e)
+	if err := os.Remove(filepath.Join(tree, "if_a.ko.debug")); err != nil {
+		t.Fatal(err)
 	}
-	if _, e := c.registerKernel(protocol.Request{Name: "partial", Source: tree}); e == nil || !strings.Contains(e.Error(), "if_a.ko.debug, which is missing") {
-		t.Fatal(e)
+	if _, err := c.registerKernel(protocol.Request{Name: "partial", Source: tree}); err == nil || !strings.Contains(err.Error(), "if_a.ko.debug, which is missing") {
+		t.Fatal(err)
 	}
 	// Linux: the bzImage's release must be the modules'.
-	q := filepath.Join(dir, "linux")
+	path := filepath.Join(dir, "linux")
 	bz := make([]byte, 0x400)
 	copy(bz[0x202:], "HdrS")
 	binary.LittleEndian.PutUint16(bz[0x20e:], 0x100)
 	copy(bz[0x300:], "6.1.0-old (builder@host) #1\x00")
-	writeTest(t, filepath.Join(q, "bzImage"), string(bz))
-	writeTest(t, filepath.Join(q, "vmlinux"), "vmlinux")
-	writeTest(t, filepath.Join(q, "lib/modules/6.12.0/kernel/x.ko"), "ko")
-	if _, e := c.registerKernel(protocol.Request{
+	writeTest(t, filepath.Join(path, "bzImage"), string(bz))
+	writeTest(t, filepath.Join(path, "vmlinux"), "vmlinux")
+	writeTest(t, filepath.Join(path, "lib/modules/6.12.0/kernel/x.ko"), "ko")
+	if _, err := c.registerKernel(protocol.Request{
 		Name:    "linux",
-		Source:  q,
+		Source:  path,
 		Kind:    model.KernelKindBundle,
 		GuestOS: model.Linux,
-	}); e == nil || !strings.Contains(e.Error(), "bzImage is release 6.1.0-old") {
-		t.Fatal(e)
+	}); err == nil || !strings.Contains(err.Error(), "bzImage is release 6.1.0-old") {
+		t.Fatal(err)
 	}
 	copy(bz[0x300:], "6.12.0 (builder@host) #1\x00")
-	writeTest(t, filepath.Join(q, "bzImage"), string(bz))
-	if k, e := c.registerKernel(protocol.Request{
+	writeTest(t, filepath.Join(path, "bzImage"), string(bz))
+	if kern, err := c.registerKernel(protocol.Request{
 		Name:    "linux",
-		Source:  q,
+		Source:  path,
 		Kind:    model.KernelKindBundle,
 		GuestOS: model.Linux,
-	}); e != nil || k.Release != "6.12.0" {
-		t.Fatal(k.Release, e)
+	}); err != nil || kern.Release != "6.12.0" {
+		t.Fatal(kern.Release, err)
 	}
 }
 
@@ -198,102 +198,102 @@ func TestBuildGenerations(t *testing.T) {
 	c.Config.GenerationsRetain = 2
 	tree := filepath.Join(dir, "obj")
 	writeKernelTree(t, tree, "1", "if_a.ko")
-	v, e := c.create(protocol.Request{
+	vm, err := c.create(protocol.Request{
 		Name:       "dev",
 		Template:   "base",
 		Build:      tree,
 		Disposable: true,
 	})
-	if e != nil || v.Build == nil || v.Generation != 1 || v.Kernel != "" {
-		t.Fatalf("%+v %v", v, e)
+	if err != nil || vm.Build == nil || vm.Generation != 1 || vm.Kernel != "" {
+		t.Fatalf("%+v %v", vm, err)
 	}
 	build := func(want uint32, changed ...string) {
 		t.Helper()
-		k, e := c.buildVM("dev")
-		if e != nil || k.Generation != want || !slices.Equal(k.Changed, changed) {
-			t.Fatal(k.Generation, k.Changed, e)
+		kern, err := c.buildVM("dev")
+		if err != nil || kern.Generation != want || !slices.Equal(kern.Changed, changed) {
+			t.Fatal(kern.Generation, kern.Changed, err)
 		}
 	}
 	build(1) // unchanged
 	writeKernelTree(t, tree, "2")
 	build(2, "kernel", "kernel.debug")
-	if v, e = c.start("dev"); e != nil || v.Booted == nil || v.Booted.Kernel != "dev#2" {
-		t.Fatalf("%+v %v", v.Booted, e)
+	if vm, err = c.start("dev"); err != nil || vm.Booted == nil || vm.Booted.Kernel != "dev#2" {
+		t.Fatalf("%+v %v", vm.Booted, err)
 	}
 	// vm start never reads the tree.
 	writeKernelTree(t, tree, "3")
-	if _, e = c.stop("dev", false); e != nil {
-		t.Fatal(e)
+	if _, err = c.stop("dev", false); err != nil {
+		t.Fatal(err)
 	}
-	if v, e = c.start("dev"); e != nil || v.Booted.Kernel != "dev#2" {
-		t.Fatal(v.Booted, e)
+	if vm, err = c.start("dev"); err != nil || vm.Booted.Kernel != "dev#2" {
+		t.Fatal(vm.Booted, err)
 	}
-	if _, e = c.stop("dev", false); e != nil {
-		t.Fatal(e)
+	if _, err = c.stop("dev", false); err != nil {
+		t.Fatal(err)
 	}
 	build(3, "kernel", "kernel.debug")
 	writeKernelTree(t, tree, "4")
 	build(4, "kernel", "kernel.debug")
 	// Retention keeps the newest two and the booted dev#2.
-	gens, e := c.generations("dev")
+	gens, err := c.generations("dev")
 	numbers := []uint32{}
 	for _, g := range gens {
 		numbers = append(numbers, g.Generation)
 	}
-	if e != nil || !slices.Equal(numbers, []uint32{2, 3, 4}) {
-		t.Fatal(numbers, e)
+	if err != nil || !slices.Equal(numbers, []uint32{2, 3, 4}) {
+		t.Fatal(numbers, err)
 	}
 	// Going back.
 	one := uint32(1)
-	if _, e = c.startWith("dev", false, &one); e == nil || !strings.Contains(e.Error(), "no generation 1") {
-		t.Fatal(e)
+	if _, err = c.startWith("dev", false, &one); err == nil || !strings.Contains(err.Error(), "no generation 1") {
+		t.Fatal(err)
 	}
 	two := uint32(2)
-	if v, e = c.startWith("dev", false, &two); e != nil || v.Generation != 2 || v.Booted.Kernel != "dev#2" {
-		t.Fatal(v.Generation, e)
+	if vm, err = c.startWith("dev", false, &two); err != nil || vm.Generation != 2 || vm.Booted.Kernel != "dev#2" {
+		t.Fatal(vm.Generation, err)
 	}
 	var argv struct {
 		Args []string `json:"args"`
 	}
-	if e = store.Read(filepath.Join(c.runtime("dev"), "hypervisor-argv.json"), &argv); e != nil {
-		t.Fatal(e)
+	if err = store.Read(filepath.Join(c.runtime("dev"), "hypervisor-argv.json"), &argv); err != nil {
+		t.Fatal(err)
 	}
 	// Pinning keeps a generation's files under a name.
-	pinned, e := c.pinGeneration(protocol.Request{
+	pinned, err := c.pinGeneration(protocol.Request{
 		Name:       "dev",
 		Kernel:     "dev-good",
 		Generation: &two,
 	})
-	if e != nil || pinned.Name != "dev-good" || pinned.VM != "" {
-		t.Fatalf("%+v %v", pinned, e)
+	if err != nil || pinned.Name != "dev-good" || pinned.VM != "" {
+		t.Fatalf("%+v %v", pinned, err)
 	}
-	use, e := c.listGenerations("dev")
-	if e != nil || len(use) != 3 || !use[0].Current || !use[0].BootedNow || !slices.Equal(use[0].PinnedAs, []string{"dev-good"}) {
-		t.Fatalf("%+v %v", use, e)
+	use, err := c.listGenerations("dev")
+	if err != nil || len(use) != 3 || !use[0].Current || !use[0].BootedNow || !slices.Equal(use[0].PinnedAs, []string{"dev-good"}) {
+		t.Fatalf("%+v %v", use, err)
 	}
 	// A run's kernel survives switching the VM and destroying it.
-	if _, e = c.stop("dev", true); e != nil {
-		t.Fatal(e)
+	if _, err = c.stop("dev", true); err != nil {
+		t.Fatal(err)
 	}
 	run := filepath.Join(c.Config.ArtifactRoot, "dev-1")
-	booted, e := c.bootedKernel(func() model.VM { v, _ := c.load("dev"); return v }())
-	if e != nil || booted.Name != "dev#2" {
-		t.Fatal(booted.Name, e)
+	booted, err := c.bootedKernel(func() model.VM { vm, _ := c.load("dev"); return vm }())
+	if err != nil || booted.Name != "dev#2" {
+		t.Fatal(booted.Name, err)
 	}
-	if e = store.Write(filepath.Join(run, "kernel.json"), booted); e != nil {
-		t.Fatal(e)
+	if err = store.Write(filepath.Join(run, "kernel.json"), booted); err != nil {
+		t.Fatal(err)
 	}
-	if v, e = c.setKernel(protocol.Request{Name: "dev", Kernel: "debug"}); e != nil || v.Build != nil || v.Kernel != "debug" {
-		t.Fatalf("%+v %v", v, e)
+	if vm, err = c.setKernel(protocol.Request{Name: "dev", Kernel: "debug"}); err != nil || vm.Build != nil || vm.Kernel != "debug" {
+		t.Fatalf("%+v %v", vm, err)
 	}
-	if e = c.destroy("dev", false); e != nil {
-		t.Fatal(e)
+	if err = c.destroy("dev", false); err != nil {
+		t.Fatal(err)
 	}
 	if exists(c.generationDir("dev")) {
 		t.Fatal("generations remain")
 	}
-	if _, e = c.verifiedKernel(booted); e != nil {
-		t.Fatal("a run lost its kernel:", e)
+	if _, err = c.verifiedKernel(booted); err != nil {
+		t.Fatal("a run lost its kernel:", err)
 	}
 	_ = r
 }
@@ -302,23 +302,23 @@ func TestSetKernelChecksTheGuest(t *testing.T) {
 	dir, _, c := testController(t)
 	seed(t, c, dir)
 	createTest(t, c, "case", false, true)
-	if _, e := c.start("case"); e != nil {
-		t.Fatal(e)
+	if _, err := c.start("case"); err != nil {
+		t.Fatal(err)
 	}
-	if _, e := c.setKernel(protocol.Request{Name: "case", Kernel: "debug"}); e == nil || !strings.Contains(e.Error(), "stop VM") {
-		t.Fatal(e)
+	if _, err := c.setKernel(protocol.Request{Name: "case", Kernel: "debug"}); err == nil || !strings.Contains(err.Error(), "stop VM") {
+		t.Fatal(err)
 	}
-	if _, e := c.stop("case", true); e != nil {
-		t.Fatal(e)
+	if _, err := c.stop("case", true); err != nil {
+		t.Fatal(err)
 	}
 	writeTest(t, filepath.Join(dir, "arm/kernel"), elfHeader(machineARM64))
 	writeTest(t, filepath.Join(dir, "arm/kernel.debug"), elfHeader(machineARM64))
-	if _, e := c.setKernel(protocol.Request{Name: "case", Build: filepath.Join(dir, "arm")}); e == nil || !strings.Contains(e.Error(), "is for arm64") {
-		t.Fatal(e)
+	if _, err := c.setKernel(protocol.Request{Name: "case", Build: filepath.Join(dir, "arm")}); err == nil || !strings.Contains(err.Error(), "is for arm64") {
+		t.Fatal(err)
 	}
-	v, e := c.load("case")
-	if e != nil || v.Kernel != "debug" || v.Build != nil {
-		t.Fatal("a refused change was kept", v, e)
+	vm, err := c.load("case")
+	if err != nil || vm.Kernel != "debug" || vm.Build != nil {
+		t.Fatal("a refused change was kept", vm, err)
 	}
 	for _, r := range []protocol.Request{{Name: "case"}, {
 		Name:   "case",
@@ -329,7 +329,7 @@ func TestSetKernelChecksTheGuest(t *testing.T) {
 		ModuleDirs: []string{dir},
 		Kernel:     "debug",
 	}} {
-		if _, e := c.setKernel(r); e == nil {
+		if _, err := c.setKernel(r); err == nil {
 			t.Fatal("accepted", r)
 		}
 	}
@@ -341,74 +341,74 @@ func TestOutOfTreeModules(t *testing.T) {
 	tree, mods := filepath.Join(dir, "obj"), filepath.Join(dir, "ebpf")
 	writeKernelTree(t, tree, "1", "if_a.ko")
 	writeKernelTree(t, mods, "1", "ebpf.ko", "ebpf_test.ko")
-	if e := os.Remove(filepath.Join(mods, "kernel")); e != nil {
-		t.Fatal(e)
+	if err := os.Remove(filepath.Join(mods, "kernel")); err != nil {
+		t.Fatal(err)
 	}
-	if e := os.Remove(filepath.Join(mods, "kernel.debug")); e != nil {
-		t.Fatal(e)
+	if err := os.Remove(filepath.Join(mods, "kernel.debug")); err != nil {
+		t.Fatal(err)
 	}
-	v, e := c.create(protocol.Request{
+	vm, err := c.create(protocol.Request{
 		Name:       "dev",
 		ModuleDirs: []string{mods},
 		Template:   "base",
 		Build:      tree,
 		Disposable: true,
 	})
-	if e != nil {
-		t.Fatal(e)
+	if err != nil {
+		t.Fatal(err)
 	}
-	k, e := c.kernelFor(v)
-	if e != nil {
-		t.Fatal(e)
+	kern, err := c.kernelFor(vm)
+	if err != nil {
+		t.Fatal(err)
 	}
 	roles := map[string]string{}
-	for _, f := range k.Files {
+	for _, f := range kern.Files {
 		roles[f.Path] = f.Role
 	}
-	if roles["extra/ebpf.ko"] != model.RoleExtra || roles["extra/ebpf.ko.debug"] != model.RoleExtraDebug || roles["if_a.ko"] != "" || len(k.ModuleDirs) != 1 {
-		t.Fatal(roles, k.ModuleDirs)
+	if roles["extra/ebpf.ko"] != model.RoleExtra || roles["extra/ebpf.ko.debug"] != model.RoleExtraDebug || roles["if_a.ko"] != "" || len(kern.ModuleDirs) != 1 {
+		t.Fatal(roles, kern.ModuleDirs)
 	}
 	// Installed in /boot/modules, without debug files, and removed when the
 	// build no longer has them.
 	root := filepath.Join(dir, "guest")
 	for _, p := range []string{"etc/ssh", "boot/kernel"} {
-		if e = os.MkdirAll(filepath.Join(root, p), 0700); e != nil {
-			t.Fatal(e)
+		if err = os.MkdirAll(filepath.Join(root, p), 0700); err != nil {
+			t.Fatal(err)
 		}
 	}
 	writeTest(t, filepath.Join(root, "etc/ssh/sshd_config"), "")
 	writeTest(t, filepath.Join(root, "boot/modules/theirs.ko"), "theirs")
-	if e = c.configureGuest(v, k, root); e != nil {
-		t.Fatal(e)
+	if err = c.configureGuest(vm, kern, root); err != nil {
+		t.Fatal(err)
 	}
 	for p, want := range map[string]bool{"boot/modules/ebpf.ko": true, "boot/modules/ebpf_test.ko": true, "boot/modules/ebpf.ko.debug": false, "boot/kernel/ebpf.ko": false, "boot/kernel/if_a.ko": true, "boot/modules/theirs.ko": true} {
 		if exists(filepath.Join(root, p)) != want {
 			t.Fatal(p, want)
 		}
 	}
-	if e = os.Remove(filepath.Join(mods, "ebpf_test.ko")); e != nil {
-		t.Fatal(e)
+	if err = os.Remove(filepath.Join(mods, "ebpf_test.ko")); err != nil {
+		t.Fatal(err)
 	}
-	if k, e = c.buildVM("dev"); e != nil || !slices.Contains(k.Changed, "extra/ebpf_test.ko (removed)") {
-		t.Fatal(k.Changed, e)
+	if kern, err = c.buildVM("dev"); err != nil || !slices.Contains(kern.Changed, "extra/ebpf_test.ko (removed)") {
+		t.Fatal(kern.Changed, err)
 	}
-	if v, e = c.load("dev"); e != nil {
-		t.Fatal(e)
+	if vm, err = c.load("dev"); err != nil {
+		t.Fatal(err)
 	}
-	if e = c.configureGuest(v, k, root); e != nil {
-		t.Fatal(e)
+	if err = c.configureGuest(vm, kern, root); err != nil {
+		t.Fatal(err)
 	}
 	if exists(filepath.Join(root, "boot/modules/ebpf_test.ko")) || !exists(filepath.Join(root, "boot/modules/ebpf.ko")) || !exists(filepath.Join(root, "boot/modules/theirs.ko")) {
 		t.Fatal("stale module handling")
 	}
 	// The seed payload carries them to /boot/modules too.
-	files, e := c.verifiedKernel(k)
-	if e != nil {
-		t.Fatal(e)
+	files, err := c.verifiedKernel(kern)
+	if err != nil {
+		t.Fatal(err)
 	}
-	payload, e := c.payloadFiles(v, k, files)
-	if e != nil {
-		t.Fatal(e)
+	payload, err := c.payloadFiles(vm, kern, files)
+	if err != nil {
+		t.Fatal(err)
 	}
 	paths := []string{}
 	for _, f := range payload {
@@ -419,28 +419,31 @@ func TestOutOfTreeModules(t *testing.T) {
 	}
 	// Analysis loads them, with their debug files, without --module.
 	run := filepath.Join(c.Config.ArtifactRoot, "dev-7")
-	extras, e := c.extraModules(run, files, map[string]bool{}, false)
-	if e != nil || len(extras) != 1 || filepath.Base(extras[0].Module) != "ebpf.ko" || !exists(extras[0].Debug) {
-		t.Fatalf("%+v %v", extras, e)
+	extras, err := c.extraModules(run, files, map[string]bool{}, false)
+	if err != nil || len(extras) != 1 || filepath.Base(extras[0].Module) != "ebpf.ko" || !exists(extras[0].Debug) {
+		t.Fatalf("%+v %v", extras, err)
 	}
-	if extras, e = c.extraModules(run, files, map[string]bool{"ebpf.ko": true}, false); e != nil || len(extras) != 0 {
-		t.Fatal("--module didn't take precedence", extras, e)
+	if m := extras[0]; filepath.Base(m.Source) != "ebpf.ko" || filepath.Base(m.DebugSource) != "ebpf.ko.debug" || m.ModuleSHA256 == m.DebugSHA256 || readTest(t, m.Module) == readTest(t, m.Debug) {
+		t.Fatalf("the module and its debug file are mixed up: %+v", m)
+	}
+	if extras, err = c.extraModules(run, files, map[string]bool{"ebpf.ko": true}, false); err != nil || len(extras) != 0 {
+		t.Fatal("--module didn't take precedence", extras, err)
 	}
 	// A module also in the kernel's tree, or in two directories, is refused.
 	writeKernelTree(t, filepath.Join(dir, "clash"), "1", "if_a.ko")
-	if _, e = c.registerKernel(protocol.Request{
+	if _, err = c.registerKernel(protocol.Request{
 		Name:       "clash",
 		Source:     tree,
 		ModuleDirs: []string{filepath.Join(dir, "clash")},
-	}); e == nil || !strings.Contains(e.Error(), "also in the kernel's tree") {
-		t.Fatal(e)
+	}); err == nil || !strings.Contains(err.Error(), "also in the kernel's tree") {
+		t.Fatal(err)
 	}
-	if _, e = c.registerKernel(protocol.Request{
+	if _, err = c.registerKernel(protocol.Request{
 		Name:       "twice",
 		Source:     tree,
 		ModuleDirs: []string{mods, mods},
-	}); e == nil || !strings.Contains(e.Error(), "is in both") {
-		t.Fatal(e)
+	}); err == nil || !strings.Contains(err.Error(), "is in both") {
+		t.Fatal(err)
 	}
 }
 
@@ -449,45 +452,54 @@ func TestLinuxOutOfTreeModules(t *testing.T) {
 	seedLinux(t, c, dir)
 	mods := filepath.Join(dir, "linux-extra")
 	writeTest(t, filepath.Join(mods, "probe.ko"), "probe")
-	k, e := c.registerKernel(protocol.Request{
+	kern, err := c.registerKernel(protocol.Request{
 		Name:       "with-extra",
 		Source:     filepath.Join(dir, "linux-build"),
 		ModuleDirs: []string{mods},
 		GuestOS:    model.Linux,
 	})
-	if e != nil {
-		t.Fatal(e)
+	if err != nil {
+		t.Fatal(err)
 	}
 	found := false
-	for _, f := range k.Files {
+	for _, f := range kern.Files {
 		found = found || f.Path == "lib/modules/6.12.0-vmlab/extra/probe.ko" && f.Role == model.RoleExtra
 	}
 	if !found {
-		t.Fatal(k.Files)
+		t.Fatal(kern.Files)
+	}
+	// Analysis loads it, though it has no separate debug file.
+	files, err := c.verifiedKernel(kern)
+	if err != nil {
+		t.Fatal(err)
+	}
+	extras, err := c.extraModules(filepath.Join(c.Config.ArtifactRoot, "dev-8"), files, map[string]bool{}, true)
+	if err != nil || len(extras) != 1 || filepath.Base(extras[0].Source) != "probe.ko" || readTest(t, extras[0].Module) != "probe" || extras[0].Debug != "" {
+		t.Fatalf("%+v %v", extras, err)
 	}
 }
 
 func TestRunExport(t *testing.T) {
 	dir, _, c := testController(t)
 	seed(t, c, dir)
-	v := createTest(t, c, "case", false, true)
-	k, e := c.kernelFor(v)
-	if e != nil {
-		t.Fatal(e)
+	vm := createTest(t, c, "case", false, true)
+	kern, err := c.kernelFor(vm)
+	if err != nil {
+		t.Fatal(err)
 	}
 	run := filepath.Join(c.Config.ArtifactRoot, "case-5")
-	if e = store.Write(filepath.Join(run, "kernel.json"), k); e != nil {
-		t.Fatal(e)
+	if err = store.Write(filepath.Join(run, "kernel.json"), kern); err != nil {
+		t.Fatal(err)
 	}
-	out, e := c.exportRun("case")
-	if e != nil || out != filepath.Join(run, "kernel") {
-		t.Fatal(out, e)
+	out, err := c.exportRun("case")
+	if err != nil || out != filepath.Join(run, "kernel") {
+		t.Fatal(out, err)
 	}
-	if b, e := os.ReadFile(filepath.Join(out, "kernel.debug")); e != nil || string(b) != "debug" {
-		t.Fatal(string(b), e)
+	if b, err := os.ReadFile(filepath.Join(out, "kernel.debug")); err != nil || string(b) != "debug" {
+		t.Fatal(string(b), err)
 	}
-	if _, e = c.exportRun("case"); e != nil {
-		t.Fatal("export is not repeatable:", e)
+	if _, err = c.exportRun("case"); err != nil {
+		t.Fatal("export is not repeatable:", err)
 	}
 }
 
@@ -504,42 +516,42 @@ func TestMigrationFromSymbolSets(t *testing.T) {
 		SHA256: hashOf("old debug"),
 		Bytes:  9,
 	}}
-	manifest, e := manifestHash(files)
-	if e != nil {
-		t.Fatal(e)
+	manifest, err := manifestHash(files)
+	if err != nil {
+		t.Fatal(err)
 	}
 	old := map[string]any{"schema_version": 2, "name": "old", "source_kind": "host-build", "source": "/usr/obj/x", "stored_at": filepath.Join(state, "symbol-files/old"), "files": files, "manifest_sha256": manifest, "created_at": 1}
 	writeJSON(t, filepath.Join(state, "symbols/old.json"), old)
 	writeTest(t, filepath.Join(state, "symbol-files/old/kernel"), "old kernel")
 	writeTest(t, filepath.Join(state, "symbol-files/old/kernel.debug"), "old debug")
 	seed(t, c, dir)
-	vm := createTest(t, c, "vm1", false, true)
+	created := createTest(t, c, "vm1", false, true)
 	raw := map[string]any{}
-	b, _ := os.ReadFile(c.path("vms", "vm1"))
-	_ = json.Unmarshal(b, &raw)
+	data, _ := os.ReadFile(c.path("vms", "vm1"))
+	_ = json.Unmarshal(data, &raw)
 	delete(raw, "kernel")
 	raw["symbols"], raw["schema_version"] = "old", 2
 	writeJSON(t, c.path("vms", "vm1"), raw)
 	// A run collected with a symbol set stays analyzable.
 	writeJSON(t, filepath.Join(c.Config.ArtifactRoot, "vm1-3/symbols.json"), old)
-	c2, e := New(c.Config, r)
-	if e != nil {
-		t.Fatal(e)
+	c2, err := New(c.Config, r)
+	if err != nil {
+		t.Fatal(err)
 	}
-	k, e := c2.namedKernel("old")
-	if e != nil || k.ManifestSHA256 != manifest || k.SourceKind != model.KernelKindBuild || k.SchemaVersion != model.SchemaVersion {
-		t.Fatalf("%+v %v", k, e)
+	kern, err := c2.namedKernel("old")
+	if err != nil || kern.ManifestSHA256 != manifest || kern.SourceKind != model.KernelKindBuild || kern.SchemaVersion != model.SchemaVersion {
+		t.Fatalf("%+v %v", kern, err)
 	}
-	if _, e = c2.verifiedKernel(k); e != nil {
-		t.Fatal(e)
+	if _, err = c2.verifiedKernel(kern); err != nil {
+		t.Fatal(err)
 	}
-	v, e := c2.load("vm1")
-	if e != nil || v.Kernel != "old" || v.Name != vm.Name {
-		t.Fatal(v.Kernel, e)
+	vm, err := c2.load("vm1")
+	if err != nil || vm.Kernel != "old" || vm.Name != created.Name {
+		t.Fatal(vm.Kernel, err)
 	}
-	run, e := runKernel(filepath.Join(c.Config.ArtifactRoot, "vm1-3"))
-	if e != nil || run.ManifestSHA256 != manifest {
-		t.Fatal(run, e)
+	run, err := runKernel(filepath.Join(c.Config.ArtifactRoot, "vm1-3"))
+	if err != nil || run.ManifestSHA256 != manifest {
+		t.Fatal(run, err)
 	}
 	for _, p := range []string{"symbols", "symbol-files"} {
 		if exists(filepath.Join(state, p)) {
@@ -547,8 +559,8 @@ func TestMigrationFromSymbolSets(t *testing.T) {
 		}
 	}
 	// A second start finds nothing to do.
-	if _, e = New(c.Config, r); e != nil {
-		t.Fatal(e)
+	if _, err = New(c.Config, r); err != nil {
+		t.Fatal(err)
 	}
 }
 
@@ -563,8 +575,8 @@ func TestMigrationStopsOnDamagedSymbolSet(t *testing.T) {
 	manifest, _ := manifestHash(files)
 	writeJSON(t, filepath.Join(state, "symbols/bad.json"), map[string]any{"schema_version": 2, "name": "bad", "files": files, "manifest_sha256": manifest})
 	writeTest(t, filepath.Join(state, "symbol-files/bad/kernel"), "changed")
-	if _, e := New(c.Config, r); e == nil || !strings.Contains(e.Error(), "symbol set bad") {
-		t.Fatal(e)
+	if _, err := New(c.Config, r); err == nil || !strings.Contains(err.Error(), "symbol set bad") {
+		t.Fatal(err)
 	}
 	if !exists(filepath.Join(state, "symbol-files/bad/kernel")) || !exists(filepath.Join(state, "symbols/bad.json")) {
 		t.Fatal("a failed migration removed the old layout")
@@ -621,9 +633,9 @@ func hashOf(s string) string {
 
 func writeJSON(t *testing.T, p string, v any) {
 	t.Helper()
-	b, e := json.Marshal(v)
-	if e != nil {
-		t.Fatal(e)
+	b, err := json.Marshal(v)
+	if err != nil {
+		t.Fatal(err)
 	}
 	writeTest(t, p, string(b))
 }

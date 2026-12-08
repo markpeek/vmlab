@@ -35,7 +35,7 @@ func gptImage(sector int, types ...[]byte) []byte {
 var efiType = gptType(0xc12a7328, 0xf81f, 0x11d2, [8]byte{0xba, 0x4b, 0x00, 0xa0, 0xc9, 0x3e, 0xc9, 0x3b})
 
 func TestImageRootFS(t *testing.T) {
-	for _, c := range []struct {
+	for _, tc := range []struct {
 		name string
 		img  []byte
 		want string
@@ -48,9 +48,9 @@ func TestImageRootFS(t *testing.T) {
 		{"no GPT", make([]byte, 64*512), ""},
 		{"too small", []byte("EFI PART"), ""},
 	} {
-		got, e := imageRootFS(bytes.NewReader(c.img), int64(len(c.img)))
-		if e != nil || got != c.want {
-			t.Errorf("%s: %q, %v; want %q", c.name, got, e, c.want)
+		got, err := imageRootFS(bytes.NewReader(tc.img), int64(len(tc.img)))
+		if err != nil || got != tc.want {
+			t.Errorf("%s: %q, %v; want %q", tc.name, got, err, tc.want)
 		}
 	}
 	// A header claiming more entries, or a table past the end, is ignored.
@@ -61,8 +61,8 @@ func TestImageRootFS(t *testing.T) {
 	} {
 		img := gptImage(512, freebsdZFSType)
 		corrupt(img)
-		if got, e := imageRootFS(bytes.NewReader(img), int64(len(img))); e != nil || got != "" {
-			t.Errorf("corrupt header: %q, %v", got, e)
+		if got, err := imageRootFS(bytes.NewReader(img), int64(len(img))); err != nil || got != "" {
+			t.Errorf("corrupt header: %q, %v", got, err)
 		}
 	}
 }
@@ -71,9 +71,9 @@ func FuzzImageRootFS(f *testing.F) {
 	f.Add(gptImage(512, freebsdZFSType))
 	f.Add(gptImage(4096, freebsdUFSType))
 	f.Fuzz(func(t *testing.T, b []byte) {
-		got, e := imageRootFS(bytes.NewReader(b), int64(len(b)))
-		if e != nil || !slices.Contains([]string{"", model.RootUFS, model.RootZFS}, got) {
-			t.Fatal(got, e)
+		got, err := imageRootFS(bytes.NewReader(b), int64(len(b)))
+		if err != nil || !slices.Contains([]string{"", model.RootUFS, model.RootZFS}, got) {
+			t.Fatal(got, err)
 		}
 	})
 }
@@ -83,28 +83,28 @@ func FuzzImageRootFS(f *testing.F) {
 func seedZFS(t *testing.T, c *Controller, dir string) {
 	t.Helper()
 	seed(t, c, dir)
-	if e := os.WriteFile(filepath.Join(dir, "zfs.raw"), gptImage(512, efiType, freebsdZFSType), 0600); e != nil {
-		t.Fatal(e)
+	if err := os.WriteFile(filepath.Join(dir, "zfs.raw"), gptImage(512, efiType, freebsdZFSType), 0600); err != nil {
+		t.Fatal(err)
 	}
-	if _, e := c.importTemplate(protocol.Request{Name: "zbase", Source: filepath.Join(dir, "zfs.raw")}); e != nil {
-		t.Fatal(e)
+	if _, err := c.importTemplate(protocol.Request{Name: "zbase", Source: filepath.Join(dir, "zfs.raw")}); err != nil {
+		t.Fatal(err)
 	}
 	writeTest(t, filepath.Join(dir, "zsymbols/kernel"), "kernel")
 	writeTest(t, filepath.Join(dir, "zsymbols/kernel.debug"), "debug")
 	writeTest(t, filepath.Join(dir, "zsymbols/zfs.ko"), "zfs")
 	// A build tree's module keeps its build path.
-	if ok, e := c.kernelHasZFS(model.Kernel{
+	if ok, err := c.kernelHasZFS(model.Kernel{
 		Name:  "build",
 		Files: []model.KernelFile{{Path: "modules/usr/src/sys/modules/zfs/zfs.ko"}},
-	}); !ok || e != nil {
-		t.Fatal("zfs.ko under its build path not found:", e)
+	}); !ok || err != nil {
+		t.Fatal("zfs.ko under its build path not found:", err)
 	}
-	if _, e := c.registerKernel(protocol.Request{
+	if _, err := c.registerKernel(protocol.Request{
 		Name:   "zdebug",
 		Source: filepath.Join(dir, "zsymbols"),
 		Kind:   model.KernelKindBundle,
-	}); e != nil {
-		t.Fatal(e)
+	}); err != nil {
+		t.Fatal(err)
 	}
 }
 
@@ -112,8 +112,8 @@ func TestZFSRootTemplatesUseSeed(t *testing.T) {
 	dir, r, c := testController(t)
 	seedZFS(t, c, dir)
 	var zbase model.Template
-	if e := readTemplate(c, "zbase", &zbase); e != nil || zbase.RootFS != model.RootZFS {
-		t.Fatal(zbase.RootFS, e)
+	if err := readTemplate(c, "zbase", &zbase); err != nil || zbase.RootFS != model.RootZFS {
+		t.Fatal(zbase.RootFS, err)
 	}
 	if !strings.Contains(commandLines(r.Records()), "zfs create -V 1048576 -o volmode=dev tank/vmlab/templates/zbase\n") {
 		t.Fatal("ZFS-root template volume is tasted by the host:\n", commandLines(r.Records()))
@@ -122,11 +122,11 @@ func TestZFSRootTemplatesUseSeed(t *testing.T) {
 		req := request(protocol.VMCreate, name)
 		req.Template, req.Kernel, req.Disposable, req.Provisioning = template, kernel, true, provisioning
 		response := c.Handle(context.Background(), req)
-		var v model.VM
+		var vm model.VM
 		if response.OK {
-			v, _ = c.load(name)
+			vm, _ = c.load(name)
 		}
-		return v, response
+		return vm, response
 	}
 	for _, bad := range []struct{ template, kernel, provisioning, want string }{
 		{"zbase", "zdebug", model.ProvisionMount, "has a ZFS root, which the host can't mount"},
@@ -138,9 +138,9 @@ func TestZFSRootTemplatesUseSeed(t *testing.T) {
 			t.Errorf("%+v: %q", bad, got.Message)
 		}
 	}
-	v, got := create("zfs-1", "zbase", "zdebug", "")
-	if !got.OK || v.Provisioning() != model.ProvisionSeed {
-		t.Fatal(v.Provisioning(), got.Message)
+	vm, got := create("zfs-1", "zbase", "zdebug", "")
+	if !got.OK || vm.Provisioning() != model.ProvisionSeed {
+		t.Fatal(vm.Provisioning(), got.Message)
 	}
 	if !strings.Contains(commandLines(r.Records()), "zfs clone -o volmode=dev tank/vmlab/templates/zbase@ready tank/vmlab/vms/zfs-1/disk\n") {
 		t.Fatal("seed VM's disk is tasted by the host")
@@ -153,11 +153,11 @@ func TestZFSRootTemplatesUseSeed(t *testing.T) {
 		t.Fatalf("set-kernel: %v %q", got.OK, got.Message)
 	}
 	// A UFS template can choose seed; mount stays the default there.
-	if v, got = create("ufs-seed", "base", "debug", model.ProvisionSeed); !got.OK || v.Provisioning() != model.ProvisionSeed {
-		t.Fatal(v.Provisioning(), got.Message)
+	if vm, got = create("ufs-seed", "base", "debug", model.ProvisionSeed); !got.OK || vm.Provisioning() != model.ProvisionSeed {
+		t.Fatal(vm.Provisioning(), got.Message)
 	}
-	if v, got = create("ufs-mount", "base", "debug", ""); !got.OK || v.Provisioning() != model.ProvisionMount {
-		t.Fatal(v.Provisioning(), got.Message)
+	if vm, got = create("ufs-mount", "base", "debug", ""); !got.OK || vm.Provisioning() != model.ProvisionMount {
+		t.Fatal(vm.Provisioning(), got.Message)
 	}
 	if strings.Contains(commandLines(r.Records()), "volmode=dev tank/vmlab/templates/base@ready tank/vmlab/vms/ufs-mount/disk") {
 		t.Fatal("a mount VM's disk must stay visible to GEOM")
@@ -169,23 +169,23 @@ func TestZFSRootTemplatesUseSeed(t *testing.T) {
 func TestBuiltInZFSIsFound(t *testing.T) {
 	_, _, c := testController(t)
 	for path, want := range map[string]bool{"/boot/kernel/zfs.ko": true, "/boot/kernel/if_bridge.ko": false} {
-		b, e := os.ReadFile(path)
-		if e != nil {
+		b, err := os.ReadFile(path)
+		if err != nil {
 			t.Skip("needs FreeBSD's ", path)
 		}
 		sum := c.storeTestBlob(t, b)
-		ok, e := c.kernelHasZFS(model.Kernel{
+		ok, err := c.kernelHasZFS(model.Kernel{
 			Name:  "k",
 			Files: []model.KernelFile{{Path: "kernel", SHA256: sum}},
 		})
-		if e != nil || ok != want {
-			t.Errorf("%s: %v, %v; want %v", path, ok, e, want)
+		if err != nil || ok != want {
+			t.Errorf("%s: %v, %v; want %v", path, ok, err, want)
 		}
 	}
 }
 
-func readTemplate(c *Controller, name string, t *model.Template) error {
-	return store.Read(c.path("templates", name), t)
+func readTemplate(c *Controller, name string, tmpl *model.Template) error {
+	return store.Read(c.path("templates", name), tmpl)
 }
 
 // storeTestBlob puts b in the kernel store and returns its hash.

@@ -32,21 +32,21 @@ var errNotRegular = errors.New("not a regular file")
 // openRegular opens name under root for reading without blocking on a FIFO,
 // and returns it only if it is a regular file.
 func openRegular(root *os.Root, name string) (*os.File, error) {
-	f, e := root.OpenFile(name, os.O_RDONLY|syscall.O_NONBLOCK, 0)
-	if e != nil {
-		return nil, e
+	f, err := root.OpenFile(name, os.O_RDONLY|syscall.O_NONBLOCK, 0)
+	if err != nil {
+		return nil, err
 	}
-	if e = checkRegular(f, name); e != nil {
+	if err = checkRegular(f, name); err != nil {
 		_ = f.Close()
-		return nil, e
+		return nil, err
 	}
 	return f, nil
 }
 
 func checkRegular(f *os.File, name string) error {
-	info, e := f.Stat()
-	if e != nil {
-		return e
+	info, err := f.Stat()
+	if err != nil {
+		return err
 	}
 	if !info.Mode().IsRegular() {
 		return fmt.Errorf("%s: %w", name, errNotRegular)
@@ -56,14 +56,14 @@ func checkRegular(f *os.File, name string) error {
 
 // readGuestFile reads a regular file of at most limit bytes.
 func readGuestFile(root *os.Root, name string, limit int64) ([]byte, error) {
-	f, e := openRegular(root, name)
-	if e != nil {
-		return nil, e
+	f, err := openRegular(root, name)
+	if err != nil {
+		return nil, err
 	}
 	defer func() { _ = f.Close() }()
-	b, e := io.ReadAll(io.LimitReader(f, limit+1))
-	if e != nil {
-		return nil, e
+	b, err := io.ReadAll(io.LimitReader(f, limit+1))
+	if err != nil {
+		return nil, err
 	}
 	if int64(len(b)) > limit {
 		return nil, fmt.Errorf("%s is larger than %d bytes", name, limit)
@@ -75,30 +75,30 @@ func readGuestFile(root *os.Root, name string, limit int64) ([]byte, error) {
 // perm if it is missing. Opening a FIFO for writing without blocking fails
 // when nothing reads it, and fstat refuses one that something does.
 func writeGuestFile(root *os.Root, name string, data []byte, perm fs.FileMode) error {
-	f, e := root.OpenFile(name, os.O_WRONLY|os.O_CREATE|syscall.O_NONBLOCK, perm)
-	if e != nil {
-		return e
+	f, err := root.OpenFile(name, os.O_WRONLY|os.O_CREATE|syscall.O_NONBLOCK, perm)
+	if err != nil {
+		return err
 	}
-	e = checkRegular(f, name)
-	if e == nil {
-		e = f.Truncate(0)
+	err = checkRegular(f, name)
+	if err == nil {
+		err = f.Truncate(0)
 	}
-	if e == nil {
-		_, e = f.Write(data)
+	if err == nil {
+		_, err = f.Write(data)
 	}
-	return errors.Join(e, f.Close())
+	return errors.Join(err, f.Close())
 }
 
 // readGuestDir lists at most maxGuestDir entries of a directory.
 func readGuestDir(root *os.Root, name string) ([]fs.DirEntry, error) {
-	f, e := root.OpenFile(name, os.O_RDONLY|syscall.O_NONBLOCK|syscall.O_DIRECTORY, 0)
-	if e != nil {
-		return nil, e
+	f, err := root.OpenFile(name, os.O_RDONLY|syscall.O_NONBLOCK|syscall.O_DIRECTORY, 0)
+	if err != nil {
+		return nil, err
 	}
 	defer func() { _ = f.Close() }()
-	entries, e := f.ReadDir(maxGuestDir + 1)
-	if e != nil && e != io.EOF {
-		return nil, e
+	entries, err := f.ReadDir(maxGuestDir + 1)
+	if err != nil && err != io.EOF {
+		return nil, err
 	}
 	if len(entries) > maxGuestDir {
 		return nil, fmt.Errorf("%s has more than %d entries", name, maxGuestDir)
@@ -110,10 +110,10 @@ func readGuestDir(root *os.Root, name string) ([]fs.DirEntry, error) {
 // most the guest's memory, plus the format's page descriptors and headers,
 // so anything larger is a crafted dump: kdump-tools writes the vmcore from
 // inside the guest, and a flattened dump's records choose their own offsets.
-func dumpLimit(v model.VM) (int64, error) {
-	mem, e := config.SizeBytes(v.Memory)
-	if e != nil {
-		return 0, e
+func dumpLimit(vm model.VM) (int64, error) {
+	mem, err := config.SizeBytes(vm.Memory)
+	if err != nil {
+		return 0, err
 	}
 	return int64(mem + mem/4 + 64<<20), nil
 }

@@ -80,41 +80,41 @@ func (r *Real) Records() []Command {
 	}
 	return out
 }
-func (r *Real) Run(ctx context.Context, p string, args []string, input []byte) (Output, error) {
+func (r *Real) Run(ctx context.Context, program string, args []string, input []byte) (Output, error) {
 	// Only a dry run records commands, for tests to inspect: a daemon would
 	// otherwise keep every command it ever ran.
 	if r.DryRun {
 		r.mu.Lock()
-		r.records = append(r.records, Command{p, append([]string{}, args...)})
+		r.records = append(r.records, Command{program, append([]string{}, args...)})
 		r.mu.Unlock()
 		return Output{}, nil
 	}
 	var limits Limits
 	if r.Limits != nil {
-		limits = r.Limits(p)
+		limits = r.Limits(program)
 	}
 	ctx, cancel := context.WithCancelCause(ctx)
 	defer cancel(nil)
 	if limits.Timeout > 0 {
 		var stop context.CancelFunc
-		ctx, stop = context.WithTimeoutCause(ctx, limits.Timeout, fmt.Errorf("%s ran longer than %s", p, limits.Timeout))
+		ctx, stop = context.WithTimeoutCause(ctx, limits.Timeout, fmt.Errorf("%s ran longer than %s", program, limits.Timeout))
 		defer stop()
 	}
-	cmd := exec.CommandContext(ctx, p, args...)
+	cmd := exec.CommandContext(ctx, program, args...)
 	cmd.WaitDelay = waitDelay
 	cmd.Stdin = bytes.NewReader(input)
-	overflow := func() { cancel(fmt.Errorf("%s printed more than %d bytes", p, limits.MaxOutput)) }
+	overflow := func() { cancel(fmt.Errorf("%s printed more than %d bytes", program, limits.MaxOutput)) }
 	out := &capped{max: limits.MaxOutput, over: overflow}
 	errout := &capped{max: limits.MaxOutput, over: overflow}
 	cmd.Stdout, cmd.Stderr = out, errout
-	e := cmd.Run()
+	err := cmd.Run()
 	o := Output{out.Bytes(), errout.Bytes()}
-	if e != nil {
+	if err != nil {
 		// Report why the command was killed, not just the signal.
 		if cause := context.Cause(ctx); cause != nil && ctx.Err() != nil {
-			return o, fmt.Errorf("%s: killed: %w", p, cause)
+			return o, fmt.Errorf("%s: killed: %w", program, cause)
 		}
-		return o, fmt.Errorf("%s: %w: %s", p, e, o.Stderr)
+		return o, fmt.Errorf("%s: %w: %s", program, err, o.Stderr)
 	}
 	return o, nil
 }

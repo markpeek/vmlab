@@ -23,8 +23,8 @@ func TestShutdownDoesNotCancelARunningRequest(t *testing.T) {
 	ctx, stop := context.WithCancel(context.Background())
 	var mu sync.Mutex
 	var cancelled []string
-	c.Runner = functionRunner(func(cmdCtx context.Context, p string, args []string, in []byte) (runner.Output, error) {
-		line := p + " " + strings.Join(args, " ")
+	c.Runner = functionRunner(func(cmdCtx context.Context, program string, args []string, in []byte) (runner.Output, error) {
+		line := program + " " + strings.Join(args, " ")
 		if strings.Contains(line, "clone") {
 			stop()
 			if cmdCtx.Err() != nil {
@@ -39,7 +39,7 @@ func TestShutdownDoesNotCancelARunningRequest(t *testing.T) {
 			cancelled = append(cancelled, line)
 			mu.Unlock()
 		}
-		return r.Run(cmdCtx, p, args, in)
+		return r.Run(cmdCtx, program, args, in)
 	})
 	response := c.Handle(ctx, protocol.Request{
 		Version:   protocol.Version,
@@ -69,21 +69,21 @@ func TestShutdownDoesNotCancelARunningRequest(t *testing.T) {
 func TestZFSDestroyCanBeRetried(t *testing.T) {
 	dir, r, c := testController(t)
 	seed(t, c, dir)
-	v := createTest(t, c, "gone", false, true)
+	vm := createTest(t, c, "gone", false, true)
 	destroys := 0
 	c.Runner = functionRunner(func(ctx context.Context, p string, args []string, in []byte) (runner.Output, error) {
 		switch {
-		case p == zfs && args[0] == "list" && args[len(args)-1] == v.Dataset:
-			return runner.Output{}, fmt.Errorf("%s: exit status 1: cannot open '%s': dataset does not exist", zfs, v.Dataset)
+		case p == zfs && args[0] == "list" && args[len(args)-1] == vm.Dataset:
+			return runner.Output{}, fmt.Errorf("%s: exit status 1: cannot open '%s': dataset does not exist", zfs, vm.Dataset)
 		case p == zfs && args[0] == "destroy":
 			destroys++
 		}
 		return r.Run(ctx, p, args, in)
 	})
-	if e := c.destroy(v.Name, false); e != nil || destroys != 0 {
-		t.Fatal(e, destroys)
+	if err := c.destroy(vm.Name, false); err != nil || destroys != 0 {
+		t.Fatal(err, destroys)
 	}
-	if exists(c.path("vms", v.Name)) {
+	if exists(c.path("vms", vm.Name)) {
 		t.Fatal("the VM's record remains")
 	}
 }
@@ -95,13 +95,13 @@ func TestListReportsUnloadableVMs(t *testing.T) {
 	createTest(t, c, "good", false, true)
 	bad := createTest(t, c, "bad", false, true)
 	bad.Passthrough = []string{"9/9/9"}
-	if e := store.Write(c.path("vms", "bad"), bad); e != nil {
-		t.Fatal(e)
+	if err := store.Write(c.path("vms", "bad"), bad); err != nil {
+		t.Fatal(err)
 	}
 	writeTest(t, filepath.Join(c.stateDir("vms"), "Not-A-Name.json"), "{}")
-	vms, e := c.list()
-	if e != nil || len(vms) != 2 {
-		t.Fatal(vms, e)
+	vms, err := c.list()
+	if err != nil || len(vms) != 2 {
+		t.Fatal(vms, err)
 	}
 	if vms[0].Name != "bad" || vms[0].Problem == "" || vms[0].Template != "" || vms[1].Name != "good" || vms[1].Problem != "" {
 		t.Fatalf("%+v", vms)
@@ -114,12 +114,12 @@ func TestGarbageCollectionStopsAtUnreadableRuns(t *testing.T) {
 	dir, _, c := testController(t)
 	seed(t, c, dir)
 	writeTest(t, filepath.Join(c.Config.ArtifactRoot, "early-failure", "collection.json"), "{}")
-	if e := c.collectGarbage(); e != nil {
-		t.Fatal(e)
+	if err := c.collectGarbage(); err != nil {
+		t.Fatal(err)
 	}
 	writeTest(t, filepath.Join(c.Config.ArtifactRoot, "newer", "kernel.json"), `{"schema_version": 999}`)
-	if e := c.collectGarbage(); e == nil || !strings.Contains(e.Error(), "run newer") {
-		t.Fatal(e)
+	if err := c.collectGarbage(); err == nil || !strings.Contains(err.Error(), "run newer") {
+		t.Fatal(err)
 	}
 }
 
@@ -128,27 +128,27 @@ func TestGarbageCollectionStopsAtUnreadableRuns(t *testing.T) {
 func TestKernelRemoveKeepsAnUncollectedBoot(t *testing.T) {
 	dir, _, c := testController(t)
 	seed(t, c, dir)
-	if _, e := c.registerKernel(protocol.Request{
+	if _, err := c.registerKernel(protocol.Request{
 		Name:   "other",
 		Source: filepath.Join(dir, "symbols"),
 		Kind:   model.KernelKindBundle,
-	}); e != nil {
-		t.Fatal(e)
+	}); err != nil {
+		t.Fatal(err)
 	}
-	v := createTest(t, c, "crashed", false, true)
-	v.Kernel, v.Phase = "other", model.Stopped
-	v.Booted = &model.Boot{Kernel: "debug", Manifest: "x"}
-	if e := c.save(v); e != nil {
-		t.Fatal(e)
+	vm := createTest(t, c, "crashed", false, true)
+	vm.Kernel, vm.Phase = "other", model.Stopped
+	vm.Booted = &model.Boot{Kernel: "debug", Manifest: "x"}
+	if err := c.save(vm); err != nil {
+		t.Fatal(err)
 	}
-	if e := c.removeKernel("debug"); e == nil || !strings.Contains(e.Error(), "last booted by crashed") {
-		t.Fatal(e)
+	if err := c.removeKernel("debug"); err == nil || !strings.Contains(err.Error(), "last booted by crashed") {
+		t.Fatal(err)
 	}
-	v.Phase = model.Collected
-	if e := c.save(v); e != nil {
-		t.Fatal(e)
+	vm.Phase = model.Collected
+	if err := c.save(vm); err != nil {
+		t.Fatal(err)
 	}
-	if e := c.removeKernel("debug"); e != nil {
-		t.Fatal(e)
+	if err := c.removeKernel("debug"); err != nil {
+		t.Fatal(err)
 	}
 }

@@ -9,17 +9,17 @@ import (
 )
 
 func TestVersionsAndAtomicReplacement(t *testing.T) {
-	p := filepath.Join(t.TempDir(), "state.json")
-	v := model.Template{Record: model.NewRecord(), Name: "old"}
-	if e := Write(p, v); e != nil {
-		t.Fatal(e)
+	path := filepath.Join(t.TempDir(), "state.json")
+	tmpl := model.Template{Record: model.NewRecord(), Name: "old"}
+	if err := Write(path, tmpl); err != nil {
+		t.Fatal(err)
 	}
-	if e := Write(p, map[string]any{"name": "bad"}); e == nil {
+	if err := Write(path, map[string]any{"name": "bad"}); err == nil {
 		t.Fatal("unversioned write succeeded")
 	}
 	var got model.Template
-	if e := Read(p, &got); e != nil || got.Name != "old" {
-		t.Fatalf("%+v %v", got, e)
+	if err := Read(path, &got); err != nil || got.Name != "old" {
+		t.Fatalf("%+v %v", got, err)
 	}
 	var wg sync.WaitGroup
 	for i := 0; i < 8; i++ {
@@ -27,57 +27,57 @@ func TestVersionsAndAtomicReplacement(t *testing.T) {
 		go func() {
 			defer wg.Done()
 			for j := 0; j < 10; j++ {
-				if e := Write(p, v); e != nil {
-					t.Error(e)
+				if err := Write(path, tmpl); err != nil {
+					t.Error(err)
 				}
 				var r model.Template
-				if e := Read(p, &r); e != nil {
-					t.Error(e)
+				if err := Read(path, &r); err != nil {
+					t.Error(err)
 				}
 			}
 		}()
 	}
 	wg.Wait()
 	for _, body := range []string{`{"name":"legacy"}`, `{"schema_version":4}`, `{`} {
-		if e := os.WriteFile(p, []byte(body), 0600); e != nil {
-			t.Fatal(e)
+		if err := os.WriteFile(path, []byte(body), 0600); err != nil {
+			t.Fatal(err)
 		}
-		if e := Read(p, &got); e == nil {
+		if err := Read(path, &got); err == nil {
 			t.Fatal("read unsupported state")
 		}
-		b, e := os.ReadFile(p)
-		if e != nil || string(b) != body {
+		b, err := os.ReadFile(path)
+		if err != nil || string(b) != body {
 			t.Fatal("rejected state modified")
 		}
 	}
 }
 func TestReadsVersionOneRecordsWithDefaults(t *testing.T) {
 	p := filepath.Join(t.TempDir(), "vm.json")
-	if e := os.WriteFile(p, []byte(`{"schema_version":1,"name":"old","tap":"tap0"}`), 0600); e != nil {
-		t.Fatal(e)
+	if err := os.WriteFile(p, []byte(`{"schema_version":1,"name":"old","tap":"tap0"}`), 0600); err != nil {
+		t.Fatal(err)
 	}
-	var v model.VM
-	if e := Read(p, &v); e != nil {
-		t.Fatal(e)
+	var vm model.VM
+	if err := Read(p, &vm); err != nil {
+		t.Fatal(err)
 	}
-	if v.SchemaVersion != model.SchemaVersion || v.GuestOS() != model.FreeBSD || v.Hypervisor() != "bhyve" || v.Provisioning() != model.ProvisionMount {
-		t.Fatalf("%+v", v)
+	if vm.SchemaVersion != model.SchemaVersion || vm.GuestOS() != model.FreeBSD || vm.Hypervisor() != "bhyve" || vm.Provisioning() != model.ProvisionMount {
+		t.Fatalf("%+v", vm)
 	}
-	if e := Write(p, v); e != nil {
-		t.Fatal("upgraded record not writable:", e)
+	if err := Write(p, vm); err != nil {
+		t.Fatal("upgraded record not writable:", err)
 	}
 }
 func TestFailedWriteLeavesDestination(t *testing.T) {
 	dir := t.TempDir()
 	p := filepath.Join(dir, "record")
-	if e := os.Mkdir(p, 0700); e != nil {
-		t.Fatal(e)
+	if err := os.Mkdir(p, 0700); err != nil {
+		t.Fatal(err)
 	}
-	if e := Write(p, model.NewRecord()); e == nil {
+	if err := Write(p, model.NewRecord()); err == nil {
 		t.Fatal("replaced directory")
 	}
-	entries, e := os.ReadDir(dir)
-	if e != nil || len(entries) != 1 {
-		t.Fatalf("temporary file leaked: %v %v", entries, e)
+	entries, err := os.ReadDir(dir)
+	if err != nil || len(entries) != 1 {
+		t.Fatalf("temporary file leaked: %v %v", entries, err)
 	}
 }

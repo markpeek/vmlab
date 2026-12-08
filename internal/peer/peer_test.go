@@ -12,24 +12,24 @@ import (
 
 func TestFromConnReportsTheConnectingProcess(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "s")
-	l, e := net.ListenUnix("unix", &net.UnixAddr{Name: path, Net: "unix"})
-	if e != nil {
-		t.Fatal(e)
+	listener, err := net.ListenUnix("unix", &net.UnixAddr{Name: path, Net: "unix"})
+	if err != nil {
+		t.Fatal(err)
 	}
-	defer func() { _ = l.Close() }()
-	client, e := net.Dial("unix", path)
-	if e != nil {
-		t.Fatal(e)
+	defer func() { _ = listener.Close() }()
+	client, err := net.Dial("unix", path)
+	if err != nil {
+		t.Fatal(err)
 	}
 	defer func() { _ = client.Close() }()
-	server, e := l.AcceptUnix()
-	if e != nil {
-		t.Fatal(e)
+	server, err := listener.AcceptUnix()
+	if err != nil {
+		t.Fatal(err)
 	}
 	defer func() { _ = server.Close() }()
-	id, e := FromConn(server)
-	if e != nil {
-		t.Fatal(e)
+	id, err := FromConn(server)
+	if err != nil {
+		t.Fatal(err)
 	}
 	if id.UID != uint32(os.Geteuid()) {
 		t.Fatalf("uid %d, want %d", id.UID, os.Geteuid())
@@ -37,9 +37,9 @@ func TestFromConnReportsTheConnectingProcess(t *testing.T) {
 	if len(id.GIDs) == 0 || id.GIDs[0] != uint32(os.Getegid()) {
 		t.Fatalf("groups %v, want effective group %d first", id.GIDs, os.Getegid())
 	}
-	groups, e := os.Getgroups()
-	if e != nil {
-		t.Fatal(e)
+	groups, err := os.Getgroups()
+	if err != nil {
+		t.Fatal(err)
 	}
 	for _, g := range groups {
 		if !id.Partial && !slices.Contains(id.GIDs, uint32(g)) {
@@ -90,12 +90,12 @@ func TestParseAllowRejectsBadEntries(t *testing.T) {
 		{"user:al ice"},
 		{"*", "user:alice"},
 	} {
-		if _, e := ParseAllow(list); e == nil {
+		if _, err := ParseAllow(list); err == nil {
 			t.Errorf("%q accepted", list)
 		}
 	}
-	if _, e := ParseAllow([]string{"user:alice", "group:vmlab-net", "uid:5", "gid:6"}); e != nil {
-		t.Fatal(e)
+	if _, err := ParseAllow([]string{"user:alice", "group:vmlab-net", "uid:5", "gid:6"}); err != nil {
+		t.Fatal(err)
 	}
 }
 
@@ -118,11 +118,11 @@ func TestAllowPermits(t *testing.T) {
 	if everyone.Empty() || !everyone.Permits(dave) {
 		t.Fatal(`"*" must allow every user`)
 	}
-	a, e := ParseAllow([]string{"user:alice", "group:vmlab-net", "gid:3000"})
-	if e != nil {
-		t.Fatal(e)
+	a, err := ParseAllow([]string{"user:alice", "group:vmlab-net", "gid:3000"})
+	if err != nil {
+		t.Fatal(err)
 	}
-	for _, c := range []struct {
+	for _, tc := range []struct {
 		name string
 		id   Identity
 		want bool
@@ -137,8 +137,8 @@ func TestAllowPermits(t *testing.T) {
 			Partial: true,
 		}, true},
 	} {
-		if got := a.Permits(c.id); got != c.want {
-			t.Errorf("%s: got %v, want %v", c.name, got, c.want)
+		if got := a.Permits(tc.id); got != tc.want {
+			t.Errorf("%s: got %v, want %v", tc.name, got, tc.want)
 		}
 	}
 	byID, _ := ParseAllow([]string{"uid:1003"})

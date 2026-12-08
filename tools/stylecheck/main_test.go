@@ -2,6 +2,7 @@ package main
 
 import (
 	"go/ast"
+	"go/importer"
 	"go/parser"
 	"go/token"
 	"go/types"
@@ -14,13 +15,13 @@ import (
 func fixSwitches(t *testing.T, src string) (string, []string) {
 	t.Helper()
 	fset := token.NewFileSet()
-	file, e := parser.ParseFile(fset, "x.go", src, parser.ParseComments)
-	if e != nil {
-		t.Fatal(e)
+	file, err := parser.ParseFile(fset, "x.go", src, parser.ParseComments)
+	if err != nil {
+		t.Fatal(err)
 	}
 	info := &types.Info{Types: map[ast.Expr]types.TypeAndValue{}}
-	if _, e = (&types.Config{}).Check("x", fset, []*ast.File{file}, info); e != nil {
-		t.Fatal(e)
+	if _, err = (&types.Config{}).Check("x", fset, []*ast.File{file}, info); err != nil {
+		t.Fatal(err)
 	}
 	problems, edits := checkSwitches(fset, file, info, []byte(src))
 	out := []byte(src)
@@ -120,13 +121,13 @@ func fixPackage(t *testing.T, path, src string) (string, []string) {
 	var first []string
 	for pass := range 10 {
 		fset := token.NewFileSet()
-		file, e := parser.ParseFile(fset, "x.go", src, parser.ParseComments)
-		if e != nil {
-			t.Fatal(e)
+		file, err := parser.ParseFile(fset, "x.go", src, parser.ParseComments)
+		if err != nil {
+			t.Fatal(err)
 		}
 		info := &types.Info{Types: map[ast.Expr]types.TypeAndValue{}}
-		if _, e = (&types.Config{}).Check(path, fset, []*ast.File{file}, info); e != nil {
-			t.Fatal(e)
+		if _, err = (&types.Config{}).Check(path, fset, []*ast.File{file}, info); err != nil {
+			t.Fatal(err)
 		}
 		p1, e1 := checkSwitches(fset, file, info, []byte(src))
 		p2, e2 := checkLiterals(fset, file, info, []byte(src))
@@ -138,9 +139,9 @@ func fixPackage(t *testing.T, path, src string) (string, []string) {
 		if len(edits) == 0 {
 			return src, first
 		}
-		out, e := applyEdits([]byte(src), edits)
-		if e != nil {
-			t.Fatal(e)
+		out, err := applyEdits([]byte(src), edits)
+		if err != nil {
+			t.Fatal(err)
 		}
 		src = string(out)
 	}
@@ -244,10 +245,115 @@ var anonymous = struct{ Z, Y int }{Z: 2, Y: 1}
 	}
 }
 
+// Values are evaluated in the order written, so two with effects keep it.
+func TestReportsButKeepsFieldOrderWithEffects(t *testing.T) {
+	src := `package x
+
+type P struct{ A, B int }
+
+func next() int { return 1 }
+
+var calls = P{B: next(), A: next()}
+var conversions = P{B: int(2), A: len("a")}
+`
+	want := `package x
+
+type P struct{ A, B int }
+
+func next() int { return 1 }
+
+var calls = P{B: next(), A: next()}
+var conversions = P{A: len("a"), B: int(2)}
+`
+	got, problems := fixAll(t, src)
+	if got != want || len(problems) != 2 {
+		t.Fatalf("problems %q\n%s", problems, got)
+	}
+}
+
+// A case split over lines is reported, not rewritten.
+func TestReportsSplitCaseValues(t *testing.T) {
+	src := `package x
+
+func f(s string) int {
+	switch s {
+	case "b",
+		"a":
+		return 1
+	}
+	return 0
+}
+`
+	got, problems := fixSwitches(t, src)
+	if got != src || len(problems) != 1 {
+		t.Fatalf("problems %q\n%s", problems, got)
+	}
+}
+
 func TestFixesALiteralThatBreaksBothRules(t *testing.T) {
 	src := "package x\n\ntype P struct{ A, B, C int }\n\nvar p = P{C: 3, A: 1, B: 2}\n"
 	want := "package x\n\ntype P struct{ A, B, C int }\n\nvar p = P{\n\tA: 1,\n\tB: 2,\n\tC: 3,\n}\n"
 	if got, _ := fixAll(t, src); got != want {
 		t.Fatalf("got\n%s\nwant\n%s", got, want)
+	}
+}
+
+func TestChecksNames(t *testing.T) {
+	src := `package x
+
+import (
+	"errors"
+	"io"
+	"testing"
+)
+
+type node struct{}
+
+func (n *node) walk() {}
+
+func long(w io.Writer, r io.Reader, p []byte, tb *testing.T) error {
+	e := errors.New("x")
+	var k int
+	n := &node{}
+	for i := 0; i < 3; i++ {
+		k += i
+	}
+	_ = k
+	_ = n
+	_ = w
+	_ = r
+	_ = p
+	_ = tb
+	_ = 1
+	_ = 2
+	_ = 3
+	_ = 4
+	_ = 5
+	_ = 6
+	return e
+}
+
+func short() {
+	s := "fine here"
+	_ = s
+}
+`
+	fset := token.NewFileSet()
+	file, err := parser.ParseFile(fset, "x.go", src, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	info := &types.Info{Defs: map[*ast.Ident]types.Object{}}
+	if _, err = (&types.Config{Importer: importer.Default()}).Check("x", fset, []*ast.File{file}, info); err != nil {
+		t.Fatal(err)
+	}
+	got := checkNames(fset, file, info)
+	slices.Sort(got)
+	want := []string{
+		"14: name the error err, not e",
+		"15: k (int) is used across 18 lines; give it a descriptive name",
+	}
+	if !slices.Equal(got, want) {
+		t.Fatalf("got %q\nwant %q", got, want)
 	}
 }

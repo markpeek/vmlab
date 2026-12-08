@@ -9,10 +9,17 @@
 //     field on its own line.
 //   - order: a keyed literal of a struct type defined in this module lists
 //     its fields in the order the type declares them.
+//   - name: error variables are named err, and a one-letter local name's
+//     scope spans at most shortNameLines lines, except for receivers, a
+//     local sharing its type's receiver name, testing parameters, w and r
+//     for writers and readers, p for a Read or Write buffer, and integer
+//     loop indexes i and j.
 //
-// It loads the module's packages, tests included, for FreeBSD and Linux and
-// with the lab build tag, so every file is checked. With -fix it rewrites
-// the files instead of reporting.
+// It loads the module's packages, tests included, for FreeBSD and Linux
+// without cgo and with the lab build tag. Files only those builds leave
+// out, such as cgo files and *_other.go, aren't checked. With -fix it
+// rewrites the files instead of reporting, then reports what it couldn't
+// fix, such as literals with comments inside and cases split over lines.
 //
 // Usage, from the repository root:
 //
@@ -49,9 +56,9 @@ func main() {
 	if flag.NArg() > 0 {
 		root = flag.Arg(0)
 	}
-	root, e := filepath.Abs(root)
-	if e != nil {
-		fail(e)
+	root, err := filepath.Abs(root)
+	if err != nil {
+		fail(err)
 	}
 	if !*fix {
 		os.Exit(run(root, false))
@@ -60,7 +67,7 @@ func main() {
 	// nothing is left.
 	for range 10 {
 		if run(root, true) == 0 {
-			return
+			os.Exit(run(root, false))
 		}
 	}
 	fail(fmt.Errorf("problems left after ten passes"))
@@ -83,9 +90,9 @@ func run(root string, fix bool) int {
 			BuildFlags: []string{"-tags=lab"},
 			Env:        append(os.Environ(), "GOOS="+goos, "GOARCH=amd64", "CGO_ENABLED=0"),
 		}
-		pkgs, e := packages.Load(cfg, "./...")
-		if e != nil {
-			fail(e)
+		pkgs, err := packages.Load(cfg, "./...")
+		if err != nil {
+			fail(err)
 		}
 		if packages.PrintErrors(pkgs) > 0 {
 			os.Exit(1)
@@ -97,9 +104,9 @@ func run(root string, fix bool) int {
 					continue
 				}
 				seen[name] = true
-				src, e := os.ReadFile(name)
-				if e != nil {
-					fail(e)
+				src, err := os.ReadFile(name)
+				if err != nil {
+					fail(err)
 				}
 				p, ed := checkSwitches(pkg.Fset, file, pkg.TypesInfo, src)
 				problems[name] = append(problems[name], p...)
@@ -110,6 +117,7 @@ func run(root string, fix bool) int {
 				p, ed = checkFieldOrder(pkg.Fset, file, pkg.TypesInfo, src)
 				problems[name] = append(problems[name], p...)
 				edits[name] = append(edits[name], ed...)
+				problems[name] = append(problems[name], checkNames(pkg.Fset, file, pkg.TypesInfo)...)
 			}
 		}
 	}
@@ -122,8 +130,8 @@ func run(root string, fix bool) int {
 	for _, name := range files {
 		if fix {
 			if len(edits[name]) > 0 {
-				if e := apply(name, edits[name]); e != nil {
-					fail(e)
+				if err := apply(name, edits[name]); err != nil {
+					fail(err)
 				}
 				count++
 			}
@@ -142,21 +150,21 @@ func run(root string, fix bool) int {
 	return count
 }
 
-func fail(e error) {
-	fmt.Fprintln(os.Stderr, "stylecheck:", e)
+func fail(err error) {
+	fmt.Fprintln(os.Stderr, "stylecheck:", err)
 	os.Exit(2)
 }
 
 // apply makes edits to a file, then formats it. An edit inside another is
 // left for the next pass: the outer one was computed from the original text.
 func apply(name string, edits []edit) error {
-	src, e := os.ReadFile(name)
-	if e != nil {
-		return e
+	src, err := os.ReadFile(name)
+	if err != nil {
+		return err
 	}
-	out, e := applyEdits(src, edits)
-	if e != nil {
-		return fmt.Errorf("%s: %w", name, e)
+	out, err := applyEdits(src, edits)
+	if err != nil {
+		return fmt.Errorf("%s: %w", name, err)
 	}
 	return os.WriteFile(name, out, 0644)
 }
@@ -272,6 +280,17 @@ func checkFieldOrder(fset *token.FileSet, file *ast.File, info *types.Info, src 
 				return true
 			}
 		}
+		// Go evaluates the values in the order written, so values with
+		// effects that might depend on each other are left for a person.
+		effects := 0
+		for _, el := range lit.Elts {
+			if hasEffects(info, el.(*ast.KeyValueExpr).Value) {
+				effects++
+			}
+		}
+		if effects > 1 {
+			return true
+		}
 		elts := slices.Clone(lit.Elts)
 		slices.SortStableFunc(elts, func(a, b ast.Expr) int {
 			return index[a.(*ast.KeyValueExpr).Key.(*ast.Ident).Name] - index[b.(*ast.KeyValueExpr).Key.(*ast.Ident).Name]
@@ -288,6 +307,27 @@ func checkFieldOrder(fset *token.FileSet, file *ast.File, info *types.Info, src 
 		return true
 	})
 	return problems, edits
+}
+
+// hasEffects reports whether evaluating x calls a function or receives
+// from a channel. Conversions and builtins such as len don't count.
+func hasEffects(info *types.Info, x ast.Expr) bool {
+	found := false
+	ast.Inspect(x, func(n ast.Node) bool {
+		switch n := n.(type) {
+		case *ast.CallExpr:
+			tv, ok := info.Types[n.Fun]
+			if !ok || !tv.IsType() && !tv.IsBuiltin() {
+				found = true
+			}
+		case *ast.FuncLit:
+			return false
+		case *ast.UnaryExpr:
+			found = found || n.Op == token.ARROW
+		}
+		return !found
+	})
+	return found
 }
 
 // moduleStruct returns the struct type lit builds when this module defines
@@ -389,11 +429,15 @@ func checkSwitches(fset *token.FileSet, file *ast.File, info *types.Info, src []
 			}
 			sorted := slices.Clone(values)
 			slices.SortStableFunc(sorted, compare)
-			if !slices.Equal(values, sorted) && lineOf(src, offset(cc.Case)) == lineOf(src, offset(cc.Colon)) {
-				changed = true
+			if !slices.Equal(values, sorted) {
 				problems = append(problems, fmt.Sprintf("%d: case values not in order: %s", fset.Position(cc.Case).Line, strings.Join(values, ", ")))
-				head := string(src[offset(cc.Case):offset(cc.Colon)])
-				body = strings.Replace(body, head, "case "+strings.Join(sorted, ", "), 1)
+				// A case split over lines is reported but left as
+				// written, for its line breaks and comments.
+				if lineOf(src, offset(cc.Case)) == lineOf(src, offset(cc.Colon)) {
+					changed = true
+					head := string(src[offset(cc.Case):offset(cc.Colon)])
+					body = strings.Replace(body, head, "case "+strings.Join(sorted, ", "), 1)
+				}
 			}
 			chunks[i] = chunk{key: sorted[0], text: body}
 		}
@@ -465,3 +509,119 @@ func lineStart(src []byte, off int) int {
 func lineOf(src []byte, off int) int {
 	return strings.Count(string(src[:off]), "\n")
 }
+
+// shortNameLines is how many lines a one-letter name's scope may span: a
+// short name reads well only near its declaration.
+var shortNameLines = 15
+
+// checkNames reports error variables named e, which should be err, and
+// one-letter local names whose scope spans more than shortNameLines lines.
+// Receivers, testing parameters, w and r for writers and readers, and
+// integer loop indexes i and j keep their conventional short names.
+func checkNames(fset *token.FileSet, file *ast.File, info *types.Info) []string {
+	var problems []string
+	receivers := map[*ast.Ident]bool{}
+	for _, d := range file.Decls {
+		if fd, ok := d.(*ast.FuncDecl); ok && fd.Recv != nil {
+			for _, field := range fd.Recv.List {
+				for _, id := range field.Names {
+					receivers[id] = true
+				}
+			}
+		}
+	}
+	for id, obj := range info.Defs {
+		v, ok := obj.(*types.Var)
+		if !ok || v.IsField() || v.Parent() == nil || v.Pkg() == nil || v.Parent() == v.Pkg().Scope() || receivers[id] || len(id.Name) != 1 || id.Name == "_" {
+			continue
+		}
+		if fset.File(id.Pos()) != fset.File(file.Pos()) {
+			continue
+		}
+		line := fset.Position(id.Pos()).Line
+		if id.Name == "e" && types.Implements(v.Type(), errorType) {
+			problems = append(problems, fmt.Sprintf("%d: name the error err, not e", line))
+			continue
+		}
+		if conventionalShortName(id.Name, v.Type()) || receiverName(v.Type()) == id.Name {
+			continue
+		}
+		end := v.Parent().End()
+		if !end.IsValid() {
+			continue
+		}
+		if span := fset.Position(end).Line - line; span > shortNameLines {
+			problems = append(problems, fmt.Sprintf("%d: %s (%s) is used across %d lines; give it a descriptive name", line, id.Name, types.TypeString(v.Type(), shortQualifier), span))
+		}
+	}
+	return problems
+}
+
+var errorType = types.Universe.Lookup("error").Type().Underlying().(*types.Interface)
+
+// conventionalShortName reports a one-letter name Go code conventionally
+// uses whatever its scope.
+func conventionalShortName(name string, t types.Type) bool {
+	switch name {
+	case "b", "f", "t":
+		return isNamed(t, "testing", "B", "F", "T", "TB")
+	case "i", "j":
+		basic, ok := t.Underlying().(*types.Basic)
+		return ok && basic.Info()&types.IsInteger != 0
+	case "p":
+		// The buffer of io.Reader's Read and io.Writer's Write.
+		slice, ok := t.(*types.Slice)
+		return ok && types.Identical(slice.Elem(), types.Typ[types.Byte])
+	case "r":
+		return implements(t, "io", "Reader") || implements(t, "io", "ReaderAt")
+	case "w":
+		return implements(t, "io", "Writer")
+	}
+	return false
+}
+
+// isNamed reports whether t is, or points to, one of pkg's named types.
+func isNamed(t types.Type, pkg string, names ...string) bool {
+	if p, ok := t.(*types.Pointer); ok {
+		t = p.Elem()
+	}
+	n, ok := t.(*types.Named)
+	return ok && n.Obj().Pkg() != nil && n.Obj().Pkg().Path() == pkg && slices.Contains(names, n.Obj().Name())
+}
+
+// implements reports whether t has the methods of pkg's interface name,
+// matched by method name so io needn't be imported by the checked package.
+func implements(t types.Type, pkg, name string) bool {
+	methods := map[string]string{"Reader": "Read", "ReaderAt": "ReadAt", "Writer": "Write"}
+	set := types.NewMethodSet(t)
+	if _, ok := t.Underlying().(*types.Interface); !ok {
+		set = types.NewMethodSet(types.NewPointer(t))
+	}
+	for i := range set.Len() {
+		if set.At(i).Obj().Name() == methods[name] {
+			return true
+		}
+	}
+	return false
+}
+
+// receiverName is the receiver name t's methods use, such as c for
+// *Controller, so a local of that type can share it.
+func receiverName(t types.Type) string {
+	if p, ok := t.(*types.Pointer); ok {
+		t = p.Elem()
+	}
+	n, ok := t.(*types.Named)
+	if !ok {
+		return ""
+	}
+	for i := range n.NumMethods() {
+		if recv := n.Method(i).Signature().Recv(); recv != nil && recv.Name() != "" && recv.Name() != "_" {
+			return recv.Name()
+		}
+	}
+	return ""
+}
+
+// shortQualifier writes package-qualified types with the package name only.
+func shortQualifier(p *types.Package) string { return p.Name() }

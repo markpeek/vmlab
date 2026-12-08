@@ -50,12 +50,12 @@ func TestCreateEnforcesLimits(t *testing.T) {
 	}
 	// hw.vmm.maxcpu applies only to bhyve.
 	c.Config.MaxCPUs = 0
-	if e := c.checkLimits(model.VM{
+	if err := c.checkLimits(model.VM{
 		HypervisorName: config.QEMU,
 		CPUs:           8,
 		Memory:         "2G",
-	}, ""); e != nil {
-		t.Fatal(e)
+	}, ""); err != nil {
+		t.Fatal(err)
 	}
 }
 
@@ -68,9 +68,9 @@ func TestRunStartTakesCPUsAndMemory(t *testing.T) {
 	if response := c.Handle(context.Background(), r); !response.OK {
 		t.Fatal(response.Message)
 	}
-	v, e := c.load("sized")
-	if e != nil || v.CPUs != 3 || v.Memory != "3G" {
-		t.Fatal(v.CPUs, v.Memory, e)
+	vm, err := c.load("sized")
+	if err != nil || vm.CPUs != 3 || vm.Memory != "3G" {
+		t.Fatal(vm.CPUs, vm.Memory, err)
 	}
 }
 
@@ -97,8 +97,8 @@ func TestLoweredLimitBlocksStartUntilVMSet(t *testing.T) {
 	if response = c.Handle(context.Background(), set); !response.OK {
 		t.Fatal(response.Message)
 	}
-	if v, _ := c.load("big"); v.Memory != "1G" || v.CPUs != 2 {
-		t.Fatalf("memory %s, %d CPUs", v.Memory, v.CPUs)
+	if vm, _ := c.load("big"); vm.Memory != "1G" || vm.CPUs != 2 {
+		t.Fatalf("memory %s, %d CPUs", vm.Memory, vm.CPUs)
 	}
 	if response = c.Handle(context.Background(), request(protocol.VMStart, "big")); !response.OK {
 		t.Fatal(response.Message)
@@ -108,13 +108,13 @@ func TestLoweredLimitBlocksStartUntilVMSet(t *testing.T) {
 func TestVMSetRefusesRunningVMsAndEmptyRequests(t *testing.T) {
 	dir, _, c := testController(t)
 	seed(t, c, dir)
-	v := createTest(t, c, "vm", false, true)
+	vm := createTest(t, c, "vm", false, true)
 	if response := c.Handle(context.Background(), request(protocol.VMSet, "vm")); response.OK {
 		t.Fatal("vm set accepted a request with nothing to change")
 	}
 	c.Config.DryRun = false
 	c.Processes = &fakeProcesses{owned: true, live: true}
-	writeTest(t, filepath.Join(c.runtime(v.Name), "hypervisor.pid"), "42\n")
+	writeTest(t, filepath.Join(c.runtime(vm.Name), "hypervisor.pid"), "42\n")
 	cpus := uint16(4)
 	set := request(protocol.VMSet, "vm")
 	set.CPUs = &cpus
@@ -135,18 +135,18 @@ func TestRunningMemoryLimit(t *testing.T) {
 
 	// Each VM has the default 2G; stopped VMs don't count.
 	c.Config.MaxRunningMemory = "4G"
-	if e := c.checkRunningMemory(next); e != nil {
-		t.Fatal(e)
+	if err := c.checkRunningMemory(next); err != nil {
+		t.Fatal(err)
 	}
 	c.Config.MaxRunningMemory = "3G"
-	e := c.checkRunningMemory(next)
-	if e == nil || !strings.Contains(e.Error(), "4G of memory in running VMs") {
-		t.Fatalf("got %v", e)
+	err := c.checkRunningMemory(next)
+	if err == nil || !strings.Contains(err.Error(), "4G of memory in running VMs") {
+		t.Fatalf("got %v", err)
 	}
 	// A running VM isn't counted twice against itself.
 	c.Config.MaxRunningMemory = "2G"
-	if e = c.checkRunningMemory(running); e != nil {
-		t.Fatal(e)
+	if err = c.checkRunningMemory(running); err != nil {
+		t.Fatal(err)
 	}
 }
 
@@ -219,28 +219,28 @@ func TestCreateEnforcesDataDiskLimits(t *testing.T) {
 func TestDataDiskRecordsAreChecked(t *testing.T) {
 	dir, _, c := testController(t)
 	seed(t, c, dir)
-	v := createTest(t, c, "case", false, true)
+	vm := createTest(t, c, "case", false, true)
 	for _, disks := range [][]model.DataDisk{
 		make([]model.DataDisk, model.MaxDataDisks+1),
 		{{Size: "1G"}, {Size: "../x"}},
 	} {
-		bad := v
+		bad := vm
 		bad.DataDisks = disks
 		for i := range bad.DataDisks {
 			if bad.DataDisks[i].Size == "" {
 				bad.DataDisks[i].Size = "1G"
 			}
 		}
-		if e := c.validateVMStorage(bad); e == nil {
+		if err := c.validateVMStorage(bad); err == nil {
 			t.Errorf("accepted data disks %v", disks)
 		}
 	}
-	v.DataDisks = []model.DataDisk{{Size: "1G"}, {Size: "2G"}}
-	if e := c.validateVMStorage(v); e != nil {
-		t.Fatal(e)
+	vm.DataDisks = []model.DataDisk{{Size: "1G"}, {Size: "2G"}}
+	if err := c.validateVMStorage(vm); err != nil {
+		t.Fatal(err)
 	}
 	// Paths come from the VM's dataset, never from the record.
-	if got := c.dataDiskPaths(v); len(got) != 2 || got[1] != "/dev/zvol/"+v.Dataset+"/data1" {
+	if got := c.dataDiskPaths(vm); len(got) != 2 || got[1] != "/dev/zvol/"+vm.Dataset+"/data1" {
 		t.Fatal(got)
 	}
 }

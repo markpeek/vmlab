@@ -28,17 +28,17 @@ func TestSocketPathLimit(t *testing.T) {
 	fixed := len("/vms/") + len("/qemu/qmp-events.sock")
 	short := "a"
 	c.Config.SocketPath = filepath.Join("/", strings.Repeat("r", socketPathMax-fixed-len(short)-1), "s")
-	if e := c.checkSocketPaths(short); e != nil {
-		t.Fatal("a path of exactly the limit was refused:", e)
+	if err := c.checkSocketPaths(short); err != nil {
+		t.Fatal("a path of exactly the limit was refused:", err)
 	}
-	if e := c.checkSocketPaths(short + "b"); e == nil || !strings.Contains(e.Error(), "shorter VM name or socket_path") {
-		t.Fatal(e)
+	if err := c.checkSocketPaths(short + "b"); err == nil || !strings.Contains(err.Error(), "shorter VM name or socket_path") {
+		t.Fatal(err)
 	}
-	if _, e := c.create(protocol.Request{
+	if _, err := c.create(protocol.Request{
 		Name:     short + "b",
 		Template: "base",
 		Kernel:   "debug",
-	}); e == nil || !strings.Contains(e.Error(), "bytes long") {
-		t.Fatal("create accepted a VM whose sockets are too long:", e)
+	}); err == nil || !strings.Contains(err.Error(), "bytes long") {
+		t.Fatal("create accepted a VM whose sockets are too long:", err)
 	}
 }

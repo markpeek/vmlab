@@ -35,9 +35,9 @@ const maxGPTEntries = 1024
 // image without a GPT. Only I/O failures are errors.
 func imageRootFS(r io.ReaderAt, size int64) (string, error) {
 	for _, sector := range []int64{512, 4096} {
-		types, found, e := gptTypes(r, size, sector)
-		if e != nil {
-			return "", e
+		types, found, err := gptTypes(r, size, sector)
+		if err != nil {
+			return "", err
 		}
 		if !found {
 			continue
@@ -66,8 +66,8 @@ func gptTypes(r io.ReaderAt, size, sector int64) (types [][]byte, found bool, er
 		return nil, false, nil
 	}
 	header := make([]byte, 92)
-	if _, e := r.ReadAt(header, sector); e != nil {
-		return nil, false, ioError(e)
+	if _, err := r.ReadAt(header, sector); err != nil {
+		return nil, false, ioError(err)
 	}
 	if string(header[:8]) != "EFI PART" {
 		return nil, false, nil
@@ -84,8 +84,8 @@ func gptTypes(r io.ReaderAt, size, sector int64) (types [][]byte, found bool, er
 		return nil, false, nil
 	}
 	table := make([]byte, length)
-	if _, e := r.ReadAt(table, start); e != nil {
-		return nil, false, ioError(e)
+	if _, err := r.ReadAt(table, start); err != nil {
+		return nil, false, ioError(err)
 	}
 	empty := make([]byte, 16)
 	for i := int64(0); i < int64(count); i++ {
@@ -99,11 +99,11 @@ func gptTypes(r io.ReaderAt, size, sector int64) (types [][]byte, found bool, er
 
 // ioError drops a short read, which only means the image is too small to
 // hold what its header claims.
-func ioError(e error) error {
-	if e == io.EOF || e == io.ErrUnexpectedEOF {
+func ioError(err error) error {
+	if err == io.EOF || err == io.ErrUnexpectedEOF {
 		return nil
 	}
-	return e
+	return err
 }
 
 // zfsModuleSymbol is the module metadata symbol of FreeBSD's zfs module. A
@@ -113,9 +113,9 @@ const zfsModuleSymbol = "_mod_metadata_md_zfs"
 
 // kernelHasZFS reports whether a FreeBSD kernel can mount a ZFS root: it
 // ships zfs.ko, or has ZFS built in.
-func (c *Controller) kernelHasZFS(k model.Kernel) (bool, error) {
+func (c *Controller) kernelHasZFS(kern model.Kernel) (bool, error) {
 	kernel := ""
-	for _, f := range k.Files {
+	for _, f := range kern.Files {
 		if f.Role != "" {
 			continue
 		}
@@ -132,14 +132,14 @@ func (c *Controller) kernelHasZFS(k model.Kernel) (bool, error) {
 	if kernel == "" {
 		return false, nil
 	}
-	f, e := elf.Open(kernel)
-	if e != nil {
-		return false, fmt.Errorf("kernel %s: reading its symbols: %w", k.Name, e)
+	f, err := elf.Open(kernel)
+	if err != nil {
+		return false, fmt.Errorf("kernel %s: reading its symbols: %w", kern.Name, err)
 	}
 	defer func() { _ = f.Close() }()
-	symbols, e := f.Symbols()
-	if e != nil {
-		return false, fmt.Errorf("kernel %s: reading its symbols: %w", k.Name, e)
+	symbols, err := f.Symbols()
+	if err != nil {
+		return false, fmt.Errorf("kernel %s: reading its symbols: %w", kern.Name, err)
 	}
 	for _, s := range symbols {
 		if s.Name == zfsModuleSymbol {

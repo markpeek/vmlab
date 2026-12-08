@@ -27,24 +27,24 @@ func PrepareSocket(path string) error {
 	if !filepath.IsAbs(path) {
 		return fmt.Errorf("socket path must be absolute")
 	}
-	info, e := os.Lstat(path)
-	if os.IsNotExist(e) {
+	info, err := os.Lstat(path)
+	if os.IsNotExist(err) {
 		return nil
 	}
-	if e != nil {
-		return e
+	if err != nil {
+		return err
 	}
 	if info.Mode()&os.ModeSocket == 0 {
 		return fmt.Errorf("refusing to replace non-socket %s", path)
 	}
-	c, e := net.DialTimeout("unix", path, time.Second)
-	if e == nil {
+	c, err := net.DialTimeout("unix", path, time.Second)
+	if err == nil {
 		_ = c.Close()
 		return fmt.Errorf("another process is listening on %s", path)
 	}
 	// Only a refused connection proves this is a stale socket.
-	if !errors.Is(e, os.ErrNotExist) && !isRefused(e) {
-		return e
+	if !errors.Is(err, os.ErrNotExist) && !isRefused(err) {
+		return err
 	}
 	return os.Remove(path)
 }
@@ -53,58 +53,58 @@ func Run(ctx context.Context, cfg config.Config) error {
 		return fmt.Errorf("daemon must run as root unless dry_run is enabled")
 	}
 	cfg.Normalize()
-	if e := cfg.Validate(); e != nil {
-		return e
+	if err := cfg.Validate(); err != nil {
+		return err
 	}
-	if e := cfg.ResolveStorageRoots(); e != nil {
-		return e
+	if err := cfg.ResolveStorageRoots(); err != nil {
+		return err
 	}
-	group, e := user.LookupGroup(cfg.SocketGroup)
-	if e != nil {
-		return e
+	group, err := user.LookupGroup(cfg.SocketGroup)
+	if err != nil {
+		return err
 	}
-	gid, e := strconv.Atoi(group.Gid)
-	if e != nil {
-		return e
+	gid, err := strconv.Atoi(group.Gid)
+	if err != nil {
+		return err
 	}
-	if e = prepareDirectories(cfg, gid); e != nil {
-		return e
+	if err = prepareDirectories(cfg, gid); err != nil {
+		return err
 	}
-	if e = PrepareSocket(cfg.SocketPath); e != nil {
-		return e
+	if err = PrepareSocket(cfg.SocketPath); err != nil {
+		return err
 	}
-	c, e := controller.New(cfg, &runner.Real{DryRun: cfg.DryRun})
-	if e != nil {
-		return e
+	c, err := controller.New(cfg, &runner.Real{DryRun: cfg.DryRun})
+	if err != nil {
+		return err
 	}
-	listener, e := net.ListenUnix("unix", &net.UnixAddr{Name: cfg.SocketPath, Net: "unix"})
-	if e != nil {
-		return e
+	listener, err := net.ListenUnix("unix", &net.UnixAddr{Name: cfg.SocketPath, Net: "unix"})
+	if err != nil {
+		return err
 	}
 	defer func() { _ = listener.Close() }()
-	if e = os.Chown(cfg.SocketPath, -1, gid); e != nil {
-		return e
+	if err = os.Chown(cfg.SocketPath, -1, gid); err != nil {
+		return err
 	}
-	if e = os.Chmod(cfg.SocketPath, 0660); e != nil {
-		return e
+	if err = os.Chmod(cfg.SocketPath, 0660); err != nil {
+		return err
 	}
 	var wg sync.WaitGroup
 	defer wg.Wait()
 	go func() { <-ctx.Done(); _ = listener.Close() }()
 	for {
-		conn, e := listener.AcceptUnix()
-		if e != nil {
+		conn, err := listener.AcceptUnix()
+		if err != nil {
 			if ctx.Err() != nil {
 				return nil
 			}
-			return e
+			return err
 		}
 		wg.Add(1)
 		go func() {
 			defer wg.Done()
 			defer func() { _ = conn.Close() }()
-			if e := Serve(identify(ctx, conn, c)); e != nil {
-				_, _ = fmt.Fprintln(os.Stderr, "vmlabd:", e)
+			if err := Serve(identify(ctx, conn, c)); err != nil {
+				_, _ = fmt.Fprintln(os.Stderr, "vmlabd:", err)
 			}
 		}()
 	}
@@ -118,9 +118,9 @@ type Handler interface {
 // connection whose credentials can't be read is answered with the error
 // and never handled.
 func identify(ctx context.Context, conn *net.UnixConn, h Handler) (context.Context, net.Conn, Handler) {
-	id, e := peer.FromConn(conn)
-	if e != nil {
-		return ctx, conn, refuse{e}
+	id, err := peer.FromConn(conn)
+	if err != nil {
+		return ctx, conn, refuse{err}
 	}
 	return peer.NewContext(ctx, id), conn, h
 }
@@ -132,28 +132,28 @@ func (r refuse) Handle(context.Context, protocol.Request) protocol.Response {
 	return protocol.Failure(r.err)
 }
 
-func Serve(ctx context.Context, conn net.Conn, h Handler) error {
-	if e := conn.SetDeadline(time.Now().Add(30 * time.Second)); e != nil {
-		return e
+func Serve(ctx context.Context, conn net.Conn, target Handler) error {
+	if err := conn.SetDeadline(time.Now().Add(30 * time.Second)); err != nil {
+		return err
 	}
 	// LimitedReader bounds allocation even when a peer never sends a newline.
 	reader := bufio.NewReader(io.LimitReader(conn, protocol.MaxRequest+1))
-	line, e := reader.ReadBytes('\n')
-	if e != nil {
-		return fmt.Errorf("request must end with newline: %w", e)
+	line, err := reader.ReadBytes('\n')
+	if err != nil {
+		return fmt.Errorf("request must end with newline: %w", err)
 	}
 	if len(line) > protocol.MaxRequest {
 		return fmt.Errorf("request exceeds 1 MiB")
 	}
-	r, e := protocol.Decode(line)
+	r, err := protocol.Decode(line)
 	var response protocol.Response
-	if e != nil {
-		response = protocol.Failure(fmt.Errorf("invalid request: %w", e))
+	if err != nil {
+		response = protocol.Failure(fmt.Errorf("invalid request: %w", err))
 	} else {
-		response = h.Handle(ctx, r)
+		response = target.Handle(ctx, r)
 	}
-	if e = conn.SetWriteDeadline(time.Now().Add(30 * time.Second)); e != nil {
-		return e
+	if err = conn.SetWriteDeadline(time.Now().Add(30 * time.Second)); err != nil {
+		return err
 	}
 	return json.NewEncoder(conn).Encode(response)
 }

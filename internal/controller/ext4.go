@@ -57,47 +57,47 @@ type ext4Plan struct {
 	skip      string
 }
 
-// planLinuxModules decides how v's modules reach its root file system.
-func (c *Controller) planLinuxModules(v model.VM, k model.Kernel, files []kernelFile) (ext4Plan, error) {
-	p := ext4Plan{release: k.Release}
-	if v.GuestOS() != model.Linux || v.Hypervisor() != config.QEMU {
-		return p, nil
+// planLinuxModules decides how vm's modules reach its root file system.
+func (c *Controller) planLinuxModules(vm model.VM, kern model.Kernel, files []kernelFile) (ext4Plan, error) {
+	plan := ext4Plan{release: kern.Release}
+	if vm.GuestOS() != model.Linux || vm.Hypervisor() != config.QEMU {
+		return plan, nil
 	}
-	p.applies = true
+	plan.applies = true
 	tools := c.platform.ext4Tools()
-	prefix := "lib/modules/" + k.Release + "/"
+	prefix := "lib/modules/" + kern.Release + "/"
 	for _, f := range files {
-		if strings.HasPrefix(f.rel, prefix) && k.Release != "" {
-			p.files = append(p.files, f)
+		if strings.HasPrefix(f.rel, prefix) && kern.Release != "" {
+			plan.files = append(plan.files, f)
 		}
 	}
 	switch {
-	case len(p.files) == 0:
-		p.skip = "the kernel has no modules"
+	case len(plan.files) == 0:
+		plan.skip = "the kernel has no modules"
 	case !regularFile(tools.fsck) || !regularFile(tools.debugfs):
-		p.skip = "e2fsprogs (e2fsck and debugfs) is not installed on the host"
-	case !safeName.MatchString(k.Release):
-		p.skip = "the kernel release contains characters debugfs can't be given safely"
+		plan.skip = "e2fsprogs (e2fsck and debugfs) is not installed on the host"
+	case !safeName.MatchString(kern.Release):
+		plan.skip = "the kernel release contains characters debugfs can't be given safely"
 	}
-	if p.skip != "" {
-		return p, nil
+	if plan.skip != "" {
+		return plan, nil
 	}
-	partition, ok := rootPartition(v.RootDevice)
+	partition, ok := rootPartition(vm.RootDevice)
 	if !ok {
-		p.skip = "root device " + v.RootDevice + " is not a partition of the first virtio disk"
-		return p, nil
+		plan.skip = "root device " + vm.RootDevice + " is not a partition of the first virtio disk"
+		return plan, nil
 	}
-	offset, e := partitionOffset(v.Disk, partition)
-	if e != nil {
-		p.skip = e.Error()
-		return p, nil
+	offset, err := partitionOffset(vm.Disk, partition)
+	if err != nil {
+		plan.skip = err.Error()
+		return plan, nil
 	}
-	if _, e = readExt4Super(v.Disk, offset); e != nil {
-		p.skip = e.Error()
-		return p, nil
+	if _, err = readExt4Super(vm.Disk, offset); err != nil {
+		plan.skip = err.Error()
+		return plan, nil
 	}
-	p.partition, p.offset = partition, offset
-	return p, nil
+	plan.partition, plan.offset = partition, offset
+	return plan, nil
 }
 
 // rootPartition maps a guest root device on the first virtio disk to its
@@ -110,44 +110,44 @@ func rootPartition(device string) (int, bool) {
 	if rest == "" {
 		return 0, true
 	}
-	n, e := strconv.Atoi(rest)
-	return n, e == nil && n > 0 && n <= 128 && strconv.Itoa(n) == rest
+	n, err := strconv.Atoi(rest)
+	return n, err == nil && n > 0 && n <= 128 && strconv.Itoa(n) == rest
 }
 
-// partitionOffset reads partition n's byte offset from a disk's GPT, with
+// partitionOffset reads a partition's byte offset from a disk's GPT, with
 // 512-byte sectors; partition 0 is the whole disk.
-func partitionOffset(disk string, n int) (int64, error) {
-	if n == 0 {
+func partitionOffset(disk string, partition int) (int64, error) {
+	if partition == 0 {
 		return 0, nil
 	}
-	f, e := os.Open(disk)
-	if e != nil {
-		return 0, e
+	f, err := os.Open(disk)
+	if err != nil {
+		return 0, err
 	}
 	defer func() { _ = f.Close() }()
-	size, e := f.Seek(0, io.SeekEnd)
-	if e != nil {
-		return 0, e
+	size, err := f.Seek(0, io.SeekEnd)
+	if err != nil {
+		return 0, err
 	}
 	header := make([]byte, 92)
-	if _, e = f.ReadAt(header, 512); e != nil || string(header[:8]) != "EFI PART" {
+	if _, err = f.ReadAt(header, 512); err != nil || string(header[:8]) != "EFI PART" {
 		return 0, fmt.Errorf("the disk has no GPT partition table")
 	}
 	entries := binary.LittleEndian.Uint64(header[72:])
 	count := binary.LittleEndian.Uint32(header[80:])
 	entrySize := binary.LittleEndian.Uint32(header[84:])
-	if uint32(n) > count || entrySize < 128 || entrySize > 4096 || entries > uint64(size)/512 {
-		return 0, fmt.Errorf("the disk's GPT has no partition %d", n)
+	if uint32(partition) > count || entrySize < 128 || entrySize > 4096 || entries > uint64(size)/512 {
+		return 0, fmt.Errorf("the disk's GPT has no partition %d", partition)
 	}
 	entry := make([]byte, 48)
-	at := int64(entries)*512 + int64(n-1)*int64(entrySize)
-	if _, e = f.ReadAt(entry, at); e != nil {
-		return 0, fmt.Errorf("the disk's GPT has no partition %d", n)
+	at := int64(entries)*512 + int64(partition-1)*int64(entrySize)
+	if _, err = f.ReadAt(entry, at); err != nil {
+		return 0, fmt.Errorf("the disk's GPT has no partition %d", partition)
 	}
 	first := binary.LittleEndian.Uint64(entry[32:])
 	last := binary.LittleEndian.Uint64(entry[40:])
 	if bytes.Equal(entry[:16], make([]byte, 16)) || first == 0 || last < first || last >= uint64(size)/512 {
-		return 0, fmt.Errorf("the disk's GPT has no partition %d", n)
+		return 0, fmt.Errorf("the disk's GPT has no partition %d", partition)
 	}
 	return int64(first) * 512, nil
 }
@@ -157,118 +157,118 @@ func partitionOffset(disk string, n int) (int64, error) {
 type ext4Super struct{ dirty bool }
 
 func readExt4Super(disk string, offset int64) (ext4Super, error) {
-	var s ext4Super
-	f, e := os.Open(disk)
-	if e != nil {
-		return s, e
+	var super ext4Super
+	f, err := os.Open(disk)
+	if err != nil {
+		return super, err
 	}
 	defer func() { _ = f.Close() }()
 	b := make([]byte, 1024)
-	if _, e = f.ReadAt(b, offset+1024); e != nil {
-		return s, fmt.Errorf("the root file system is not ext2, ext3 or ext4")
+	if _, err = f.ReadAt(b, offset+1024); err != nil {
+		return super, fmt.Errorf("the root file system is not ext2, ext3 or ext4")
 	}
 	if binary.LittleEndian.Uint16(b[0x38:]) != ext4Magic {
-		return s, fmt.Errorf("the root file system is not ext2, ext3 or ext4")
+		return super, fmt.Errorf("the root file system is not ext2, ext3 or ext4")
 	}
 	state := binary.LittleEndian.Uint16(b[0x3A:])
 	incompat := binary.LittleEndian.Uint32(b[0x60:])
 	rocompat := binary.LittleEndian.Uint32(b[0x64:])
-	s.dirty = state&1 == 0 || state&ext4StateErrors != 0 || incompat&ext4IncompatRecove != 0 || rocompat&ext4RocompatOrphan != 0
-	return s, nil
+	super.dirty = state&1 == 0 || state&ext4StateErrors != 0 || incompat&ext4IncompatRecove != 0 || rocompat&ext4RocompatOrphan != 0
+	return super, nil
 }
 
 // exitCode is a failed command's exit status, or -1.
-func exitCode(e error) int {
+func exitCode(err error) int {
 	var x interface{ ExitCode() int }
-	if errors.As(e, &x) {
+	if errors.As(err, &x) {
 		return x.ExitCode()
 	}
 	return -1
 }
 
-// writeLinuxModules writes v's module tree into its root before boot, or
+// writeLinuxModules writes vm's module tree into its root before boot, or
 // records why the seed script is left to do it. It returns the log text.
-func (c *Controller) writeLinuxModules(v model.VM, k model.Kernel, files []kernelFile, repair bool) (string, error) {
-	p, e := c.planLinuxModules(v, k, files)
-	if e != nil || !p.applies || p.release == "" {
-		return "", e
+func (c *Controller) writeLinuxModules(vm model.VM, kern model.Kernel, files []kernelFile, repair bool) (string, error) {
+	p, err := c.planLinuxModules(vm, kern, files)
+	if err != nil || !p.applies || p.release == "" {
+		return "", err
 	}
 	if p.skip != "" {
 		return "modules: left to the guest at boot: " + p.skip + "\n", nil
 	}
 	text := ""
-	e = attachLinuxRoot(c, v, p, func(image string) error {
-		var e error
-		text, e = c.installLinuxModules(v, k, p, image, repair)
-		return e
+	err = attachLinuxRoot(c, vm, p, func(image string) error {
+		var err error
+		text, err = c.installLinuxModules(vm, kern, p, image, repair)
+		return err
 	})
-	return text, e
+	return text, err
 }
 
-// attachLinuxRoot runs fn with the device of v's root partition. e2fsprogs
+// attachLinuxRoot runs fn with the device of vm's root partition. e2fsprogs
 // gets a block device, not DISK?offset=N: e2fsck reopens the file system
 // after replaying a journal and drops the offset then.
-var attachLinuxRoot = func(c *Controller, v model.VM, p ext4Plan, fn func(string) error) error {
+var attachLinuxRoot = func(c *Controller, vm model.VM, p ext4Plan, fn func(string) error) error {
 	run := func(disk string) error {
 		device := c.platform.partitionDevice(disk, p.partition)
 		for i := 0; i < 50 && !exists(device); i++ {
 			time.Sleep(100 * time.Millisecond) // partition nodes appear after the scan
 		}
 		if !exists(device) {
-			return fmt.Errorf("partition %d of VM %s's disk did not appear as %s", p.partition, v.Name, device)
+			return fmt.Errorf("partition %d of VM %s's disk did not appear as %s", p.partition, vm.Name, device)
 		}
 		return fn(device)
 	}
-	if v.StorageBackend == config.StorageFile {
-		return c.withImage(v.Disk, filepath.Join(c.runtime(v.Name), "mount"), run)
+	if vm.StorageBackend == config.StorageFile {
+		return c.withImage(vm.Disk, filepath.Join(c.runtime(vm.Name), "mount"), run)
 	}
-	return run(v.Disk)
+	return run(vm.Disk)
 }
 
 // installLinuxModules checks the root at image and writes the module tree.
-func (c *Controller) installLinuxModules(v model.VM, k model.Kernel, p ext4Plan, image string, repair bool) (string, error) {
+func (c *Controller) installLinuxModules(vm model.VM, kern model.Kernel, plan ext4Plan, image string, repair bool) (string, error) {
 	tools := c.platform.ext4Tools()
-	super, e := readExt4Super(v.Disk, p.offset)
-	if e != nil {
-		return "", e
+	super, err := readExt4Super(vm.Disk, plan.offset)
+	if err != nil {
+		return "", err
 	}
-	marker := "/lib/modules/" + p.release + "/" + modulesMarker
+	marker := "/lib/modules/" + plan.release + "/" + modulesMarker
 	if !super.dirty && !repair {
-		o, e := c.Runner.Run(c.ctx, tools.debugfs, []string{"-R", "cat " + marker, image}, nil)
-		if e == nil && strings.TrimSpace(string(o.Stdout)) == k.ManifestSHA256 {
-			return "modules: " + p.release + " already installed\n", nil
+		o, err := c.Runner.Run(c.ctx, tools.debugfs, []string{"-R", "cat " + marker, image}, nil)
+		if err == nil && strings.TrimSpace(string(o.Stdout)) == kern.ManifestSHA256 {
+			return "modules: " + plan.release + " already installed\n", nil
 		}
 	}
-	log, e := c.checkExt4(tools.fsck, image, repair)
-	if e != nil {
-		return log, e
+	log, err := c.checkExt4(tools.fsck, image, repair)
+	if err != nil {
+		return log, err
 	}
-	index, e := c.depmodFiles(v, p, tools.depmod)
-	if e != nil {
-		return log, e
+	index, err := c.depmodFiles(vm, plan, tools.depmod)
+	if err != nil {
+		return log, err
 	}
 	// Without depmod on the host the kernel's own index is used. It can't
 	// list out-of-tree modules, so then the marker is left out and the seed
 	// script reinstalls the tree and runs depmod at boot.
-	files, withMarker, note := p.files, true, ""
+	files, withMarker, note := plan.files, true, ""
 	if index != nil {
-		files = slices.Concat(slices.DeleteFunc(slices.Clone(p.files), func(f kernelFile) bool { return depmodOutput(path.Base(f.rel)) }), index)
-	} else if !slices.ContainsFunc(p.files, func(f kernelFile) bool { return path.Base(f.rel) == "modules.dep" }) {
+		files = slices.Concat(slices.DeleteFunc(slices.Clone(plan.files), func(f kernelFile) bool { return depmodOutput(path.Base(f.rel)) }), index)
+	} else if !slices.ContainsFunc(plan.files, func(f kernelFile) bool { return path.Base(f.rel) == "modules.dep" }) {
 		return log + "modules: left to the guest at boot: the kernel has no modules.dep and this host has no depmod\n", nil
-	} else if slices.ContainsFunc(p.files, func(f kernelFile) bool { return f.role != "" }) {
+	} else if slices.ContainsFunc(plan.files, func(f kernelFile) bool { return f.role != "" }) {
 		withMarker, note = false, "; the guest indexes its out-of-tree modules at boot (no depmod on this host)"
 	}
-	script, count, e := c.modulesScript(v, p, tools.debugfs, image, k.ManifestSHA256, files, withMarker)
-	if e != nil {
-		return log, e
+	script, count, err := c.modulesScript(vm, plan, tools.debugfs, image, kern.ManifestSHA256, files, withMarker)
+	if err != nil {
+		return log, err
 	}
-	if e = c.debugfs(tools.debugfs, image, script); e != nil {
-		return log, fmt.Errorf("writing modules into VM %s's root: %w; use vm start %s --repair", v.Name, e, v.Name)
+	if err = c.debugfs(tools.debugfs, image, script); err != nil {
+		return log, fmt.Errorf("writing modules into VM %s's root: %w; use vm start %s --repair", vm.Name, err, vm.Name)
 	}
-	if o, e := c.Runner.Run(c.ctx, tools.fsck, []string{"-fn", image}, nil); e != nil {
-		return log + string(o.Stdout), fmt.Errorf("VM %s's root is inconsistent after writing its modules; use vm start %s --repair: %w", v.Name, v.Name, e)
+	if o, err := c.Runner.Run(c.ctx, tools.fsck, []string{"-fn", image}, nil); err != nil {
+		return log + string(o.Stdout), fmt.Errorf("VM %s's root is inconsistent after writing its modules; use vm start %s --repair: %w", vm.Name, vm.Name, err)
 	}
-	return log + fmt.Sprintf("modules: wrote %d files of %s%s\n", count, p.release, note), nil
+	return log + fmt.Sprintf("modules: wrote %d files of %s%s\n", count, plan.release, note), nil
 }
 
 // checkExt4 replays the journal and preens, as the guest would at boot. A
@@ -277,21 +277,21 @@ func (c *Controller) installLinuxModules(v model.VM, k model.Kernel, p ext4Plan,
 func (c *Controller) checkExt4(fsck, image string, repair bool) (string, error) {
 	out := ""
 	if repair {
-		o, e := c.Runner.Run(c.ctx, fsck, []string{"-fy", image}, nil)
+		o, err := c.Runner.Run(c.ctx, fsck, []string{"-fy", image}, nil)
 		out += string(o.Stdout)
-		if code := exitCode(e); e != nil && code != 1 && code != 2 {
-			return out, e
+		if code := exitCode(err); err != nil && code != 1 && code != 2 {
+			return out, err
 		}
 	}
-	o, e := c.Runner.Run(c.ctx, fsck, []string{"-p", image}, nil)
+	o, err := c.Runner.Run(c.ctx, fsck, []string{"-p", image}, nil)
 	out += string(o.Stdout) + string(o.Stderr)
-	switch code := exitCode(e); {
-	case e == nil, code == 1, code == 2:
+	switch code := exitCode(err); {
+	case err == nil, code == 1, code == 2:
 		return out, nil
 	case code == 4:
 		return out, errDamaged
 	default:
-		return out, e
+		return out, err
 	}
 }
 
@@ -311,41 +311,41 @@ func depmodOutput(name string) bool {
 // depmodFiles indexes the module tree on the host, out-of-tree modules
 // included, from a tree of symlinks into the store. It returns nil when the
 // host has no depmod.
-func (c *Controller) depmodFiles(v model.VM, p ext4Plan, depmod string) ([]kernelFile, error) {
+func (c *Controller) depmodFiles(vm model.VM, plan ext4Plan, depmod string) ([]kernelFile, error) {
 	if depmod == "" || !regularFile(depmod) {
 		return nil, nil
 	}
-	stage := filepath.Join(c.runtime(v.Name), "depmod")
-	if e := os.RemoveAll(stage); e != nil {
-		return nil, e
+	stage := filepath.Join(c.runtime(vm.Name), "depmod")
+	if err := os.RemoveAll(stage); err != nil {
+		return nil, err
 	}
-	if e := os.MkdirAll(filepath.Join(stage, "lib", "modules", p.release), 0700); e != nil {
-		return nil, e
+	if err := os.MkdirAll(filepath.Join(stage, "lib", "modules", plan.release), 0700); err != nil {
+		return nil, err
 	}
-	for _, f := range p.files {
+	for _, f := range plan.files {
 		if depmodOutput(path.Base(f.rel)) {
 			continue
 		}
 		link := filepath.Join(stage, filepath.FromSlash(f.rel))
-		if e := os.MkdirAll(filepath.Dir(link), 0700); e != nil {
-			return nil, e
+		if err := os.MkdirAll(filepath.Dir(link), 0700); err != nil {
+			return nil, err
 		}
-		if e := os.Symlink(f.abs, link); e != nil {
-			return nil, e
+		if err := os.Symlink(f.abs, link); err != nil {
+			return nil, err
 		}
 	}
-	if _, e := c.run(depmod, "-b", stage, p.release); e != nil {
-		return nil, e
+	if _, err := c.run(depmod, "-b", stage, plan.release); err != nil {
+		return nil, err
 	}
-	dir := filepath.Join(stage, "lib", "modules", p.release)
-	entries, e := os.ReadDir(dir)
-	if e != nil {
-		return nil, e
+	dir := filepath.Join(stage, "lib", "modules", plan.release)
+	entries, err := os.ReadDir(dir)
+	if err != nil {
+		return nil, err
 	}
 	out := []kernelFile{}
 	for _, d := range entries {
 		if d.Type().IsRegular() && depmodOutput(d.Name()) {
-			out = append(out, kernelFile{rel: "lib/modules/" + p.release + "/" + d.Name(), abs: filepath.Join(dir, d.Name())})
+			out = append(out, kernelFile{rel: "lib/modules/" + plan.release + "/" + d.Name(), abs: filepath.Join(dir, d.Name())})
 		}
 	}
 	return out, nil
@@ -365,17 +365,17 @@ var lsLine = regexp.MustCompile(`^/(\d+)/(\d+)/(\d+)/(\d+)/(.*)/(\d*)/$`)
 // "mkdir /usr/lib/modules/R" works. It reports whether the directory exists.
 func (c *Controller) modulesDir(debugfs, image string) (string, bool, error) {
 	lib := "/lib"
-	kind, target, e := c.debugfsStat(debugfs, image, lib)
+	kind, target, err := c.debugfsStat(debugfs, image, lib)
 	switch {
-	case e != nil:
-		return "", false, e
+	case err != nil:
+		return "", false, err
 	case kind == "symlink":
 		if !strings.HasPrefix(target, "/") {
 			target = "/" + target
 		}
 		lib = path.Clean(target)
-		if kind, _, e = c.debugfsStat(debugfs, image, lib); e != nil {
-			return "", false, e
+		if kind, _, err = c.debugfsStat(debugfs, image, lib); err != nil {
+			return "", false, err
 		}
 		if kind != "directory" {
 			return "", false, fmt.Errorf("the guest's /lib links to %s, which is not a directory", lib)
@@ -389,10 +389,10 @@ func (c *Controller) modulesDir(debugfs, image string) (string, bool, error) {
 		}
 	}
 	dir := lib + "/modules"
-	kind, _, e = c.debugfsStat(debugfs, image, dir)
+	kind, _, err = c.debugfsStat(debugfs, image, dir)
 	switch {
-	case e != nil:
-		return "", false, e
+	case err != nil:
+		return "", false, err
 	case kind == "":
 		return dir, false, nil
 	case kind != "directory":
@@ -408,24 +408,24 @@ var (
 
 // debugfsStat reports a path's type ("" when it doesn't exist) and, for a
 // short symlink, its target.
-func (c *Controller) debugfsStat(debugfs, image, p string) (kind, target string, err error) {
-	o, e := c.Runner.Run(c.ctx, debugfs, []string{"-R", "stat " + p, image}, nil)
-	if e != nil {
-		return "", "", e
+func (c *Controller) debugfsStat(debugfs, image, guestPath string) (kind, target string, err error) {
+	out, err := c.Runner.Run(c.ctx, debugfs, []string{"-R", "stat " + guestPath, image}, nil)
+	if err != nil {
+		return "", "", err
 	}
-	if msg := debugfsErrors(o.Stderr); msg != "" {
+	if msg := debugfsErrors(out.Stderr); msg != "" {
 		if strings.Contains(msg, "File not found") {
 			return "", "", nil
 		}
 		return "", "", errors.New(msg)
 	}
-	if m := statType.FindStringSubmatch(string(o.Stdout)); m != nil {
+	if m := statType.FindStringSubmatch(string(out.Stdout)); m != nil {
 		kind = m[1]
 	}
-	if m := statLink.FindStringSubmatch(string(o.Stdout)); m != nil {
+	if m := statLink.FindStringSubmatch(string(out.Stdout)); m != nil {
 		target = m[1]
 	} else if kind == "symlink" {
-		return "", "", fmt.Errorf("the guest's %s is a symlink vmlab can't read", p)
+		return "", "", fmt.Errorf("the guest's %s is a symlink vmlab can't read", guestPath)
 	}
 	return kind, target, nil
 }
@@ -457,9 +457,9 @@ func (c *Controller) listTrees(debugfs, image, base string, names []string) (ent
 		for _, d := range level {
 			abs = append(abs, base+"/"+d)
 		}
-		listed, e := c.listDirs(debugfs, image, abs)
-		if e != nil {
-			return nil, e
+		listed, err := c.listDirs(debugfs, image, abs)
+		if err != nil {
+			return nil, err
 		}
 		next := []string{}
 		for _, d := range level {
@@ -493,16 +493,16 @@ func (c *Controller) listDirs(debugfs, image string, dirs []string) (map[string]
 	for _, d := range dirs {
 		fmt.Fprintf(&script, "ls -p %s\n", d)
 	}
-	o, e := c.Runner.Run(c.ctx, debugfs, []string{"-f", "-", image}, []byte(script.String()))
-	if e != nil {
-		return nil, e
+	output, err := c.Runner.Run(c.ctx, debugfs, []string{"-f", "-", image}, []byte(script.String()))
+	if err != nil {
+		return nil, err
 	}
-	if msg := debugfsErrors(o.Stderr); msg != "" {
+	if msg := debugfsErrors(output.Stderr); msg != "" {
 		return nil, errors.New(msg)
 	}
 	out := map[string][]treeEntry{}
 	current := ""
-	for _, line := range strings.Split(string(o.Stdout), "\n") {
+	for _, line := range strings.Split(string(output.Stdout), "\n") {
 		if d, ok := strings.CutPrefix(line, "debugfs: ls -p "); ok {
 			current = d
 			continue
@@ -510,19 +510,19 @@ func (c *Controller) listDirs(debugfs, image string, dirs []string) (map[string]
 		if line == "" {
 			continue
 		}
-		m := lsLine.FindStringSubmatch(line)
-		if m == nil || current == "" {
+		match := lsLine.FindStringSubmatch(line)
+		if match == nil || current == "" {
 			return nil, fmt.Errorf("unexpected debugfs output %q", line)
 		}
-		name := m[5]
+		name := match[5]
 		if name == "." || name == ".." {
 			continue
 		}
 		if !safeName.MatchString(name) {
 			return nil, fmt.Errorf("the guest's module tree has a name vmlab can't handle safely: %q", name)
 		}
-		mode, e := strconv.ParseUint(m[2], 8, 32)
-		if e != nil {
+		mode, err := strconv.ParseUint(match[2], 8, 32)
+		if err != nil {
 			return nil, fmt.Errorf("unexpected debugfs output %q", line)
 		}
 		out[current] = append(out[current], treeEntry{name, mode&0170000 == 0040000})
@@ -543,9 +543,9 @@ func debugfsErrors(stderr []byte) string {
 }
 
 func (c *Controller) debugfs(debugfs, image, script string) error {
-	o, e := c.Runner.Run(c.ctx, debugfs, []string{"-w", "-f", "-", image}, []byte(script))
-	if e != nil {
-		return e
+	o, err := c.Runner.Run(c.ctx, debugfs, []string{"-w", "-f", "-", image}, []byte(script))
+	if err != nil {
+		return err
 	}
 	if msg := debugfsErrors(o.Stderr); msg != "" {
 		return errors.New(msg)
@@ -557,39 +557,39 @@ func (c *Controller) debugfs(debugfs, image, script string) error {
 // remove the old tree (and any half-installed one the seed script left),
 // write the new one owned by root, and write the marker the seed script
 // compares last, so an interrupted write is redone at the next start.
-func (c *Controller) modulesScript(v model.VM, p ext4Plan, debugfs, image, manifest string, files []kernelFile, marker bool) (string, int, error) {
-	r := p.release
-	base, exists, e := c.modulesDir(debugfs, image)
-	if e != nil {
-		return "", 0, e
+func (c *Controller) modulesScript(vm model.VM, plan ext4Plan, debugfs, image, manifest string, files []kernelFile, marker bool) (string, int, error) {
+	kernelRelease := plan.release
+	base, exists, err := c.modulesDir(debugfs, image)
+	if err != nil {
+		return "", 0, err
 	}
 	old := []treeEntry{}
 	if exists {
-		if old, e = c.listTrees(debugfs, image, base, []string{r, r + ".vmlab-new", r + ".vmlab-old"}); e != nil {
-			return "", 0, e
+		if old, err = c.listTrees(debugfs, image, base, []string{kernelRelease, kernelRelease + ".vmlab-new", kernelRelease + ".vmlab-old"}); err != nil {
+			return "", 0, err
 		}
 	}
-	markerFile := filepath.Join(c.runtime(v.Name), "modules-manifest")
-	if e = os.WriteFile(markerFile, []byte(manifest+"\n"), 0600); e != nil {
-		return "", 0, e
+	markerFile := filepath.Join(c.runtime(vm.Name), "modules-manifest")
+	if err = os.WriteFile(markerFile, []byte(manifest+"\n"), 0600); err != nil {
+		return "", 0, err
 	}
-	var s strings.Builder
+	var text strings.Builder
 	if !exists {
-		fmt.Fprintf(&s, "mkdir %s\n", base)
+		fmt.Fprintf(&text, "mkdir %s\n", base)
 	}
 	// Every path is absolute, so a command that fails can't make a later
 	// one write somewhere else.
 	for _, o := range old {
 		if o.dir {
-			fmt.Fprintf(&s, "rmdir %s/%s\n", base, o.path)
+			fmt.Fprintf(&text, "rmdir %s/%s\n", base, o.path)
 		} else {
-			fmt.Fprintf(&s, "rm %s/%s\n", base, o.path)
+			fmt.Fprintf(&text, "rm %s/%s\n", base, o.path)
 		}
 	}
 	if marker {
-		files = append(slices.Clone(files), kernelFile{rel: "lib/modules/" + r + "/" + modulesMarker, abs: markerFile})
+		files = append(slices.Clone(files), kernelFile{rel: "lib/modules/" + kernelRelease + "/" + modulesMarker, abs: markerFile})
 	}
-	prefix := "lib/modules/" + r + "/"
+	prefix := "lib/modules/" + kernelRelease + "/"
 	made := map[string]bool{"": true}
 	var mkdir func(string)
 	mkdir = func(d string) {
@@ -598,28 +598,28 @@ func (c *Controller) modulesScript(v model.VM, p ext4Plan, debugfs, image, manif
 		}
 		mkdir(path.Dir(d))
 		made[d] = true
-		fmt.Fprintf(&s, "mkdir %[1]s/%[2]s\nsif %[1]s/%[2]s mode 040755\nsif %[1]s/%[2]s uid 0\nsif %[1]s/%[2]s gid 0\n", base, d)
+		fmt.Fprintf(&text, "mkdir %[1]s/%[2]s\nsif %[1]s/%[2]s mode 040755\nsif %[1]s/%[2]s uid 0\nsif %[1]s/%[2]s gid 0\n", base, d)
 	}
 	made["."] = true
 	written := map[string]bool{}
-	for _, f := range files {
-		rel := r + "/" + strings.TrimPrefix(f.rel, prefix)
+	for _, file := range files {
+		rel := kernelRelease + "/" + strings.TrimPrefix(file.rel, prefix)
 		if written[rel] {
 			continue
 		}
 		written[rel] = true
 		for _, part := range strings.Split(rel, "/") {
 			if !safeName.MatchString(part) || part == "." || part == ".." {
-				return "", 0, fmt.Errorf("module path %s can't be given to debugfs safely", f.rel)
+				return "", 0, fmt.Errorf("module path %s can't be given to debugfs safely", file.rel)
 			}
 		}
-		if !filepath.IsAbs(f.abs) || strings.ContainsAny(f.abs, " \t\n\"'\\") {
-			return "", 0, fmt.Errorf("store path %s can't be given to debugfs safely", f.abs)
+		if !filepath.IsAbs(file.abs) || strings.ContainsAny(file.abs, " \t\n\"'\\") {
+			return "", 0, fmt.Errorf("store path %s can't be given to debugfs safely", file.abs)
 		}
 		mkdir(path.Dir(rel))
-		fmt.Fprintf(&s, "write %[3]s %[1]s/%[2]s\nsif %[1]s/%[2]s mode 0100644\nsif %[1]s/%[2]s uid 0\nsif %[1]s/%[2]s gid 0\n", base, rel, f.abs)
+		fmt.Fprintf(&text, "write %[3]s %[1]s/%[2]s\nsif %[1]s/%[2]s mode 0100644\nsif %[1]s/%[2]s uid 0\nsif %[1]s/%[2]s gid 0\n", base, rel, file.abs)
 	}
-	return s.String(), len(written), nil
+	return text.String(), len(written), nil
 }
 
 // linuxModulesCheck reports how Linux guests on QEMU get their modules. It

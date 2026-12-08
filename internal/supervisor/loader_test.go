@@ -20,8 +20,8 @@ func TestLoaderValidation(t *testing.T) {
 		Console: "/dev/nmdm3A",
 		Disk:    "/dev/zvol/tank/vmlab/vms/x/disk",
 	}
-	if e := good.validate(); e != nil {
-		t.Fatal(e)
+	if err := good.validate(); err != nil {
+		t.Fatal(err)
 	}
 	for _, bad := range []Loader{
 		{
@@ -50,16 +50,16 @@ func TestLoaderValidation(t *testing.T) {
 			Disk:    "/a/../disk",
 		},
 	} {
-		if e := bad.validate(); e == nil {
+		if err := bad.validate(); err == nil {
 			t.Error("accepted", bad)
 		}
 	}
-	if _, e := Run(Options{
+	if _, err := Run(Options{
 		Status:  status,
 		Loader:  &good,
 		Command: []string{"/usr/bin/qemu-system-x86_64"},
-	}); e == nil || !strings.Contains(e.Error(), "only to bhyve") {
-		t.Fatal(e)
+	}); err == nil || !strings.Contains(err.Error(), "only to bhyve") {
+		t.Fatal(err)
 	}
 }
 
@@ -70,8 +70,8 @@ func fakeLoader(t *testing.T, code string) string {
 	dir := t.TempDir()
 	log := filepath.Join(dir, "loads")
 	script := filepath.Join(dir, "bhyveload")
-	if e := os.WriteFile(script, []byte("#!/bin/sh\necho \"$@\" >> "+log+"\nexit "+code+"\n"), 0700); e != nil {
-		t.Fatal(e)
+	if err := os.WriteFile(script, []byte("#!/bin/sh\necho \"$@\" >> "+log+"\nexit "+code+"\n"), 0700); err != nil {
+		t.Fatal(err)
 	}
 	saved := loaderProgram
 	loaderProgram = script
@@ -88,17 +88,17 @@ func TestLoaderRunsBeforeEachRun(t *testing.T) {
 		Disk:    "/d",
 	}
 	// The hypervisor sees the loader's work, and the VM name is its last argument.
-	code, e := runChild(context.Background(), Options{
+	code, err := runChild(context.Background(), Options{
 		Status:  status,
 		Loader:  l,
 		Command: []string{"/bin/sh", "-c", "test -s " + log, "case"},
 	}, make(chan os.Signal))
-	if e != nil || code != 0 {
-		t.Fatal(code, e)
+	if err != nil || code != 0 {
+		t.Fatal(code, err)
 	}
-	b, e := os.ReadFile(log)
-	if e != nil || string(b) != "-m 1G -c /dev/nmdm0A -d /d case\n" {
-		t.Fatalf("%q %v", b, e)
+	b, err := os.ReadFile(log)
+	if err != nil || string(b) != "-m 1G -c /dev/nmdm0A -d /d case\n" {
+		t.Fatalf("%q %v", b, err)
 	}
 }
 
@@ -111,20 +111,20 @@ func TestLoaderFailureEndsTheRun(t *testing.T) {
 		Console: "/dev/nmdm0A",
 		Disk:    "/d",
 	}
-	code, e := runChild(context.Background(), Options{
+	code, err := runChild(context.Background(), Options{
 		Status:  status,
 		Loader:  l,
 		Command: []string{"/usr/bin/touch", ran},
 	}, make(chan os.Signal))
-	if e == nil || code != 125 || !strings.Contains(e.Error(), "bhyveload") {
-		t.Fatal(code, e)
+	if err == nil || code != 125 || !strings.Contains(err.Error(), "bhyveload") {
+		t.Fatal(code, err)
 	}
-	if _, e = os.Stat(ran); e == nil {
+	if _, err = os.Stat(ran); err == nil {
 		t.Fatal("the hypervisor ran after the loader failed")
 	}
 	var record model.ExitRecord
-	if e = store.Read(status, &record); e != nil || record.Reason != model.ExitError {
-		t.Fatal(record, e)
+	if err = store.Read(status, &record); err != nil || record.Reason != model.ExitError {
+		t.Fatal(record, err)
 	}
 }
 
@@ -133,8 +133,8 @@ func TestLoaderFailureEndsTheRun(t *testing.T) {
 func TestStopWhileLoading(t *testing.T) {
 	dir := t.TempDir()
 	script := filepath.Join(dir, "bhyveload")
-	if e := os.WriteFile(script, []byte("#!/bin/sh\nexec sleep 30\n"), 0700); e != nil {
-		t.Fatal(e)
+	if err := os.WriteFile(script, []byte("#!/bin/sh\nexec sleep 30\n"), 0700); err != nil {
+		t.Fatal(err)
 	}
 	saved := loaderProgram
 	loaderProgram = script
@@ -149,19 +149,19 @@ func TestStopWhileLoading(t *testing.T) {
 		Console: "/dev/nmdm0A",
 		Disk:    "/d",
 	}
-	code, e := runChild(context.Background(), Options{
+	code, err := runChild(context.Background(), Options{
 		Status:  status,
 		Loader:  l,
 		Command: []string{"/usr/bin/touch", ran},
 	}, signals)
-	if e != nil || code != 0 || time.Since(start) > 4*time.Second {
-		t.Fatal(code, e, time.Since(start))
+	if err != nil || code != 0 || time.Since(start) > 4*time.Second {
+		t.Fatal(code, err, time.Since(start))
 	}
-	if _, e = os.Stat(ran); e == nil {
+	if _, err = os.Stat(ran); err == nil {
 		t.Fatal("the hypervisor ran after a stop")
 	}
 	var record model.ExitRecord
-	if e = store.Read(status, &record); e != nil || record.Reason != model.ExitPoweroff || record.ExitStatus != nil {
-		t.Fatal(record, e)
+	if err = store.Read(status, &record); err != nil || record.Reason != model.ExitPoweroff || record.ExitStatus != nil {
+		t.Fatal(record, err)
 	}
 }

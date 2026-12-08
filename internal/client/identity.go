@@ -32,8 +32,8 @@ type settings struct {
 // settingsPath is vmlab/client.toml in the user's configuration directory,
 // or empty when there is no home directory.
 func settingsPath() string {
-	dir, e := os.UserConfigDir()
-	if e != nil {
+	dir, err := os.UserConfigDir()
+	if err != nil {
 		return ""
 	}
 	return filepath.Join(dir, "vmlab", "client.toml")
@@ -47,9 +47,9 @@ func resolveIdentity(flag string) (string, error) {
 	if flag != "" {
 		return flag, nil
 	}
-	path, source, e := setting(IdentityVariable, func(s settings) string { return s.Identity })
-	if e != nil || path == "" {
-		return "", e
+	path, source, err := setting(IdentityVariable, func(s settings) string { return s.Identity })
+	if err != nil || path == "" {
+		return "", err
 	}
 	return checkFile(path, source)
 }
@@ -58,41 +58,41 @@ func resolveIdentity(flag string) (string, error) {
 // flag, then VMLAB_PUBLIC_KEY, then public_key in client.toml, then the
 // identity's .pub file if it has one. It returns the key's line and the file
 // it came from, both empty when there is none.
-func resolvePublicKey(flag string) (key, path string, e error) {
+func resolvePublicKey(flag string) (key, path string, err error) {
 	path, source := flag, "--public-key"
 	if path == "" {
-		if path, source, e = setting(PublicKeyVariable, func(s settings) string { return s.PublicKey }); e != nil {
-			return "", "", e
+		if path, source, err = setting(PublicKeyVariable, func(s settings) string { return s.PublicKey }); err != nil {
+			return "", "", err
 		}
 	}
 	if path != "" {
-		if path, e = checkFile(path, source); e != nil {
-			return "", "", e
+		if path, err = checkFile(path, source); err != nil {
+			return "", "", err
 		}
 	} else {
-		identity, e := resolveIdentity("")
-		if e != nil || identity == "" {
-			return "", "", e
+		identity, err := resolveIdentity("")
+		if err != nil || identity == "" {
+			return "", "", err
 		}
 		path = identity + ".pub"
-		if info, e := os.Stat(path); e != nil || !info.Mode().IsRegular() {
+		if info, err := os.Stat(path); err != nil || !info.Mode().IsRegular() {
 			return "", "", nil
 		}
 	}
-	b, e := readLimited(path, sshkey.MaxLine+1)
-	if e != nil {
-		return "", "", e
+	b, err := readLimited(path, sshkey.MaxLine+1)
+	if err != nil {
+		return "", "", err
 	}
-	k, e := sshkey.Parse(string(b))
-	if e != nil {
-		return "", "", fmt.Errorf("%s: %w", path, e)
+	k, err := sshkey.Parse(string(b))
+	if err != nil {
+		return "", "", fmt.Errorf("%s: %w", path, err)
 	}
 	return k.String(), path, nil
 }
 
 // setting reads one setting from the environment variable, or else from
 // client.toml, and says where it came from.
-func setting(variable string, field func(settings) string) (value, source string, e error) {
+func setting(variable string, field func(settings) string) (value, source string, err error) {
 	if value = os.Getenv(variable); value != "" {
 		return value, variable, nil
 	}
@@ -101,24 +101,24 @@ func setting(variable string, field func(settings) string) (value, source string
 		// No home directory: there is no file to read.
 		return "", "", nil
 	}
-	s, e := readSettings(source)
-	return field(s), source, e
+	s, err := readSettings(source)
+	return field(s), source, err
 }
 
 // checkFile expands a leading ~/ and checks that path is a regular file.
 func checkFile(path, source string) (string, error) {
 	if rest, ok := strings.CutPrefix(path, "~/"); ok {
-		home, e := os.UserHomeDir()
-		if e != nil {
-			return "", e
+		home, err := os.UserHomeDir()
+		if err != nil {
+			return "", err
 		}
 		path = filepath.Join(home, rest)
 	}
 	if !filepath.IsAbs(path) && source != "--public-key" {
 		return "", fmt.Errorf("the path in %s must be absolute or start with ~/", source)
 	}
-	if info, e := os.Stat(path); e != nil {
-		return "", fmt.Errorf("key from %s: %w", source, e)
+	if info, err := os.Stat(path); err != nil {
+		return "", fmt.Errorf("key from %s: %w", source, err)
 	} else if !info.Mode().IsRegular() {
 		return "", fmt.Errorf("key from %s: %s is not a regular file", source, path)
 	}
@@ -127,9 +127,9 @@ func checkFile(path, source string) (string, error) {
 
 // readLimited reads at most limit bytes of path.
 func readLimited(path string, limit int64) ([]byte, error) {
-	f, e := os.Open(path)
-	if e != nil {
-		return nil, e
+	f, err := os.Open(path)
+	if err != nil {
+		return nil, err
 	}
 	defer func() { _ = f.Close() }()
 	return io.ReadAll(io.LimitReader(f, limit))
@@ -137,17 +137,17 @@ func readLimited(path string, limit int64) ([]byte, error) {
 
 func readSettings(path string) (settings, error) {
 	var s settings
-	b, e := os.ReadFile(path)
-	if errors.Is(e, fs.ErrNotExist) {
+	b, err := os.ReadFile(path)
+	if errors.Is(err, fs.ErrNotExist) {
 		return s, nil
 	}
-	if e != nil {
-		return s, e
+	if err != nil {
+		return s, err
 	}
 	d := toml.NewDecoder(bytes.NewReader(b))
 	d.DisallowUnknownFields()
-	if e = d.Decode(&s); e != nil {
-		return s, fmt.Errorf("%s: %w", path, config.UnknownSettings(e))
+	if err = d.Decode(&s); err != nil {
+		return s, fmt.Errorf("%s: %w", path, config.UnknownSettings(err))
 	}
 	return s, nil
 }

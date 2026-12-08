@@ -209,35 +209,35 @@ func shortChar(c rune) bool {
 	return c >= 'A' && c <= 'Z' || c >= '0' && c <= '9' || c == '_' || c == '-'
 }
 
-func (n *node) add(f File) error {
-	if f.Data != nil && f.Source != "" {
-		return fmt.Errorf("%s: set only one of Data or Source", f.Path)
+func (n *node) add(entry File) error {
+	if entry.Data != nil && entry.Source != "" {
+		return fmt.Errorf("%s: set only one of Data or Source", entry.Path)
 	}
-	clean := path.Clean(f.Path)
-	if f.Path == "" || clean != f.Path || path.IsAbs(clean) || clean == "." || strings.HasPrefix(clean, "../") || clean == ".." {
-		return fmt.Errorf("unsafe image path %q", f.Path)
+	clean := path.Clean(entry.Path)
+	if entry.Path == "" || clean != entry.Path || path.IsAbs(clean) || clean == "." || strings.HasPrefix(clean, "../") || clean == ".." {
+		return fmt.Errorf("unsafe image path %q", entry.Path)
 	}
 	parts := strings.Split(clean, "/")
 	cur := n
-	for i, p := range parts {
-		if len(p) > 255 || strings.ContainsAny(p, "\\:*?\"<>|\x00") || strings.TrimRight(p, ". ") != p {
-			return fmt.Errorf("unsupported FAT file name %q", p)
+	for i, part := range parts {
+		if len(part) > 255 || strings.ContainsAny(part, "\\:*?\"<>|\x00") || strings.TrimRight(part, ". ") != part {
+			return fmt.Errorf("unsupported FAT file name %q", part)
 		}
 		var child *node
 		for _, c := range cur.children {
-			if strings.EqualFold(c.name, p) {
+			if strings.EqualFold(c.name, part) {
 				child = c
 			}
 		}
 		last := i == len(parts)-1
 		if child == nil {
-			child = &node{name: p, dir: !last}
+			child = &node{name: part, dir: !last}
 			cur.children = append(cur.children, child)
 		} else if last || !child.dir {
-			return fmt.Errorf("duplicate image path %q", f.Path)
+			return fmt.Errorf("duplicate image path %q", entry.Path)
 		}
 		if last {
-			child.file = f
+			child.file = entry
 		}
 		cur = child
 	}
@@ -246,28 +246,28 @@ func (n *node) add(f File) error {
 
 func (n *node) sizeFiles() error {
 	slices.SortFunc(n.children, func(a, b *node) int { return strings.Compare(a.name, b.name) })
-	for _, c := range n.children {
-		if c.dir {
-			if err := c.sizeFiles(); err != nil {
+	for _, child := range n.children {
+		if child.dir {
+			if err := child.sizeFiles(); err != nil {
 				return err
 			}
 			continue
 		}
-		if c.file.Source == "" {
-			c.size = int64(len(c.file.Data))
+		if child.file.Source == "" {
+			child.size = int64(len(child.file.Data))
 			continue
 		}
-		info, err := os.Stat(c.file.Source)
+		info, err := os.Stat(child.file.Source)
 		if err != nil {
 			return err
 		}
 		if !info.Mode().IsRegular() {
-			return fmt.Errorf("%s is not a regular file", c.file.Source)
+			return fmt.Errorf("%s is not a regular file", child.file.Source)
 		}
 		if info.Size() > 0xFFFFFFFF {
-			return fmt.Errorf("%s exceeds the FAT32 file size limit", c.file.Source)
+			return fmt.Errorf("%s exceeds the FAT32 file size limit", child.file.Source)
 		}
-		c.size = info.Size()
+		child.size = info.Size()
 	}
 	return nil
 }
@@ -333,16 +333,16 @@ func lfnCount(name string) int {
 }
 
 func shortName(name string, index int, used map[string]bool) [11]byte {
-	var s [11]byte
-	for i := range s {
-		s[i] = ' '
+	var short [11]byte
+	for i := range short {
+		short[i] = ' '
 	}
 	if !needsLFN(name) {
 		base, ext, _ := strings.Cut(name, ".")
-		copy(s[:], base)
-		copy(s[8:], ext)
-		used[string(s[:])] = true
-		return s
+		copy(short[:], base)
+		copy(short[8:], ext)
+		used[string(short[:])] = true
+		return short
 	}
 	sanitize := func(v string) string {
 		var b strings.Builder
@@ -357,24 +357,24 @@ func shortName(name string, index int, used map[string]bool) [11]byte {
 	if i := strings.LastIndexByte(name, '.'); i > 0 {
 		base, ext = name[:i], name[i+1:]
 	}
-	b, x := sanitize(base), sanitize(ext)
-	if len(x) > 3 {
-		x = x[:3]
+	cleanBase, cleanExt := sanitize(base), sanitize(ext)
+	if len(cleanExt) > 3 {
+		cleanExt = cleanExt[:3]
 	}
 	for n := index + 1; ; n++ {
 		tail := fmt.Sprintf("~%d", n)
-		head := b
+		head := cleanBase
 		if len(head) > 8-len(tail) {
 			head = head[:8-len(tail)]
 		}
-		for i := range s {
-			s[i] = ' '
+		for i := range short {
+			short[i] = ' '
 		}
-		copy(s[:], head+tail)
-		copy(s[8:], x)
-		if !used[string(s[:])] {
-			used[string(s[:])] = true
-			return s
+		copy(short[:], head+tail)
+		copy(short[8:], cleanExt)
+		if !used[string(short[:])] {
+			used[string(short[:])] = true
+			return short
 		}
 	}
 }
@@ -435,66 +435,66 @@ func lfnEntries(name string, short [11]byte) []byte {
 }
 
 func (n *node) directory(parent *node, label string) []byte {
-	b := []byte{}
+	buf := []byte{}
 	if parent == nil {
 		var l [11]byte
 		for i := range l {
 			l[i] = ' '
 		}
 		copy(l[:], label)
-		b = append(b, dirEntry(l, attrVolumeID, 0, 0)...)
+		buf = append(buf, dirEntry(l, attrVolumeID, 0, 0)...)
 	} else {
 		dot := [11]byte{'.', ' ', ' ', ' ', ' ', ' ', ' ', ' ', ' ', ' ', ' '}
 		dotdot := [11]byte{'.', '.', ' ', ' ', ' ', ' ', ' ', ' ', ' ', ' ', ' '}
-		b = append(b, dirEntry(dot, attrDirectory, n.cluster, 0)...)
+		buf = append(buf, dirEntry(dot, attrDirectory, n.cluster, 0)...)
 		parentCluster := parent.cluster
 		if parentCluster == 2 { // the root directory is cluster 0 in ".."
 			parentCluster = 0
 		}
-		b = append(b, dirEntry(dotdot, attrDirectory, parentCluster, 0)...)
+		buf = append(buf, dirEntry(dotdot, attrDirectory, parentCluster, 0)...)
 	}
 	for _, c := range n.children {
 		if needsLFN(c.name) {
-			b = append(b, lfnEntries(c.name, c.short)...)
+			buf = append(buf, lfnEntries(c.name, c.short)...)
 		}
 		if c.dir {
-			b = append(b, dirEntry(c.short, attrDirectory, c.cluster, 0)...)
+			buf = append(buf, dirEntry(c.short, attrDirectory, c.cluster, 0)...)
 		} else {
 			cluster := c.cluster
 			if c.size == 0 {
 				cluster = 0
 			}
-			b = append(b, dirEntry(c.short, attrArchive|attrReadOnly, cluster, uint32(c.size))...)
+			buf = append(buf, dirEntry(c.short, attrArchive|attrReadOnly, cluster, uint32(c.size))...)
 		}
 	}
-	return b
+	return buf
 }
 
 func bootSector(label string, spc, totalSectors, fatSectors, serial uint32) []byte {
-	b := make([]byte, sectorSize)
-	copy(b, []byte{0xEB, 0x58, 0x90})
-	copy(b[3:], "VMLAB   ")
-	binary.LittleEndian.PutUint16(b[11:], sectorSize)
-	b[13] = byte(spc)
-	binary.LittleEndian.PutUint16(b[14:], reservedSectors)
-	b[16] = numFATs
-	b[21] = 0xF8
-	binary.LittleEndian.PutUint16(b[24:], 63)
-	binary.LittleEndian.PutUint16(b[26:], 255)
-	binary.LittleEndian.PutUint32(b[32:], totalSectors)
-	binary.LittleEndian.PutUint32(b[36:], fatSectors)
-	binary.LittleEndian.PutUint32(b[44:], 2) // root cluster
-	binary.LittleEndian.PutUint16(b[48:], 1) // FSInfo sector
-	binary.LittleEndian.PutUint16(b[50:], 6) // backup boot sector
-	b[64] = 0x80
-	b[66] = 0x29
-	binary.LittleEndian.PutUint32(b[67:], serial)
+	buf := make([]byte, sectorSize)
+	copy(buf, []byte{0xEB, 0x58, 0x90})
+	copy(buf[3:], "VMLAB   ")
+	binary.LittleEndian.PutUint16(buf[11:], sectorSize)
+	buf[13] = byte(spc)
+	binary.LittleEndian.PutUint16(buf[14:], reservedSectors)
+	buf[16] = numFATs
+	buf[21] = 0xF8
+	binary.LittleEndian.PutUint16(buf[24:], 63)
+	binary.LittleEndian.PutUint16(buf[26:], 255)
+	binary.LittleEndian.PutUint32(buf[32:], totalSectors)
+	binary.LittleEndian.PutUint32(buf[36:], fatSectors)
+	binary.LittleEndian.PutUint32(buf[44:], 2) // root cluster
+	binary.LittleEndian.PutUint16(buf[48:], 1) // FSInfo sector
+	binary.LittleEndian.PutUint16(buf[50:], 6) // backup boot sector
+	buf[64] = 0x80
+	buf[66] = 0x29
+	binary.LittleEndian.PutUint32(buf[67:], serial)
 	l := []byte("           ")
 	copy(l, label)
-	copy(b[71:], l)
-	copy(b[82:], "FAT32   ")
-	b[510], b[511] = 0x55, 0xAA
-	return b
+	copy(buf[71:], l)
+	copy(buf[82:], "FAT32   ")
+	buf[510], buf[511] = 0x55, 0xAA
+	return buf
 }
 
 func fsInfo(free uint32) []byte {

@@ -67,92 +67,91 @@ func (c *Controller) kernelChecks(names ...string) []protocol.DoctorCheck {
 }
 
 func (h *freebsdPlatform) hostTaps() (map[uint16]bool, error) {
-	list, e := h.c.run(ifconfig, "-l")
-	if e != nil {
-		return nil, e
+	list, err := h.c.run(ifconfig, "-l")
+	if err != nil {
+		return nil, err
 	}
 	return tapUnits(list), nil
 }
 
-// tapOwned reports whether an existing tap belongs to v: it carries v's owner
+// tapOwned reports whether an existing tap belongs to vm: it carries vm's owner
 // description, or it has no description because an earlier release created
 // it, and is already a member of the lab bridge, which only the lab populates.
-func (c *Controller) tapOwned(v model.VM, tapStatus, bridgeStatus string) bool {
+func (c *Controller) tapOwned(vm model.VM, tapStatus, bridgeStatus string) bool {
 	switch interfaceDescription(tapStatus) {
-	case tapOwnerPrefix + v.Name, legacyTapOwnerPrefix + v.Name:
+	case tapOwnerPrefix + vm.Name, legacyTapOwnerPrefix + vm.Name:
 		return true
 	case "":
-		return bridgeMember(bridgeStatus, v.Tap)
+		return bridgeMember(bridgeStatus, vm.Tap)
 	}
 	return false
 }
 
 func (h *freebsdPlatform) destroyTap(tap string) error {
-	_, e := h.c.run(ifconfig, tap, "destroy")
-	return e
+	_, err := h.c.run(ifconfig, tap, "destroy")
+	return err
 }
 
-func (h *freebsdPlatform) network(v model.VM) (createdTap bool, err error) {
+func (h *freebsdPlatform) network(vm model.VM) (createdTap bool, err error) {
 	c := h.c
 	defer func() {
 		if err != nil && createdTap {
-			_ = h.destroyTap(v.Tap)
+			_ = h.destroyTap(vm.Tap)
 			createdTap = false
 		}
 	}()
 	bridgeStatus := ""
 	if !c.Config.DryRun {
-		var e error
-		bridgeStatus, e = c.run(ifconfig, c.Config.Bridge)
-		if e != nil {
-			if _, e = c.run(ifconfig, "bridge", "create", "name", c.Config.Bridge); e != nil {
-				return false, e
+		bridgeStatus, err = c.run(ifconfig, c.Config.Bridge)
+		if err != nil {
+			if _, err = c.run(ifconfig, "bridge", "create", "name", c.Config.Bridge); err != nil {
+				return false, err
 			}
-			gateway, e := addressFor(c.Config.LabCIDR, 1)
-			if e != nil {
-				return false, e
+			var gateway string
+			if gateway, err = addressFor(c.Config.LabCIDR, 1); err != nil {
+				return false, err
 			}
 			_, prefix, _ := strings.Cut(c.Config.LabCIDR, "/")
-			if _, e = c.run(ifconfig, c.Config.Bridge, "inet", gateway+"/"+prefix); e != nil {
-				return false, e
+			if _, err = c.run(ifconfig, c.Config.Bridge, "inet", gateway+"/"+prefix); err != nil {
+				return false, err
 			}
 		}
-		tapStatus, e := c.run(ifconfig, v.Tap)
-		if e != nil {
-			if _, e = c.run(ifconfig, "tap", "create", "name", v.Tap); e != nil {
-				return false, e
+		var tapStatus string
+		if tapStatus, err = c.run(ifconfig, vm.Tap); err != nil {
+			if _, err = c.run(ifconfig, "tap", "create", "name", vm.Tap); err != nil {
+				return false, err
 			}
 			createdTap = true
-		} else if !c.tapOwned(v, tapStatus, bridgeStatus) {
-			return false, fmt.Errorf("%s exists and is not owned by VM %s", v.Tap, v.Name)
+		} else if !c.tapOwned(vm, tapStatus, bridgeStatus) {
+			return false, fmt.Errorf("%s exists and is not owned by VM %s", vm.Tap, vm.Name)
 		}
-		if _, e = c.run(ifconfig, v.Tap, "description", tapOwnerPrefix+v.Name); e != nil {
-			return createdTap, e
-		}
-	}
-	if !bridgeMember(bridgeStatus, v.Tap) {
-		if _, e := c.run(ifconfig, c.Config.Bridge, "addm", v.Tap, "up"); e != nil {
-			return createdTap, e
+		if _, err = c.run(ifconfig, vm.Tap, "description", tapOwnerPrefix+vm.Name); err != nil {
+			return createdTap, err
 		}
 	}
-	_, e := c.run(ifconfig, v.Tap, "up")
-	return createdTap, e
+	if !bridgeMember(bridgeStatus, vm.Tap) {
+		if _, err = c.run(ifconfig, c.Config.Bridge, "addm", vm.Tap, "up"); err != nil {
+			return createdTap, err
+		}
+	}
+	_, err = c.run(ifconfig, vm.Tap, "up")
+	return createdTap, err
 }
 
 // releaseTap leaves a tap owned by someone else in place; the VM's disks are
 // already gone, so failing here would strand its state.
-func (h *freebsdPlatform) releaseTap(v model.VM) error {
+func (h *freebsdPlatform) releaseTap(vm model.VM) error {
 	c := h.c
 	if c.Config.DryRun {
 		return nil
 	}
-	tapStatus, e := c.run(ifconfig, v.Tap)
-	if e != nil {
+	tapStatus, err := c.run(ifconfig, vm.Tap)
+	if err != nil {
 		return nil
 	}
 	bridgeStatus, _ := c.run(ifconfig, c.Config.Bridge)
-	if c.tapOwned(v, tapStatus, bridgeStatus) {
-		return h.destroyTap(v.Tap)
+	if c.tapOwned(vm, tapStatus, bridgeStatus) {
+		return h.destroyTap(vm.Tap)
 	}
 	return nil
 }
@@ -171,8 +170,8 @@ func (h *freebsdPlatform) attachedImages(path string) ([]string, error) {
 			continue
 		}
 		unit := fields[0]
-		n, e := strconv.ParseUint(strings.TrimPrefix(unit, "md"), 10, 32)
-		if !strings.HasPrefix(unit, "md") || e != nil || unit != fmt.Sprintf("md%d", n) {
+		n, err := strconv.ParseUint(strings.TrimPrefix(unit, "md"), 10, 32)
+		if !strings.HasPrefix(unit, "md") || err != nil || unit != fmt.Sprintf("md%d", n) {
 			return nil, fmt.Errorf("unexpected md device %q", unit)
 		}
 		out = append(out, unit)
@@ -206,16 +205,16 @@ func (h *freebsdPlatform) attachImage(path string, readOnly bool) (string, error
 		return "", err
 	}
 	unit = strings.TrimSpace(unit)
-	n, e := strconv.ParseUint(strings.TrimPrefix(unit, "md"), 10, 32)
-	if e != nil || unit != fmt.Sprintf("md%d", n) {
+	n, err := strconv.ParseUint(strings.TrimPrefix(unit, "md"), 10, 32)
+	if err != nil || unit != fmt.Sprintf("md%d", n) {
 		return "", fmt.Errorf("unexpected mdconfig response %q", unit)
 	}
 	return "/dev/" + unit, nil
 }
 
 func (h *freebsdPlatform) detachImage(device string) error {
-	_, e := h.c.run(mdconfig, "-d", "-u", strings.TrimPrefix(device, "/dev/"))
-	return e
+	_, err := h.c.run(mdconfig, "-d", "-u", strings.TrimPrefix(device, "/dev/"))
+	return err
 }
 
 // mount mounts a guest file system. While it is mounted, its own root mode
@@ -228,12 +227,12 @@ func (h *freebsdPlatform) mount(fstype, device, mountpoint string, readOnly bool
 		options = "ro," + options
 	}
 	args := []string{"-t", fstype, "-o", options}
-	_, e := h.c.run(bsdMount, append(args, device, mountpoint)...)
-	return e
+	_, err := h.c.run(bsdMount, append(args, device, mountpoint)...)
+	return err
 }
 func (h *freebsdPlatform) unmount(mountpoint string) error {
-	_, e := h.c.run(bsdUmnt, mountpoint)
-	return e
+	_, err := h.c.run(bsdUmnt, mountpoint)
+	return err
 }
 
 // checkUFS preens: fsck_ffs -p skips a clean file system, fixes what an
@@ -243,13 +242,13 @@ func (h *freebsdPlatform) unmount(mountpoint string) error {
 func (h *freebsdPlatform) checkUFS(device string, repair bool) (string, error) {
 	out := ""
 	if repair {
-		text, e := h.c.run(fsckFFS, "-y", device)
-		if out = text; e != nil {
-			return out, e
+		text, err := h.c.run(fsckFFS, "-y", device)
+		if out = text; err != nil {
+			return out, err
 		}
 	}
-	text, e := h.c.run(fsckFFS, "-p", device)
-	return out + text, e
+	text, err := h.c.run(fsckFFS, "-p", device)
+	return out + text, err
 }
 
 // ext4Tools are e2fsprogs from packages. FreeBSD has no depmod, so a Linux
@@ -281,16 +280,16 @@ func (p procstatProcesses) Owned(ctx context.Context, pid uint32, program, ident
 	if !p.Live(pid) {
 		return false
 	}
-	o, e := p.r.Run(ctx, procstat, []string{"-b", strconv.FormatUint(uint64(pid), 10)}, nil)
-	if e != nil {
+	out, err := p.r.Run(ctx, procstat, []string{"-b", strconv.FormatUint(uint64(pid), 10)}, nil)
+	if err != nil {
 		return false
 	}
-	binary := string(o.Stdout)
-	o, e = p.r.Run(ctx, procstat, []string{"-c", strconv.FormatUint(uint64(pid), 10)}, nil)
-	if e != nil {
+	binary := string(out.Stdout)
+	out, err = p.r.Run(ctx, procstat, []string{"-c", strconv.FormatUint(uint64(pid), 10)}, nil)
+	if err != nil {
 		return false
 	}
-	args := string(o.Stdout)
+	args := string(out.Stdout)
 	// An upgrade replaces the helper binary under running helpers, and the
 	// kernel then cannot report its path. Accept the command name and argv[0]
 	// in that case only.
@@ -301,8 +300,8 @@ func (p procstatProcesses) Owned(ctx context.Context, pid uint32, program, ident
 	// Helpers run as the controller's user (root in production), so a lab
 	// user's process never passes as one, even with a reused PID and copied
 	// arguments.
-	o, e = p.r.Run(ctx, procstat, []string{"-s", strconv.FormatUint(uint64(pid), 10)}, nil)
-	if e != nil || !credentialsMatch(string(o.Stdout), p.uid) {
+	out, err = p.r.Run(ctx, procstat, []string{"-s", strconv.FormatUint(uint64(pid), 10)}, nil)
+	if err != nil || !credentialsMatch(string(out.Stdout), p.uid) {
 		return false
 	}
 	for _, line := range strings.Split(args, "\n") {

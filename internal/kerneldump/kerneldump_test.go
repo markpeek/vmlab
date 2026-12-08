@@ -40,8 +40,8 @@ func device(t testing.TB, size int64, data []byte, block uint32) string {
 	copy(img[start+int64(block):], data)
 	copy(img[trailer:], h)
 	p := filepath.Join(t.TempDir(), "dump.raw")
-	if e := os.WriteFile(p, img, 0600); e != nil {
-		t.Fatal(e)
+	if err := os.WriteFile(p, img, 0600); err != nil {
+		t.Fatal(err)
 	}
 	return p
 }
@@ -101,20 +101,20 @@ func TestRejectsCorruptDumps(t *testing.T) {
 				binary.BigEndian.PutUint32(h[offParity:], Parity(h))
 				copy(img[len(img)-512:], h)
 			}
-			if e := os.WriteFile(dev, img, 0600); e != nil {
-				t.Fatal(e)
+			if err := os.WriteFile(dev, img, 0600); err != nil {
+				t.Fatal(err)
 			}
-			if _, _, e := Extract(dev, t.TempDir()); e == nil || e == ErrNoDump {
-				t.Fatal("accepted corrupt dump", e)
+			if _, _, err := Extract(dev, t.TempDir()); err == nil || err == ErrNoDump {
+				t.Fatal("accepted corrupt dump", err)
 			}
 		})
 	}
 	empty := filepath.Join(t.TempDir(), "empty")
-	if e := os.WriteFile(empty, make([]byte, 1<<16), 0600); e != nil {
-		t.Fatal(e)
+	if err := os.WriteFile(empty, make([]byte, 1<<16), 0600); err != nil {
+		t.Fatal(err)
 	}
-	if _, _, e := Extract(empty, t.TempDir()); e != ErrNoDump {
-		t.Fatal(e)
+	if _, _, err := Extract(empty, t.TempDir()); err != ErrNoDump {
+		t.Fatal(err)
 	}
 }
 

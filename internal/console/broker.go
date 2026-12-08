@@ -43,9 +43,9 @@ func ValidateSerialSocket(path, socket string) error {
 	if !filepath.IsAbs(path) || filepath.Base(path) != SerialSocket || filepath.Dir(path) != filepath.Join(filepath.Dir(socket), PrivateDir) {
 		return fmt.Errorf("serial socket must be %s/%s beside the console socket", PrivateDir, SerialSocket)
 	}
-	info, e := os.Lstat(filepath.Dir(path))
-	if e != nil {
-		return e
+	info, err := os.Lstat(filepath.Dir(path))
+	if err != nil {
+		return err
 	}
 	if !info.IsDir() || info.Mode().Perm()&0077 != 0 {
 		return fmt.Errorf("%s must be a private directory", filepath.Dir(path))
@@ -56,45 +56,45 @@ func ValidateSerialSocket(path, socket string) error {
 // Run brokers an nmdm device (bhyve). RunSerialSocket brokers a QEMU serial
 // chardev that connects to the broker.
 func Run(ctx context.Context, device, socket, logPath string) error {
-	if e := ValidateDevice(device); e != nil {
-		return e
+	if err := ValidateDevice(device); err != nil {
+		return err
 	}
-	if e := daemon.PrepareSocket(socket); e != nil {
-		return e
+	if err := daemon.PrepareSocket(socket); err != nil {
+		return err
 	}
-	fd, e := unix.Open(device, unix.O_RDWR|unix.O_NONBLOCK|unix.O_CLOEXEC, 0)
-	if e != nil {
-		return e
+	fd, err := unix.Open(device, unix.O_RDWR|unix.O_NONBLOCK|unix.O_CLOEXEC, 0)
+	if err != nil {
+		return err
 	}
 	f := os.NewFile(uintptr(fd), device)
 	defer func() { _ = f.Close() }()
-	original, e := term.MakeRaw(fd)
-	if e != nil {
-		return e
+	original, err := term.MakeRaw(fd)
+	if err != nil {
+		return err
 	}
 	defer func() { _ = term.Restore(fd, original) }()
-	log, listener, e := openClient(socket, logPath)
-	if e != nil {
-		return e
+	log, listener, err := openClient(socket, logPath)
+	if err != nil {
+		return err
 	}
 	defer func() { _ = log.Close(); _ = listener.Close() }()
 	return Serve(ctx, listener, f, f, log)
 }
 
 func openClient(socket, logPath string) (*rotatingLog, *net.UnixListener, error) {
-	log, e := openRotatingLog(logPath, MaxLog)
-	if e != nil {
-		return nil, nil, e
+	log, err := openRotatingLog(logPath, MaxLog)
+	if err != nil {
+		return nil, nil, err
 	}
-	listener, e := net.ListenUnix("unix", &net.UnixAddr{Name: socket, Net: "unix"})
-	if e != nil {
+	listener, err := net.ListenUnix("unix", &net.UnixAddr{Name: socket, Net: "unix"})
+	if err != nil {
 		_ = log.Close()
-		return nil, nil, e
+		return nil, nil, err
 	}
-	if e = os.Chmod(socket, 0660); e != nil {
+	if err = os.Chmod(socket, 0660); err != nil {
 		_ = log.Close()
 		_ = listener.Close()
-		return nil, nil, e
+		return nil, nil, err
 	}
 	return log, listener, nil
 }
@@ -106,35 +106,35 @@ func openClient(socket, logPath string) (*rotatingLog, *net.UnixListener, error)
 // client socket is ready immediately; input sent while no hypervisor is
 // connected is discarded.
 func RunSerialSocket(ctx context.Context, serial, socket, logPath string) error {
-	if e := ValidateSerialSocket(serial, socket); e != nil {
-		return e
+	if err := ValidateSerialSocket(serial, socket); err != nil {
+		return err
 	}
 	for _, p := range []string{serial, socket} {
-		if e := daemon.PrepareSocket(p); e != nil {
-			return e
+		if err := daemon.PrepareSocket(p); err != nil {
+			return err
 		}
 	}
-	device, e := net.ListenUnix("unix", &net.UnixAddr{Name: serial, Net: "unix"})
-	if e != nil {
-		return e
+	device, err := net.ListenUnix("unix", &net.UnixAddr{Name: serial, Net: "unix"})
+	if err != nil {
+		return err
 	}
 	defer func() { _ = device.Close() }()
-	if e = os.Chmod(serial, 0600); e != nil {
-		return e
+	if err = os.Chmod(serial, 0600); err != nil {
+		return err
 	}
-	log, listener, e := openClient(socket, logPath)
-	if e != nil {
-		return e
+	log, listener, err := openClient(socket, logPath)
+	if err != nil {
+		return err
 	}
 	defer func() { _ = log.Close(); _ = listener.Close() }()
 	stream := &reconnecting{listener: device}
 	stop := context.AfterFunc(ctx, func() { _ = stream.Close() })
 	defer stop()
-	e = Serve(ctx, listener, stream, stream, log)
+	err = Serve(ctx, listener, stream, stream, log)
 	if ctx.Err() != nil {
 		return nil
 	}
-	return e
+	return err
 }
 
 // reconnecting is a serial stream across successive hypervisor connections.
@@ -154,17 +154,17 @@ func (r *reconnecting) Read(p []byte) (int, error) {
 	for {
 		conn := r.current()
 		if conn == nil {
-			c, e := r.listener.Accept()
-			if e != nil {
-				return 0, e
+			c, err := r.listener.Accept()
+			if err != nil {
+				return 0, err
 			}
 			r.mu.Lock()
 			r.conn = c
 			r.mu.Unlock()
 			continue
 		}
-		n, e := conn.Read(p)
-		if n > 0 || e == nil {
+		n, err := conn.Read(p)
+		if n > 0 || err == nil {
 			return n, nil
 		}
 		// The hypervisor exited; wait for its successor.
@@ -185,11 +185,11 @@ func (r *reconnecting) Write(p []byte) (int, error) {
 }
 
 func (r *reconnecting) Close() error {
-	e := r.listener.Close()
+	err := r.listener.Close()
 	if conn := r.current(); conn != nil {
 		_ = conn.Close()
 	}
-	return e
+	return err
 }
 
 type session struct {
@@ -232,7 +232,7 @@ func Serve(parent context.Context, listener net.Listener, reader io.ReadCloser, 
 	go func() {
 		buf := make([]byte, 16*1024)
 		for {
-			n, e := reader.Read(buf)
+			n, err := reader.Read(buf)
 			if n > 0 {
 				if _, writeErr := log.Write(buf[:n]); writeErr != nil {
 					captureDone <- writeErr
@@ -240,17 +240,17 @@ func Serve(parent context.Context, listener net.Listener, reader io.ReadCloser, 
 				}
 				b.publish(buf[:n])
 			}
-			if e != nil {
-				captureDone <- e
+			if err != nil {
+				captureDone <- err
 				return
 			}
 		}
 	}()
 	go func() {
 		for {
-			conn, e := listener.Accept()
-			if e != nil {
-				acceptDone <- e
+			conn, err := listener.Accept()
+			if err != nil {
+				acceptDone <- err
 				return
 			}
 			b.mu.Lock()
@@ -280,11 +280,11 @@ func Serve(parent context.Context, listener net.Listener, reader io.ReadCloser, 
 						case <-s.done:
 							return
 						case bytes := <-s.queue:
-							if e := s.conn.SetWriteDeadline(time.Now().Add(250 * time.Millisecond)); e != nil {
+							if err := s.conn.SetWriteDeadline(time.Now().Add(250 * time.Millisecond)); err != nil {
 								s.close()
 								return
 							}
-							if _, e := s.conn.Write(bytes); e != nil {
+							if _, err := s.conn.Write(bytes); err != nil {
 								s.close()
 								return
 							}
@@ -305,12 +305,12 @@ func Serve(parent context.Context, listener net.Listener, reader io.ReadCloser, 
 	var result error
 	select {
 	case <-ctx.Done():
-	case e := <-captureDone:
-		if !errors.Is(e, io.EOF) {
-			result = e
+	case err := <-captureDone:
+		if !errors.Is(err, io.EOF) {
+			result = err
 		}
-	case e := <-acceptDone:
-		result = e
+	case err := <-acceptDone:
+		result = err
 	}
 	_ = listener.Close()
 	_ = reader.Close()

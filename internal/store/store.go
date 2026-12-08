@@ -13,62 +13,62 @@ import (
 
 // Write atomically replaces a file and synchronizes the containing directory.
 func Write(path string, value any) error {
-	b, e := json.MarshalIndent(value, "", "  ")
-	if e != nil {
-		return e
+	data, err := json.MarshalIndent(value, "", "  ")
+	if err != nil {
+		return err
 	}
 	var version model.Record
-	if e = json.Unmarshal(b, &version); e != nil {
-		return e
+	if err = json.Unmarshal(data, &version); err != nil {
+		return err
 	}
 	if version.SchemaVersion != model.SchemaVersion {
 		return fmt.Errorf("refusing unversioned state")
 	}
 	dir := filepath.Dir(path)
-	if e = os.MkdirAll(dir, 0750); e != nil {
-		return e
+	if err = os.MkdirAll(dir, 0750); err != nil {
+		return err
 	}
-	f, e := os.CreateTemp(dir, ".state-*.tmp")
-	if e != nil {
-		return e
+	f, err := os.CreateTemp(dir, ".state-*.tmp")
+	if err != nil {
+		return err
 	}
 	defer func() { _ = f.Close(); _ = os.Remove(f.Name()) }()
-	if e = f.Chmod(0640); e != nil {
-		return e
+	if err = f.Chmod(0640); err != nil {
+		return err
 	}
-	if _, e = f.Write(append(b, '\n')); e != nil {
-		return e
+	if _, err = f.Write(append(data, '\n')); err != nil {
+		return err
 	}
-	if e = f.Sync(); e != nil {
-		return e
+	if err = f.Sync(); err != nil {
+		return err
 	}
-	if e = f.Close(); e != nil {
-		return e
+	if err = f.Close(); err != nil {
+		return err
 	}
-	if e = os.Rename(f.Name(), path); e != nil {
-		return e
+	if err = os.Rename(f.Name(), path); err != nil {
+		return err
 	}
-	d, e := os.Open(dir)
-	if e != nil {
-		return e
+	d, err := os.Open(dir)
+	if err != nil {
+		return err
 	}
 	defer func() { _ = d.Close() }()
 	return d.Sync()
 }
 func Read(path string, value any) error {
-	b, e := os.ReadFile(path)
-	if e != nil {
-		return e
+	data, err := os.ReadFile(path)
+	if err != nil {
+		return err
 	}
 	var v model.Record
-	if e = json.Unmarshal(b, &v); e != nil {
-		return e
+	if err = json.Unmarshal(data, &v); err != nil {
+		return err
 	}
 	if v.SchemaVersion < model.MinSchemaVersion || v.SchemaVersion > model.SchemaVersion {
 		return fmt.Errorf("unsupported schema version %d at %s", v.SchemaVersion, path)
 	}
-	if e = json.Unmarshal(b, value); e != nil {
-		return e
+	if err = json.Unmarshal(data, value); err != nil {
+		return err
 	}
 	// Older records are read through field defaults and rewritten as current.
 	if u, ok := value.(interface{ UpgradeRecord() }); ok && v.SchemaVersion != model.SchemaVersion {
@@ -78,17 +78,17 @@ func Read(path string, value any) error {
 }
 func List[T any](dir string) ([]T, error) {
 	out := []T{}
-	entries, e := os.ReadDir(dir)
-	if e != nil {
-		return nil, e
+	entries, err := os.ReadDir(dir)
+	if err != nil {
+		return nil, err
 	}
 	for _, entry := range entries {
 		if !strings.HasSuffix(entry.Name(), ".json") {
 			continue
 		}
 		var v T
-		if e = Read(filepath.Join(dir, entry.Name()), &v); e != nil {
-			return nil, e
+		if err = Read(filepath.Join(dir, entry.Name()), &v); err != nil {
+			return nil, err
 		}
 		out = append(out, v)
 	}

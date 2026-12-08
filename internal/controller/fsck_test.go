@@ -51,13 +51,13 @@ func TestGuestRootIsCheckedBeforeMount(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			dir, _, c := testController(t)
 			seed(t, c, dir)
-			v := createTest(t, c, "case", false, true)
-			v.Disk = "/dev/zvol/d"
+			vm := createTest(t, c, "case", false, true)
+			vm.Disk = "/dev/zvol/d"
 			r := &fsckRunner{fail: tc.fail}
 			c.Runner = r
-			e := c.prepareGuestDevice(v, tc.repair)
-			if e == nil || !strings.Contains(e.Error(), tc.want) {
-				t.Fatal(e)
+			err := c.prepareGuestDevice(vm, tc.repair)
+			if err == nil || !strings.Contains(err.Error(), tc.want) {
+				t.Fatal(err)
 			}
 			got := []string{}
 			for _, line := range r.runs {
@@ -71,12 +71,12 @@ func TestGuestRootIsCheckedBeforeMount(t *testing.T) {
 			if !slices.Equal(got, tc.runs) {
 				t.Fatal(got)
 			}
-			if tc.fail != nil && !strings.Contains(e.Error(), "RUN fsck MANUALLY") {
-				t.Fatal(e)
+			if tc.fail != nil && !strings.Contains(err.Error(), "RUN fsck MANUALLY") {
+				t.Fatal(err)
 			}
-			logs, e := c.logs("case", 10)
-			if e != nil || len(logs["fsck"]) == 0 {
-				t.Fatal(logs, e)
+			logs, err := c.logs("case", 10)
+			if err != nil || len(logs["fsck"]) == 0 {
+				t.Fatal(logs, err)
 			}
 		})
 	}
@@ -85,24 +85,24 @@ func TestGuestRootIsCheckedBeforeMount(t *testing.T) {
 func TestRepairNeedsMountedGuest(t *testing.T) {
 	dir, _, c := qemuController(t, "zfs")
 	seed(t, c, dir)
-	if _, e := c.create(protocol.Request{
+	if _, err := c.create(protocol.Request{
 		Name:       "case",
 		Template:   "base",
 		Kernel:     "debug",
 		Disposable: true,
-	}); e != nil {
-		t.Fatal(e)
+	}); err != nil {
+		t.Fatal(err)
 	}
-	if _, e := c.startWith("case", true, nil); e == nil || !strings.Contains(e.Error(), "--repair applies only") {
-		t.Fatal(e)
+	if _, err := c.startWith("case", true, nil); err == nil || !strings.Contains(err.Error(), "--repair applies only") {
+		t.Fatal(err)
 	}
-	if logs, e := c.logs("case", 10); e != nil || logs["fsck"] != nil {
-		t.Fatal(logs, e)
+	if logs, err := c.logs("case", 10); err != nil || logs["fsck"] != nil {
+		t.Fatal(logs, err)
 	}
-	if _, e := (&linuxPlatform{c}).checkUFS("/dev/x", false); e == nil {
+	if _, err := (&linuxPlatform{c}).checkUFS("/dev/x", false); err == nil {
 		t.Fatal("Linux checked UFS")
 	}
-	if _, e := os.Stat(c.fsckLog("case")); !os.IsNotExist(e) {
-		t.Fatal(e)
+	if _, err := os.Stat(c.fsckLog("case")); !os.IsNotExist(err) {
+		t.Fatal(err)
 	}
 }

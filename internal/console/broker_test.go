@@ -25,8 +25,8 @@ func (b *safeBuffer) Write(p []byte) (int, error) {
 }
 func (b *safeBuffer) String() string { b.mu.Lock(); defer b.mu.Unlock(); return b.b.String() }
 func TestDeviceValidation(t *testing.T) {
-	if e := ValidateDevice("/dev/nmdm12B"); e != nil {
-		t.Fatal(e)
+	if err := ValidateDevice("/dev/nmdm12B"); err != nil {
+		t.Fatal(err)
 	}
 	for _, p := range []string{"/dev/nmdm12A", "/dev/ttyu0", "/dev/nmdmB", "/dev/nmdm1B/../x"} {
 		if ValidateDevice(p) == nil {
@@ -35,15 +35,15 @@ func TestDeviceValidation(t *testing.T) {
 	}
 }
 func TestCaptureExclusiveClientAndSlowReader(t *testing.T) {
-	dir, e := os.MkdirTemp("/tmp", "vmlab-console-")
-	if e != nil {
-		t.Fatal(e)
+	dir, err := os.MkdirTemp("/tmp", "vmlab-console-")
+	if err != nil {
+		t.Fatal(err)
 	}
 	defer func() { _ = os.RemoveAll(dir) }()
 	socket := filepath.Join(dir, "s")
-	listener, e := net.Listen("unix", socket)
-	if e != nil {
-		t.Fatal(e)
+	listener, err := net.Listen("unix", socket)
+	if err != nil {
+		t.Fatal(err)
 	}
 	host, guest := net.Pipe()
 	defer func() { _ = guest.Close() }()
@@ -52,52 +52,52 @@ func TestCaptureExclusiveClientAndSlowReader(t *testing.T) {
 	log := &safeBuffer{}
 	done := make(chan error, 1)
 	go func() { done <- Serve(ctx, listener, host, host, log) }()
-	first, e := net.Dial("unix", socket)
-	if e != nil {
-		t.Fatal(e)
+	first, err := net.Dial("unix", socket)
+	if err != nil {
+		t.Fatal(err)
 	}
 	defer func() { _ = first.Close() }()
-	if e = first.SetReadDeadline(time.Now().Add(2 * time.Second)); e != nil {
-		t.Fatal(e)
+	if err = first.SetReadDeadline(time.Now().Add(2 * time.Second)); err != nil {
+		t.Fatal(err)
 	}
 	// Guest bytes establish that the first client was accepted before contention.
 	for i := 0; i < 100; i++ {
-		if _, e = guest.Write([]byte("boot\n")); e != nil {
-			t.Fatal(e)
+		if _, err = guest.Write([]byte("boot\n")); err != nil {
+			t.Fatal(err)
 		}
 		time.Sleep(time.Millisecond)
 		if i == 3 {
 			break
 		}
 	}
-	b := make([]byte, 5)
-	if _, e = io.ReadFull(first, b); e != nil || string(b) != "boot\n" {
-		t.Fatal(string(b), e)
+	buf := make([]byte, 5)
+	if _, err = io.ReadFull(first, buf); err != nil || string(buf) != "boot\n" {
+		t.Fatal(string(buf), err)
 	}
-	second, e := net.Dial("unix", socket)
-	if e != nil {
-		t.Fatal(e)
+	second, err := net.Dial("unix", socket)
+	if err != nil {
+		t.Fatal(err)
 	}
-	if e = second.SetReadDeadline(time.Now().Add(time.Second)); e != nil {
-		t.Fatal(e)
+	if err = second.SetReadDeadline(time.Now().Add(time.Second)); err != nil {
+		t.Fatal(err)
 	}
-	message, e := io.ReadAll(second)
+	message, err := io.ReadAll(second)
 	_ = second.Close()
-	if e != nil || !strings.Contains(string(message), "already has") {
-		t.Fatal(string(message), e)
+	if err != nil || !strings.Contains(string(message), "already has") {
+		t.Fatal(string(message), err)
 	}
 	input := make(chan string, 1)
 	go func() {
 		b := make([]byte, 3)
-		_, e := io.ReadFull(guest, b)
-		if e != nil {
-			input <- e.Error()
+		_, err := io.ReadFull(guest, b)
+		if err != nil {
+			input <- err.Error()
 		} else {
 			input <- string(b)
 		}
 	}()
-	if _, e = first.Write([]byte("ddb")); e != nil {
-		t.Fatal(e)
+	if _, err = first.Write([]byte("ddb")); err != nil {
+		t.Fatal(err)
 	}
 	if s := <-input; s != "ddb" {
 		t.Fatal(s)
@@ -106,11 +106,11 @@ func TestCaptureExclusiveClientAndSlowReader(t *testing.T) {
 	// buffers. Capture must finish regardless of the interactive reader.
 	payload := bytes.Repeat([]byte("panic!\n"), 500000)
 	written := make(chan error, 1)
-	go func() { _, e := guest.Write(payload); written <- e }()
+	go func() { _, err := guest.Write(payload); written <- err }()
 	select {
-	case e := <-written:
-		if e != nil {
-			t.Fatal(e)
+	case err := <-written:
+		if err != nil {
+			t.Fatal(err)
 		}
 	case <-time.After(5 * time.Second):
 		t.Fatal("slow client blocked capture")
@@ -124,9 +124,9 @@ func TestCaptureExclusiveClientAndSlowReader(t *testing.T) {
 	}
 	cancel()
 	select {
-	case e := <-done:
-		if e != nil {
-			t.Fatal(e)
+	case err := <-done:
+		if err != nil {
+			t.Fatal(err)
 		}
 	case <-time.After(time.Second):
 		t.Fatal("broker did not stop")
@@ -136,15 +136,15 @@ func TestCaptureExclusiveClientAndSlowReader(t *testing.T) {
 func TestSerialSocketBroker(t *testing.T) {
 	dir := t.TempDir()
 	private := filepath.Join(dir, PrivateDir)
-	if e := os.Mkdir(private, 0750); e != nil {
-		t.Fatal(e)
+	if err := os.Mkdir(private, 0750); err != nil {
+		t.Fatal(err)
 	}
 	serial, socket, logPath := filepath.Join(private, SerialSocket), filepath.Join(dir, "console.sock"), filepath.Join(dir, "serial.log")
 	if ValidateSerialSocket(serial, socket) == nil {
 		t.Fatal("accepted a group-accessible private directory")
 	}
-	if e := os.Chmod(private, 0700); e != nil {
-		t.Fatal(e)
+	if err := os.Chmod(private, 0700); err != nil {
+		t.Fatal(err)
 	}
 	if ValidateSerialSocket(filepath.Join(dir, SerialSocket), socket) == nil || ValidateSerialSocket(filepath.Join(private, "other.sock"), socket) == nil {
 		t.Fatal("accepted serial socket outside the VM runtime")
@@ -153,37 +153,37 @@ func TestSerialSocketBroker(t *testing.T) {
 	done := make(chan error, 1)
 	go func() { done <- RunSerialSocket(ctx, serial, socket, logPath) }()
 	var guest net.Conn
-	var e error
+	var err error
 	for i := 0; i < 200; i++ {
 		// Both sockets exist before the guest connects; the serial socket is
 		// unlinked once the hypervisor's connection is accepted.
-		if info, err := os.Stat(socket); err == nil && info.Mode()&os.ModeSocket != 0 {
-			if info, e = os.Stat(serial); e != nil || info.Mode().Perm() != 0600 {
-				t.Fatal("serial socket is not private", e)
+		if info, statErr := os.Stat(socket); statErr == nil && info.Mode()&os.ModeSocket != 0 {
+			if info, err = os.Stat(serial); err != nil || info.Mode().Perm() != 0600 {
+				t.Fatal("serial socket is not private", err)
 			}
-			if guest, e = net.Dial("unix", serial); e == nil {
+			if guest, err = net.Dial("unix", serial); err == nil {
 				break
 			}
 		}
 		time.Sleep(10 * time.Millisecond)
 	}
-	if e != nil || guest == nil {
-		t.Fatal("guest could not connect", e)
+	if err != nil || guest == nil {
+		t.Fatal("guest could not connect", err)
 	}
-	if _, e = guest.Write([]byte("boot message\n")); e != nil {
-		t.Fatal(e)
+	if _, err = guest.Write([]byte("boot message\n")); err != nil {
+		t.Fatal(err)
 	}
-	client, e := net.Dial("unix", socket)
-	if e != nil {
-		t.Fatal(e)
+	client, err := net.Dial("unix", socket)
+	if err != nil {
+		t.Fatal(err)
 	}
-	if _, e = client.Write([]byte("typed\n")); e != nil {
-		t.Fatal(e)
+	if _, err = client.Write([]byte("typed\n")); err != nil {
+		t.Fatal(err)
 	}
 	buf := make([]byte, 6)
 	_ = guest.SetReadDeadline(time.Now().Add(2 * time.Second))
-	if _, e = io.ReadFull(guest, buf); e != nil || string(buf) != "typed\n" {
-		t.Fatal(string(buf), e)
+	if _, err = io.ReadFull(guest, buf); err != nil || string(buf) != "typed\n" {
+		t.Fatal(string(buf), err)
 	}
 	for i := 0; i < 200; i++ {
 		if b, _ := os.ReadFile(logPath); strings.Contains(string(b), "boot message") {
@@ -198,16 +198,16 @@ func TestSerialSocketBroker(t *testing.T) {
 	_ = guest.Close()
 	var again net.Conn
 	for i := 0; i < 200; i++ {
-		if again, e = net.Dial("unix", serial); e == nil {
+		if again, err = net.Dial("unix", serial); err == nil {
 			break
 		}
 		time.Sleep(10 * time.Millisecond)
 	}
-	if e != nil {
-		t.Fatal("hypervisor could not reconnect:", e)
+	if err != nil {
+		t.Fatal("hypervisor could not reconnect:", err)
 	}
-	if _, e = again.Write([]byte("second boot\n")); e != nil {
-		t.Fatal(e)
+	if _, err = again.Write([]byte("second boot\n")); err != nil {
+		t.Fatal(err)
 	}
 	for i := 0; i < 200; i++ {
 		if b, _ := os.ReadFile(logPath); strings.Contains(string(b), "second boot") {
@@ -221,7 +221,7 @@ func TestSerialSocketBroker(t *testing.T) {
 	_ = again.Close()
 	_ = client.Close()
 	cancel()
-	if e = <-done; e != nil {
-		t.Fatal(e)
+	if err = <-done; err != nil {
+		t.Fatal(err)
 	}
 }

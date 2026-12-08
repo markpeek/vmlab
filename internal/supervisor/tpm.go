@@ -67,15 +67,15 @@ type tpmProcess struct {
 // bhyve and QEMU connect while parsing their options.
 func startTPM(t TPM) (*tpmProcess, error) {
 	for _, p := range []string{t.Socket, t.ExitedMarker} {
-		if e := os.Remove(p); e != nil && !os.IsNotExist(e) {
-			return nil, fmt.Errorf("%w: %w", errTPM, e)
+		if err := os.Remove(p); err != nil && !os.IsNotExist(err) {
+			return nil, fmt.Errorf("%w: %w", errTPM, err)
 		}
 	}
 	cmd := exec.Command(t.Program, t.Arguments()...)
 	cmd.Stdout = os.Stderr
 	cmd.Stderr = os.Stderr
-	if e := cmd.Start(); e != nil {
-		return nil, fmt.Errorf("%w: %w", errTPM, e)
+	if err := cmd.Start(); err != nil {
+		return nil, fmt.Errorf("%w: %w", errTPM, err)
 	}
 	p := &tpmProcess{
 		t:    t,
@@ -89,7 +89,7 @@ func startTPM(t TPM) (*tpmProcess, error) {
 			return nil, fmt.Errorf("%w: swtpm exited during startup; see %s", errTPM, t.Log)
 		default:
 		}
-		if conn, e := net.DialTimeout("unix", t.Socket, time.Second); e == nil {
+		if conn, err := net.DialTimeout("unix", t.Socket, time.Second); err == nil {
 			_ = conn.Close()
 			return p, nil
 		}

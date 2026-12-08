@@ -24,17 +24,17 @@ func checkGolden(t *testing.T, name, got string) {
 	t.Helper()
 	path := filepath.Join("testdata", name+".golden")
 	if os.Getenv("VMLAB_UPDATE_GOLDEN") != "" {
-		if e := os.MkdirAll("testdata", 0755); e != nil {
-			t.Fatal(e)
+		if err := os.MkdirAll("testdata", 0755); err != nil {
+			t.Fatal(err)
 		}
-		if e := os.WriteFile(path, []byte(got), 0644); e != nil {
-			t.Fatal(e)
+		if err := os.WriteFile(path, []byte(got), 0644); err != nil {
+			t.Fatal(err)
 		}
 		return
 	}
-	want, e := os.ReadFile(path)
-	if e != nil {
-		t.Fatal(e)
+	want, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
 	}
 	if got != string(want) {
 		g, w := strings.Split(got, "\n"), strings.Split(string(want), "\n")
@@ -120,26 +120,26 @@ func TestGoldenLifecycles(t *testing.T) {
 			c.Clock = fakeClock{}
 			var out strings.Builder
 			tc.seed(t, c, dir)
-			step := func(name string, data any, e error) {
+			step := func(name string, data any, err error) {
 				t.Helper()
-				if e != nil {
-					t.Fatal(name, e)
+				if err != nil {
+					t.Fatal(name, err)
 				}
-				b, e := json.MarshalIndent(data, "", " ")
-				if e != nil {
-					t.Fatal(e)
+				b, err := json.MarshalIndent(data, "", " ")
+				if err != nil {
+					t.Fatal(err)
 				}
 				fmt.Fprintf(&out, "== %s\n%s\n", name, b)
 			}
 			r0 := tc.vm
 			r0.Name, r0.Disposable = "case", true
-			v, e := c.create(r0)
-			step("create", v, e)
-			v, e = c.start("case")
-			step("start", v, e)
-			argv, e := os.ReadFile(filepath.Join(c.runtime("case"), "hypervisor-argv.json"))
-			if e != nil {
-				t.Fatal(e)
+			vm, err := c.create(r0)
+			step("create", vm, err)
+			vm, err = c.start("case")
+			step("start", vm, err)
+			argv, err := os.ReadFile(filepath.Join(c.runtime("case"), "hypervisor-argv.json"))
+			if err != nil {
+				t.Fatal(err)
 			}
 			fmt.Fprintf(&out, "== argv\n%s\n", argv)
 			for _, op := range []protocol.Operation{protocol.VMReset} {
@@ -150,16 +150,16 @@ func TestGoldenLifecycles(t *testing.T) {
 				})
 				fmt.Fprintf(&out, "== %s %v %s\n", op, response.OK, response.Message)
 			}
-			v, e = c.stop("case", false)
-			step("stop", v, e)
-			if _, e = c.start("case"); e != nil {
-				t.Fatal(e)
+			vm, err = c.stop("case", false)
+			step("stop", vm, err)
+			if _, err = c.start("case"); err != nil {
+				t.Fatal(err)
 			}
-			v, e = c.stop("case", true)
-			step("force stop", v, e)
+			vm, err = c.stop("case", true)
+			step("force stop", vm, err)
 			if c.Config.StorageBackend != config.StorageFile {
-				step("extract", nil, c.extractDump(v, filepath.Join(dir, "out"), ""))
-				step("clear", nil, c.clearDump(v, v.DumpMethodName()))
+				step("extract", nil, c.extractDump(vm, filepath.Join(dir, "out"), ""))
+				step("clear", nil, c.clearDump(vm, vm.DumpMethodName()))
 			}
 			step("destroy", nil, c.destroy("case", true))
 			fmt.Fprintf(&out, "== commands\n%s", commandLines(r.Records()))
@@ -174,8 +174,8 @@ func goldenFileController(t *testing.T) (string, *runner.Real, *Controller) {
 	c.Config.StorageBackend = config.StorageFile
 	c.Config.DumpSize = "4K" // dump images are allocated in full
 	c.Config.StorageRoot = filepath.Join(c.Config.StateRoot, "storage")
-	if e := c.initFileStorage(); e != nil {
-		t.Fatal(e)
+	if err := c.initFileStorage(); err != nil {
+		t.Fatal(err)
 	}
 	return dir, r, c
 }
@@ -215,16 +215,16 @@ func TestGoldenDoctor(t *testing.T) {
 
 func (c *Controller) dispatchCapabilities(t *testing.T) string {
 	t.Helper()
-	data, _, e := c.dispatch(protocol.Request{Operation: protocol.HostDoctor})
-	if e != nil {
-		t.Fatal(e)
+	data, _, err := c.dispatch(protocol.Request{Operation: protocol.HostDoctor})
+	if err != nil {
+		t.Fatal(err)
 	}
 	capabilities := data.(protocol.Doctor).Capabilities
 	// Installed programs differ between test machines.
 	capabilities.Analyzers, capabilities.TPM = nil, nil
-	b, e := json.Marshal(capabilities)
-	if e != nil {
-		t.Fatal(e)
+	b, err := json.Marshal(capabilities)
+	if err != nil {
+		t.Fatal(err)
 	}
 	return string(b)
 }
@@ -273,32 +273,32 @@ func TestGoldenOSCalls(t *testing.T) {
 			for _, state := range []string{"fresh", "owned", "foreign"} {
 				r := &scriptRunner{answers: tc.answers[state]}
 				c.Runner = r
-				h := osCalls(c)
-				v := model.VM{Name: "case", Tap: "tap0"}
-				record := func(name string, value any, e error) {
-					fmt.Fprintf(&r.out, "-> %s %v %v\n", name, value, e)
+				hostPlatform := osCalls(c)
+				vm := model.VM{Name: "case", Tap: "tap0"}
+				record := func(name string, value any, err error) {
+					fmt.Fprintf(&r.out, "-> %s %v %v\n", name, value, err)
 				}
-				created, e := h.network(v)
-				record("network", created, e)
-				record("releaseTap", nil, h.releaseTap(v))
+				created, err := hostPlatform.network(vm)
+				record("network", created, err)
+				record("releaseTap", nil, hostPlatform.releaseTap(vm))
 				if state == "fresh" {
-					taps, e := h.hostTaps()
-					record("hostTaps", taps, e)
-					record("destroyTap", nil, h.destroyTap("tap0"))
-					images, e := h.attachedImages("/s/a.raw")
-					record("attachedImages", images, e)
-					mounts, e := h.mounts()
-					record("mounts", mounts, e)
-					device, e := h.attachImage("/s/a.raw", true)
-					record("attachImage", device, e)
-					_, e = h.attachImage("/s/a.raw", false)
-					record("attachImage rw", nil, e)
-					record("detachImage", nil, h.detachImage("/dev/md5"))
+					taps, err := hostPlatform.hostTaps()
+					record("hostTaps", taps, err)
+					record("destroyTap", nil, hostPlatform.destroyTap("tap0"))
+					images, err := hostPlatform.attachedImages("/s/a.raw")
+					record("attachedImages", images, err)
+					mounts, err := hostPlatform.mounts()
+					record("mounts", mounts, err)
+					device, err := hostPlatform.attachImage("/s/a.raw", true)
+					record("attachImage", device, err)
+					_, err = hostPlatform.attachImage("/s/a.raw", false)
+					record("attachImage rw", nil, err)
+					record("detachImage", nil, hostPlatform.detachImage("/dev/md5"))
 					for _, fs := range []string{"ufs", "ext4", "msdos"} {
-						record("mount "+fs, h.fsType(fs), h.mount(h.fsType(fs), "/dev/x", "/mnt", true))
-						record("mount rw "+fs, nil, h.mount(h.fsType(fs), "/dev/x", "/mnt", false))
+						record("mount "+fs, hostPlatform.fsType(fs), hostPlatform.mount(hostPlatform.fsType(fs), "/dev/x", "/mnt", true))
+						record("mount rw "+fs, nil, hostPlatform.mount(hostPlatform.fsType(fs), "/dev/x", "/mnt", false))
 					}
-					record("unmount", nil, h.unmount("/mnt"))
+					record("unmount", nil, hostPlatform.unmount("/mnt"))
 				}
 				fmt.Fprintf(&out, "== %s\n%s", state, r.out.String())
 			}
@@ -317,13 +317,13 @@ func TestGoldenGuestDecisions(t *testing.T) {
 			fmt.Fprintf(&out, "%s %s provisioning=%s dumps=%v\n", hypervisor, guest, defaultProvisioning(map[string]string{"bhyve": model.FreeBSD, "qemu": model.Linux}[hypervisor], guest), dumpMethods(hypervisor, guest))
 			for _, mode := range []string{"", model.ProvisionMount, model.ProvisionSeed} {
 				for _, dump := range []string{"", model.DumpDisk, model.DumpGuestMemory, model.DumpKdump} {
-					e := validateGuest(model.VM{
+					err := validateGuest(model.VM{
 						GuestOSName:    guest,
 						HypervisorName: hypervisor,
 						ProvisionMode:  mode,
 						DumpMethod:     dump,
 					})
-					fmt.Fprintf(&out, " mode=%s dump=%s: %v\n", mode, dump, e)
+					fmt.Fprintf(&out, " mode=%s dump=%s: %v\n", mode, dump, err)
 				}
 			}
 		}

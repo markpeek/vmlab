@@ -19,9 +19,9 @@ import (
 const sshdSettings = "PermitRootLogin prohibit-password\nPubkeyAuthentication yes"
 
 // freebsdRCConf is the managed rc.conf block for a FreeBSD guest.
-func (c *Controller) freebsdRCConf(v model.VM) string {
+func (c *Controller) freebsdRCConf(vm model.VM) string {
 	_, prefix, _ := strings.Cut(c.Config.LabCIDR, "/")
-	return fmt.Sprintf("hostname=\"%s\"\nifconfig_vtnet0=\"inet %s/%s\"\nsshd_enable=\"YES\"\ndumpdev=\"/dev/vtbd1\"", v.Name, v.Address, prefix)
+	return fmt.Sprintf("hostname=\"%s\"\nifconfig_vtnet0=\"inet %s/%s\"\nsshd_enable=\"YES\"\ndumpdev=\"/dev/vtbd1\"", vm.Name, vm.Address, prefix)
 }
 
 // hostKeys reads the administrator's ssh_authorized_keys file, if one is
@@ -30,13 +30,13 @@ func (c *Controller) hostKeys() ([]sshkey.Key, error) {
 	if c.Config.SSHAuthorizedKeys == "" {
 		return nil, nil
 	}
-	b, e := os.ReadFile(c.Config.SSHAuthorizedKeys)
-	if e != nil {
-		return nil, e
+	b, err := os.ReadFile(c.Config.SSHAuthorizedKeys)
+	if err != nil {
+		return nil, err
 	}
-	keys, e := sshkey.ParseFile(b)
-	if e != nil {
-		return nil, fmt.Errorf("ssh_authorized_keys %s: %w", c.Config.SSHAuthorizedKeys, e)
+	keys, err := sshkey.ParseFile(b)
+	if err != nil {
+		return nil, fmt.Errorf("ssh_authorized_keys %s: %w", c.Config.SSHAuthorizedKeys, err)
 	}
 	return keys, nil
 }
@@ -44,16 +44,16 @@ func (c *Controller) hostKeys() ([]sshkey.Key, error) {
 // authorizedKeys are the guest's authorized_keys lines: the host's keys, then
 // the key of the user who created the VM. The host file is read each time,
 // so a changed file reaches guests at their next start.
-func (c *Controller) authorizedKeys(v model.VM) ([]string, error) {
-	keys, e := c.hostKeys()
-	if e != nil {
-		return nil, e
+func (c *Controller) authorizedKeys(vm model.VM) ([]string, error) {
+	keys, err := c.hostKeys()
+	if err != nil {
+		return nil, err
 	}
 	user := []sshkey.Key{}
-	if v.PublicKey != "" {
-		k, e := sshkey.Parse(v.PublicKey)
-		if e != nil {
-			return nil, fmt.Errorf("VM %s public key: %w", v.Name, e)
+	if vm.PublicKey != "" {
+		k, err := sshkey.Parse(vm.PublicKey)
+		if err != nil {
+			return nil, fmt.Errorf("VM %s public key: %w", vm.Name, err)
 		}
 		user = append(user, k)
 	}
@@ -63,8 +63,8 @@ func (c *Controller) authorizedKeys(v model.VM) ([]string, error) {
 // managesKeys reports whether vmlab writes the guest's authorized_keys: always,
 // even with no keys, which revokes the ones it wrote before, unless the VM
 // was created with --no-ssh-key and no key reaches it.
-func managesKeys(v model.VM, keys []string) bool {
-	return len(keys) > 0 || !v.NoSSHKey
+func managesKeys(vm model.VM, keys []string) bool {
+	return len(keys) > 0 || !vm.NoSSHKey
 }
 
 // authorizedKeysFile is the guest's authorized_keys contents.
@@ -83,74 +83,74 @@ type guest struct {
 
 var kernelArgsRE = regexp.MustCompile(`^[A-Za-z0-9_.,:=/+@-]+( [A-Za-z0-9_.,:=/+@-]+)*$`)
 
-func (c *Controller) guestSettings(r protocol.Request, t model.Template, s model.Kernel) (guest, error) {
-	g := guest{
-		os:           t.GuestOS(),
-		arch:         t.Arch(),
-		provisioning: defaultProvisioning(c.platform.name(), t.GuestOS()),
+func (c *Controller) guestSettings(r protocol.Request, tmpl model.Template, kern model.Kernel) (guest, error) {
+	settings := guest{
+		os:           tmpl.GuestOS(),
+		arch:         tmpl.Arch(),
+		provisioning: defaultProvisioning(c.platform.name(), tmpl.GuestOS()),
 	}
-	var e error
-	if g.hypervisor, g.emulated, e = c.selectEngine(g.arch); e != nil {
-		return g, e
+	var err error
+	if settings.hypervisor, settings.emulated, err = c.selectEngine(settings.arch); err != nil {
+		return settings, err
 	}
-	if g.os != model.FreeBSD && g.arch != model.AMD64 {
-		return g, fmt.Errorf("%s guests must be FreeBSD", g.arch)
+	if settings.os != model.FreeBSD && settings.arch != model.AMD64 {
+		return settings, fmt.Errorf("%s guests must be FreeBSD", settings.arch)
 	}
-	methods := dumpMethods(g.hypervisor, g.os)
-	g.dumpMethod = methods[0]
+	methods := dumpMethods(settings.hypervisor, settings.os)
+	settings.dumpMethod = methods[0]
 	if r.DumpMethod != "" {
 		if !slices.Contains(methods, r.DumpMethod) {
-			return g, fmt.Errorf("dump method %s is not available for %s guests on %s; use one of %s", r.DumpMethod, g.os, g.hypervisor, strings.Join(methods, ", "))
+			return settings, fmt.Errorf("dump method %s is not available for %s guests on %s; use one of %s", r.DumpMethod, settings.os, settings.hypervisor, strings.Join(methods, ", "))
 		}
-		g.dumpMethod = r.DumpMethod
+		settings.dumpMethod = r.DumpMethod
 	}
-	if r.KernelArgs != "" && g.os != model.Linux {
-		return g, fmt.Errorf("kernel arguments apply only to Linux guests")
+	if r.KernelArgs != "" && settings.os != model.Linux {
+		return settings, fmt.Errorf("kernel arguments apply only to Linux guests")
 	}
-	if r.GuestDebug && g.os != model.FreeBSD {
-		return g, fmt.Errorf("--guest-debug applies only to FreeBSD guests; a Linux guest's debug information is vmlinux, which stays on the host")
+	if r.GuestDebug && settings.os != model.FreeBSD {
+		return settings, fmt.Errorf("--guest-debug applies only to FreeBSD guests; a Linux guest's debug information is vmlinux, which stays on the host")
 	}
-	if g.os == model.Linux && t.RootDevice == "" {
-		return g, fmt.Errorf("template %s is a Linux guest without a root device; import it with --root-device", t.Name)
+	if settings.os == model.Linux && tmpl.RootDevice == "" {
+		return settings, fmt.Errorf("template %s is a Linux guest without a root device; import it with --root-device", tmpl.Name)
 	}
-	if e = c.chooseProvisioning(&g, r.Provisioning, t, s); e != nil {
-		return g, e
+	if err = c.chooseProvisioning(&settings, r.Provisioning, tmpl, kern); err != nil {
+		return settings, err
 	}
-	return g, validateKernelArgs(r.KernelArgs)
+	return settings, validateKernelArgs(r.KernelArgs)
 }
 
 // chooseProvisioning settles how a FreeBSD guest is prepared. A ZFS root
 // can't be mounted from the host, so its template defaults to seed and
 // refuses mount; seed then needs a kernel that can mount ZFS, because the
 // guest replaces /boot/kernel with it.
-func (c *Controller) chooseProvisioning(g *guest, asked string, t model.Template, k model.Kernel) error {
-	if t.RootFS == model.RootZFS {
-		g.provisioning = model.ProvisionSeed
+func (c *Controller) chooseProvisioning(settings *guest, asked string, tmpl model.Template, kern model.Kernel) error {
+	if tmpl.RootFS == model.RootZFS {
+		settings.provisioning = model.ProvisionSeed
 	}
 	switch asked {
 	case "":
 	case model.ProvisionMount, model.ProvisionSeed:
 		switch {
-		case g.os != model.FreeBSD:
-			return fmt.Errorf("--provisioning applies only to FreeBSD guests; %s guests always use seed", g.os)
+		case settings.os != model.FreeBSD:
+			return fmt.Errorf("--provisioning applies only to FreeBSD guests; %s guests always use seed", settings.os)
 		case asked == model.ProvisionMount && c.platform.name() != model.FreeBSD:
 			return fmt.Errorf("mount provisioning needs a FreeBSD host")
-		case asked == model.ProvisionMount && t.RootFS == model.RootZFS:
-			return fmt.Errorf("template %s has a ZFS root, which the host can't mount; use seed provisioning", t.Name)
+		case asked == model.ProvisionMount && tmpl.RootFS == model.RootZFS:
+			return fmt.Errorf("template %s has a ZFS root, which the host can't mount; use seed provisioning", tmpl.Name)
 		}
-		g.provisioning = asked
+		settings.provisioning = asked
 	default:
 		return fmt.Errorf("provisioning must be %s or %s", model.ProvisionMount, model.ProvisionSeed)
 	}
-	if g.os != model.FreeBSD || g.provisioning != model.ProvisionSeed || t.RootFS != model.RootZFS {
+	if settings.os != model.FreeBSD || settings.provisioning != model.ProvisionSeed || tmpl.RootFS != model.RootZFS {
 		return nil
 	}
-	ok, e := c.kernelHasZFS(k)
-	if e != nil {
-		return e
+	ok, err := c.kernelHasZFS(kern)
+	if err != nil {
+		return err
 	}
 	if !ok {
-		return fmt.Errorf("kernel %s has no ZFS (no zfs.ko and not built in), so it can't mount template %s's ZFS root", k.Name, t.Name)
+		return fmt.Errorf("kernel %s has no ZFS (no zfs.ko and not built in), so it can't mount template %s's ZFS root", kern.Name, tmpl.Name)
 	}
 	return nil
 }
@@ -163,42 +163,42 @@ func validateKernelArgs(s string) error {
 }
 
 // validateGuest re-checks guest decisions read from VM state.
-func validateGuest(v model.VM) error {
-	if !slices.Contains([]string{model.FreeBSD, model.Linux}, v.GuestOS()) {
-		return fmt.Errorf("invalid guest OS %q", v.GuestOS())
+func validateGuest(vm model.VM) error {
+	if !slices.Contains([]string{model.FreeBSD, model.Linux}, vm.GuestOS()) {
+		return fmt.Errorf("invalid guest OS %q", vm.GuestOS())
 	}
-	if !slices.Contains([]string{config.Bhyve, config.QEMU}, v.Hypervisor()) {
-		return fmt.Errorf("invalid hypervisor %q", v.Hypervisor())
+	if !slices.Contains([]string{config.Bhyve, config.QEMU}, vm.Hypervisor()) {
+		return fmt.Errorf("invalid hypervisor %q", vm.Hypervisor())
 	}
-	if !slices.Contains(dumpMethods(v.Hypervisor(), v.GuestOS()), v.DumpMethodName()) {
-		return fmt.Errorf("invalid dump method %q", v.DumpMethodName())
+	if !slices.Contains(dumpMethods(vm.Hypervisor(), vm.GuestOS()), vm.DumpMethodName()) {
+		return fmt.Errorf("invalid dump method %q", vm.DumpMethodName())
 	}
-	if !slices.Contains(model.Arches, v.Arch()) {
-		return fmt.Errorf("invalid architecture %q", v.Arch())
+	if !slices.Contains(model.Arches, vm.Arch()) {
+		return fmt.Errorf("invalid architecture %q", vm.Arch())
 	}
-	if v.Emulated && v.Hypervisor() != config.QEMU || v.Arch() != model.AMD64 && v.GuestOS() != model.FreeBSD || v.Arch() == model.I386 && (v.Hypervisor() != config.Bhyve || v.Emulated) {
-		return fmt.Errorf("invalid emulated or %s guest", v.Arch())
+	if vm.Emulated && vm.Hypervisor() != config.QEMU || vm.Arch() != model.AMD64 && vm.GuestOS() != model.FreeBSD || vm.Arch() == model.I386 && (vm.Hypervisor() != config.Bhyve || vm.Emulated) {
+		return fmt.Errorf("invalid emulated or %s guest", vm.Arch())
 	}
-	switch v.Provisioning() {
+	switch vm.Provisioning() {
 	case model.ProvisionMount:
 		// The host is checked at start: emulated guests use QEMU on FreeBSD.
-		if v.GuestOS() != model.FreeBSD || v.Hypervisor() == config.QEMU && !v.Emulated {
+		if vm.GuestOS() != model.FreeBSD || vm.Hypervisor() == config.QEMU && !vm.Emulated {
 			return fmt.Errorf("mount provisioning needs a FreeBSD guest on a FreeBSD host")
 		}
 	case model.ProvisionSeed:
 	default:
-		return fmt.Errorf("invalid provisioning %q", v.Provisioning())
+		return fmt.Errorf("invalid provisioning %q", vm.Provisioning())
 	}
-	if v.GuestDebug && v.GuestOS() != model.FreeBSD {
+	if vm.GuestDebug && vm.GuestOS() != model.FreeBSD {
 		return fmt.Errorf("guest debug files apply only to FreeBSD guests")
 	}
-	if v.MAC != "" && !macRE.MatchString(v.MAC) {
+	if vm.MAC != "" && !macRE.MatchString(vm.MAC) {
 		return fmt.Errorf("invalid MAC address")
 	}
-	if v.RootDevice != "" && !rootDeviceRE.MatchString(v.RootDevice) {
+	if vm.RootDevice != "" && !rootDeviceRE.MatchString(vm.RootDevice) {
 		return fmt.Errorf("invalid root device")
 	}
-	return validateKernelArgs(v.KernelArgs)
+	return validateKernelArgs(vm.KernelArgs)
 }
 
 var macRE = regexp.MustCompile(`^02:76:6d:00:[0-9a-f]{2}:[0-9a-f]{2}$`)
@@ -213,84 +213,84 @@ func macFor(tap uint16) string {
 
 // prepareGuest configures the guest before boot. Mount mode edits the
 // FreeBSD root directly; seed mode regenerates the seed and payload disks.
-func (c *Controller) prepareGuest(v model.VM, repair bool) (model.VM, error) {
-	if v.Provisioning() == model.ProvisionSeed {
-		kern, e := c.kernelFor(v)
-		if e != nil {
-			return v, e
+func (c *Controller) prepareGuest(vm model.VM, repair bool) (model.VM, error) {
+	if vm.Provisioning() == model.ProvisionSeed {
+		kern, err := c.kernelFor(vm)
+		if err != nil {
+			return vm, err
 		}
-		files, e := c.verifiedKernel(kern)
-		if e != nil {
-			return v, e
+		files, err := c.verifiedKernel(kern)
+		if err != nil {
+			return vm, err
 		}
-		if v, e = c.writeSeedsWith(v, kern, files); e != nil {
-			return v, e
+		if vm, err = c.writeSeedsWith(vm, kern, files); err != nil {
+			return vm, err
 		}
-		if e = c.save(v); e != nil || c.Config.DryRun {
-			return v, e
+		if err = c.save(vm); err != nil || c.Config.DryRun {
+			return vm, err
 		}
-		return v, c.prepareLinuxRoot(v, kern, files, repair)
+		return vm, c.prepareLinuxRoot(vm, kern, files, repair)
 	}
 	if c.Config.DryRun {
-		return v, nil
+		return vm, nil
 	}
-	if v.StorageBackend == config.StorageFile {
-		return v, c.withImage(v.Disk, filepath.Join(c.runtime(v.Name), "mount"), func(device string) error {
-			prepared := v
+	if vm.StorageBackend == config.StorageFile {
+		return vm, c.withImage(vm.Disk, filepath.Join(c.runtime(vm.Name), "mount"), func(device string) error {
+			prepared := vm
 			prepared.Disk = device
 			return c.prepareGuestDevice(prepared, repair)
 		})
 	}
-	return v, c.prepareGuestDevice(v, repair)
+	return vm, c.prepareGuestDevice(vm, repair)
 }
 
-// fsckLog is the output of the check of v's root file system at its last
+// fsckLog is the output of the check of a VM's root file system at its last
 // start, kept because the check changes a disk a crash left behind.
 func (c *Controller) fsckLog(name string) string { return filepath.Join(c.runtime(name), "fsck.log") }
 
-// checkGuestRoot checks v's root file system before the host mounts it.
-func (c *Controller) checkGuestRoot(v model.VM, device string, repair bool) error {
-	text, e := c.platform.checkUFS(device, repair)
-	return c.recordRootCheck(v, text, e, "mounted")
+// checkGuestRoot checks vm's root file system before the host mounts it.
+func (c *Controller) checkGuestRoot(vm model.VM, device string, repair bool) error {
+	text, err := c.platform.checkUFS(device, repair)
+	return c.recordRootCheck(vm, text, err, "mounted")
 }
 
-// recordRootCheck keeps the output of a check of v's root for vm logs and
+// recordRootCheck keeps the output of a check of vm's root for vm logs and
 // turns a failed check into an error that says how to repair it.
-func (c *Controller) recordRootCheck(v model.VM, text string, e error, action string) error {
-	if writeErr := os.WriteFile(c.fsckLog(v.Name), []byte(text), 0640); writeErr != nil {
-		return errors.Join(e, writeErr)
+func (c *Controller) recordRootCheck(vm model.VM, text string, err error, action string) error {
+	if writeErr := os.WriteFile(c.fsckLog(vm.Name), []byte(text), 0640); writeErr != nil {
+		return errors.Join(err, writeErr)
 	}
-	if e == nil {
+	if err == nil {
 		return nil
 	}
-	lines, _ := tail(c.fsckLog(v.Name), 3)
-	return fmt.Errorf("the root file system of VM %s is damaged and was not %s: %s; see vm logs (fsck). To repair it, which can remove damaged files, use vm start %s --repair (%w)", v.Name, action, strings.Join(lines, "; "), v.Name, e)
+	lines, _ := tail(c.fsckLog(vm.Name), 3)
+	return fmt.Errorf("the root file system of VM %s is damaged and was not %s: %s; see vm logs (fsck). To repair it, which can remove damaged files, use vm start %s --repair (%w)", vm.Name, action, strings.Join(lines, "; "), vm.Name, err)
 }
 
 // prepareLinuxRoot writes a Linux guest's modules into its root before a
 // direct kernel boot; see ext4.go.
-func (c *Controller) prepareLinuxRoot(v model.VM, kern model.Kernel, files []kernelFile, repair bool) error {
-	defer func() { _ = os.RemoveAll(filepath.Join(c.runtime(v.Name), "depmod")) }()
-	text, e := c.writeLinuxModules(v, kern, files, repair)
-	if text == "" && e == nil {
+func (c *Controller) prepareLinuxRoot(vm model.VM, kern model.Kernel, files []kernelFile, repair bool) error {
+	defer func() { _ = os.RemoveAll(filepath.Join(c.runtime(vm.Name), "depmod")) }()
+	text, err := c.writeLinuxModules(vm, kern, files, repair)
+	if text == "" && err == nil {
 		return nil
 	}
-	if errors.Is(e, errDamaged) {
-		return c.recordRootCheck(v, text, e, "written")
+	if errors.Is(err, errDamaged) {
+		return c.recordRootCheck(vm, text, err, "written")
 	}
-	return errors.Join(e, c.recordRootCheck(v, text, nil, ""))
+	return errors.Join(err, c.recordRootCheck(vm, text, nil, ""))
 }
 
-func (c *Controller) prepareGuestDevice(v model.VM, repair bool) error {
-	kern, e := c.kernelFor(v)
-	if e != nil {
-		return e
+func (c *Controller) prepareGuestDevice(vm model.VM, repair bool) error {
+	kern, err := c.kernelFor(vm)
+	if err != nil {
+		return err
 	}
-	partitions, e := c.run(gpart, "show", "-p", v.Disk)
-	if e != nil {
-		return e
+	partitions, err := c.run(gpart, "show", "-p", vm.Disk)
+	if err != nil {
+		return err
 	}
-	provider, ok := strings.CutPrefix(v.Disk, "/dev/")
+	provider, ok := strings.CutPrefix(vm.Disk, "/dev/")
 	if !ok {
 		return fmt.Errorf("unsafe guest disk")
 	}
@@ -298,91 +298,91 @@ func (c *Controller) prepareGuestDevice(v model.VM, repair bool) error {
 	if partition == "" {
 		return fmt.Errorf("guest disk has no GPT freebsd-ufs partition")
 	}
-	mountpoint := filepath.Join(c.runtime(v.Name), "mount")
-	if e = os.MkdirAll(mountpoint, 0700); e != nil {
-		return e
+	mountpoint := filepath.Join(c.runtime(vm.Name), "mount")
+	if err = os.MkdirAll(mountpoint, 0700); err != nil {
+		return err
 	}
 	// MkdirAll accepts a symlink to a directory; mount would follow it.
-	if info, e := os.Lstat(mountpoint); e != nil || !info.IsDir() {
+	if info, err := os.Lstat(mountpoint); err != nil || !info.IsDir() {
 		return fmt.Errorf("guest mount point %s is not a directory", mountpoint)
 	}
-	if e = c.checkGuestRoot(v, "/dev/"+partition, repair); e != nil {
-		return e
+	if err = c.checkGuestRoot(vm, "/dev/"+partition, repair); err != nil {
+		return err
 	}
-	if e = c.platform.mount(c.platform.fsType("ufs"), "/dev/"+partition, mountpoint, false); e != nil {
-		return e
+	if err = c.platform.mount(c.platform.fsType("ufs"), "/dev/"+partition, mountpoint, false); err != nil {
+		return err
 	}
-	configErr := c.configureGuest(v, kern, mountpoint)
+	configErr := c.configureGuest(vm, kern, mountpoint)
 	unmountErr := c.platform.unmount(mountpoint)
 	return errors.Join(configErr, unmountErr)
 }
 
 // Use os.Root to prevent symlinks in an untrusted image escaping its mount.
-func (c *Controller) configureGuest(v model.VM, kern model.Kernel, path string) error {
-	root, e := os.OpenRoot(path)
-	if e != nil {
-		return e
+func (c *Controller) configureGuest(vm model.VM, kern model.Kernel, path string) error {
+	root, err := os.OpenRoot(path)
+	if err != nil {
+		return err
 	}
 	defer func() { _ = root.Close() }()
 	for _, p := range []string{"etc", "boot"} {
-		i, e := root.Stat(p)
-		if e != nil || !i.IsDir() {
+		i, err := root.Stat(p)
+		if err != nil || !i.IsDir() {
 			return fmt.Errorf("mounted partition is not a FreeBSD root filesystem")
 		}
 	}
 	readOptional := func(p string) (string, error) {
-		b, e := readGuestFile(root, p, maxGuestFile)
-		if os.IsNotExist(e) {
+		b, err := readGuestFile(root, p, maxGuestFile)
+		if os.IsNotExist(err) {
 			return "", nil
 		}
-		return string(b), e
+		return string(b), err
 	}
-	existing, e := readOptional("etc/rc.conf")
-	if e != nil {
-		return e
+	existing, err := readOptional("etc/rc.conf")
+	if err != nil {
+		return err
 	}
-	body := c.freebsdRCConf(v)
-	if e = writeGuestFile(root, "etc/rc.conf", []byte(managedBlock(existing, body, false)), 0644); e != nil {
-		return e
+	body := c.freebsdRCConf(vm)
+	if err = writeGuestFile(root, "etc/rc.conf", []byte(managedBlock(existing, body, false)), 0644); err != nil {
+		return err
 	}
-	if e = c.installKernel(v, kern, root); e != nil {
-		return e
+	if err = c.installKernel(vm, kern, root); err != nil {
+		return err
 	}
-	if e = c.configurePkgProxy(root); e != nil {
-		return e
+	if err = c.configurePkgProxy(root); err != nil {
+		return err
 	}
-	sshdConfig, e := readOptional("etc/ssh/sshd_config")
-	if e != nil {
-		return e
+	sshdConfig, err := readOptional("etc/ssh/sshd_config")
+	if err != nil {
+		return err
 	}
 	// The managed sshd block carries the proxy variables as well as the key
 	// policy, so it is rewritten whenever either is configured or an earlier
 	// start wrote one.
-	keys, e := c.authorizedKeys(v)
-	if e != nil {
-		return e
+	keys, err := c.authorizedKeys(vm)
+	if err != nil {
+		return err
 	}
-	manage := managesKeys(v, keys)
+	manage := managesKeys(vm, keys)
 	if manage || c.Config.GuestProxy != "" || strings.Contains(sshdConfig, managedStart) {
-		if _, e = root.Stat("etc/ssh/sshd_config"); e != nil {
-			return fmt.Errorf("guest has no etc/ssh/sshd_config: %w", e)
+		if _, err = root.Stat("etc/ssh/sshd_config"); err != nil {
+			return fmt.Errorf("guest has no etc/ssh/sshd_config: %w", err)
 		}
-		if e = writeGuestFile(root, "etc/ssh/sshd_config", []byte(managedBlock(sshdConfig, c.sshdManagedSettings(), true)), 0644); e != nil {
-			return e
+		if err = writeGuestFile(root, "etc/ssh/sshd_config", []byte(managedBlock(sshdConfig, c.sshdManagedSettings(), true)), 0644); err != nil {
+			return err
 		}
 	}
 	if manage {
-		if e = root.MkdirAll("root/.ssh", 0700); e != nil {
-			return e
+		if err = root.MkdirAll("root/.ssh", 0700); err != nil {
+			return err
 		}
-		if e = root.Chmod("root/.ssh", 0700); e != nil {
-			return e
+		if err = root.Chmod("root/.ssh", 0700); err != nil {
+			return err
 		}
-		if e = writeGuestFile(root, "root/.ssh/authorized_keys", authorizedKeysFile(keys), 0600); e != nil {
-			return e
+		if err = writeGuestFile(root, "root/.ssh/authorized_keys", authorizedKeysFile(keys), 0600); err != nil {
+			return err
 		}
-		if e = root.Chmod("root/.ssh/authorized_keys", 0600); e != nil {
-			return e
+		if err = root.Chmod("root/.ssh/authorized_keys", 0600); err != nil {
+			return err
 		}
 	}
 	return nil
@@ -395,12 +395,12 @@ func (c *Controller) configurePkgProxy(root *os.Root) error {
 	if c.Config.GuestProxy != "" {
 		files := []string{}
 		for _, dir := range []string{"etc/pkg", "usr/local/etc/pkg/repos"} {
-			entries, e := readGuestDir(root, dir)
-			if os.IsNotExist(e) {
+			entries, err := readGuestDir(root, dir)
+			if os.IsNotExist(err) {
 				continue
 			}
-			if e != nil {
-				return e
+			if err != nil {
+				return err
 			}
 			for _, entry := range entries {
 				p := dir + "/" + entry.Name()
@@ -408,12 +408,12 @@ func (c *Controller) configurePkgProxy(root *os.Root) error {
 					continue
 				}
 				// The entry's type is only a hint; fstat decides.
-				b, e := readGuestFile(root, p, maxGuestFile)
-				if errors.Is(e, errNotRegular) {
+				b, err := readGuestFile(root, p, maxGuestFile)
+				if errors.Is(err, errNotRegular) {
 					continue
 				}
-				if e != nil {
-					return e
+				if err != nil {
+					return err
 				}
 				files = append(files, string(b))
 			}
@@ -421,13 +421,13 @@ func (c *Controller) configurePkgProxy(root *os.Root) error {
 		override = pkgProxyOverrides(files)
 	}
 	if override == "" {
-		if e := root.Remove(pkgProxyFile); e != nil && !os.IsNotExist(e) {
-			return e
+		if err := root.Remove(pkgProxyFile); err != nil && !os.IsNotExist(err) {
+			return err
 		}
 		return nil
 	}
-	if e := root.MkdirAll(filepath.Dir(pkgProxyFile), 0755); e != nil {
-		return e
+	if err := root.MkdirAll(filepath.Dir(pkgProxyFile), 0755); err != nil {
+		return err
 	}
 	return writeGuestFile(root, pkgProxyFile, []byte(override), 0644)
 }
@@ -440,56 +440,56 @@ const extrasList = "boot/modules/.vmlab-modules"
 // guest: the kernel's own in /boot/kernel, out-of-tree ones in /boot/modules.
 // Debug files stay on the host, where kgdb reads them, unless the VM asked
 // for them; copies from earlier starts are removed.
-func (c *Controller) installKernel(v model.VM, k model.Kernel, root *os.Root) error {
-	files, e := c.verifiedKernel(k)
-	if e != nil {
-		return e
+func (c *Controller) installKernel(vm model.VM, kern model.Kernel, root *os.Root) error {
+	files, err := c.verifiedKernel(kern)
+	if err != nil {
+		return err
 	}
 	for _, dir := range []string{"boot/kernel", "boot/modules"} {
-		if e = root.MkdirAll(dir, 0755); e != nil {
-			return e
+		if err = root.MkdirAll(dir, 0755); err != nil {
+			return err
 		}
 	}
 	installed := []string{}
-	for _, f := range files {
+	for _, file := range files {
 		dir := "boot/kernel/"
-		if f.role != "" {
+		if file.role != "" {
 			dir = "boot/modules/"
 		}
-		target := dir + path.Base(f.rel)
-		if strings.HasSuffix(f.rel, ".debug") && !v.GuestDebug {
-			if e := root.Remove(target); e != nil && !os.IsNotExist(e) {
-				return e
+		target := dir + path.Base(file.rel)
+		if strings.HasSuffix(file.rel, ".debug") && !vm.GuestDebug {
+			if err := root.Remove(target); err != nil && !os.IsNotExist(err) {
+				return err
 			}
 			continue
 		}
-		b, e := os.ReadFile(f.abs)
-		if e != nil {
-			return e
+		b, err := os.ReadFile(file.abs)
+		if err != nil {
+			return err
 		}
-		if e = writeGuestFile(root, target, b, 0644); e != nil {
-			return e
+		if err = writeGuestFile(root, target, b, 0644); err != nil {
+			return err
 		}
-		if f.role != "" {
-			installed = append(installed, path.Base(f.rel))
+		if file.role != "" {
+			installed = append(installed, path.Base(file.rel))
 		}
 	}
-	previous, e := readGuestFile(root, extrasList, maxGuestFile)
-	if e != nil && !os.IsNotExist(e) {
-		return e
+	previous, err := readGuestFile(root, extrasList, maxGuestFile)
+	if err != nil && !os.IsNotExist(err) {
+		return err
 	}
 	for _, name := range strings.Fields(string(previous)) {
 		if !slices.Contains(installed, name) && path.Base(name) == name && name != "." && name != ".." {
 			for _, p := range []string{name, name + ".debug"} {
-				if e := root.Remove("boot/modules/" + p); e != nil && !os.IsNotExist(e) {
-					return e
+				if err := root.Remove("boot/modules/" + p); err != nil && !os.IsNotExist(err) {
+					return err
 				}
 			}
 		}
 	}
 	if len(installed) == 0 {
-		if e = root.Remove(extrasList); e != nil && !os.IsNotExist(e) {
-			return e
+		if err = root.Remove(extrasList); err != nil && !os.IsNotExist(err) {
+			return err
 		}
 		return nil
 	}

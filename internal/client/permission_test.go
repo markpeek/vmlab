@@ -20,25 +20,25 @@ func (f fakeGroups) memberGroups() ([]int, error)            { return f.list, ni
 
 func TestSocketPermissionError(t *testing.T) {
 	cause := syscall.EACCES
-	e := socketPermissionError("/run/control.sock", cause, fakeGroups{
+	err := socketPermissionError("/run/control.sock", cause, fakeGroups{
 		gid:     1005,
 		process: []int{1001},
 		list:    []int{1001, 1005},
 	})
-	if !errors.Is(e, syscall.EACCES) || !strings.Contains(e.Error(), "newgrp vmlab") {
-		t.Fatal(e)
+	if !errors.Is(err, syscall.EACCES) || !strings.Contains(err.Error(), "newgrp vmlab") {
+		t.Fatal(err)
 	}
-	e = socketPermissionError("/run/control.sock", cause, fakeGroups{
+	err = socketPermissionError("/run/control.sock", cause, fakeGroups{
 		gid:     1005,
 		process: []int{1001},
 		list:    []int{1001},
 	})
-	if !strings.Contains(e.Error(), "ask an administrator") || strings.Contains(e.Error(), "newgrp") {
-		t.Fatal(e)
+	if !strings.Contains(err.Error(), "ask an administrator") || strings.Contains(err.Error(), "newgrp") {
+		t.Fatal(err)
 	}
 	// Already in the group: the refusal has another cause, so say nothing more.
-	if e = socketPermissionError("/run/control.sock", cause, fakeGroups{gid: 1005, process: []int{1005}}); e != cause {
-		t.Fatal(e)
+	if err = socketPermissionError("/run/control.sock", cause, fakeGroups{gid: 1005, process: []int{1005}}); err != cause {
+		t.Fatal(err)
 	}
 }
 
@@ -49,22 +49,22 @@ func TestSocketGroupBehindClosedDirectory(t *testing.T) {
 		t.Skip("root can stat anything")
 	}
 	dir := filepath.Join(t.TempDir(), "run")
-	if e := os.Mkdir(dir, 0700); e != nil {
-		t.Fatal(e)
+	if err := os.Mkdir(dir, 0700); err != nil {
+		t.Fatal(err)
 	}
 	socket := filepath.Join(dir, "control.sock")
-	if e := os.WriteFile(socket, nil, 0600); e != nil {
-		t.Fatal(e)
+	if err := os.WriteFile(socket, nil, 0600); err != nil {
+		t.Fatal(err)
 	}
-	want, _, e := systemGroups{}.socketGroup(socket)
-	if e != nil {
-		t.Fatal(e)
+	want, _, err := systemGroups{}.socketGroup(socket)
+	if err != nil {
+		t.Fatal(err)
 	}
-	if e = os.Chmod(dir, 0); e != nil {
-		t.Fatal(e)
+	if err = os.Chmod(dir, 0); err != nil {
+		t.Fatal(err)
 	}
 	defer func() { _ = os.Chmod(dir, 0700) }()
-	if got, name, e := (systemGroups{}).socketGroup(socket); e != nil || got != want || name == "" {
-		t.Fatal(got, name, e)
+	if got, name, err := (systemGroups{}).socketGroup(socket); err != nil || got != want || name == "" {
+		t.Fatal(got, name, err)
 	}
 }

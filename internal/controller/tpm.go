@@ -38,25 +38,25 @@ func (c *Controller) tpmLog(name string) string {
 	return filepath.Join(c.tpmRuntime(name), "swtpm.log")
 }
 
-func (c *Controller) tpmOptions(v model.VM) supervisor.TPM {
-	dir := c.tpmRuntime(v.Name)
+func (c *Controller) tpmOptions(vm model.VM) supervisor.TPM {
+	dir := c.tpmRuntime(vm.Name)
 	return supervisor.TPM{
 		Program:      c.Config.Swtpm,
-		State:        c.tpmState(v.Name),
-		Socket:       c.tpmSocket(v.Name),
-		Control:      v.Hypervisor() == config.QEMU,
-		Log:          c.tpmLog(v.Name),
+		State:        c.tpmState(vm.Name),
+		Socket:       c.tpmSocket(vm.Name),
+		Control:      vm.Hypervisor() == config.QEMU,
+		Log:          c.tpmLog(vm.Name),
 		PIDFile:      filepath.Join(dir, "swtpm.pid"),
 		ExitedMarker: filepath.Join(dir, "exited"),
 	}
 }
 
-// tpmFlags are the vmlab-supervise flags that run v's TPM.
-func (c *Controller) tpmFlags(v model.VM) []string {
-	if v.TPM == "" {
+// tpmFlags are the vmlab-supervise flags that run vm's TPM.
+func (c *Controller) tpmFlags(vm model.VM) []string {
+	if vm.TPM == "" {
 		return nil
 	}
-	t := c.tpmOptions(v)
+	t := c.tpmOptions(vm)
 	flags := []string{"--tpm-program", t.Program, "--tpm-state", t.State, "--tpm-socket", t.Socket, "--tpm-log", t.Log, "--tpm-pidfile", t.PIDFile, "--tpm-exited", t.ExitedMarker}
 	if t.Control {
 		flags = append(flags, "--tpm-control")
@@ -83,12 +83,12 @@ func tpmType(requested, templateDefault string) (string, error) {
 
 // privateDir creates dir, mode 0700, refusing anything but a directory.
 func privateDir(dir string) error {
-	if e := os.MkdirAll(dir, 0700); e != nil {
-		return e
+	if err := os.MkdirAll(dir, 0700); err != nil {
+		return err
 	}
-	info, e := os.Lstat(dir)
-	if e != nil {
-		return e
+	info, err := os.Lstat(dir)
+	if err != nil {
+		return err
 	}
 	if !info.IsDir() {
 		return fmt.Errorf("%s is not a directory", dir)
@@ -96,27 +96,27 @@ func privateDir(dir string) error {
 	return os.Chmod(dir, 0700)
 }
 
-// prepareTPM readies v's TPM directories before a start and stops a swtpm a
+// prepareTPM readies vm's TPM directories before a start and stops a swtpm a
 // lost supervisor left running, which would hold the state's lock.
-func (c *Controller) prepareTPM(v model.VM) error {
-	if v.TPM == "" {
+func (c *Controller) prepareTPM(vm model.VM) error {
+	if vm.TPM == "" {
 		return nil
 	}
 	if !c.Config.DryRun && !regularFile(c.Config.Swtpm) {
-		return fmt.Errorf("VM %s has a TPM but %s is not installed; install swtpm", v.Name, c.Config.Swtpm)
+		return fmt.Errorf("VM %s has a TPM but %s is not installed; install swtpm", vm.Name, c.Config.Swtpm)
 	}
-	for _, dir := range []string{filepath.Dir(c.tpmState(v.Name)), c.tpmState(v.Name), c.tpmRuntime(v.Name)} {
-		if e := privateDir(dir); e != nil {
-			return e
+	for _, dir := range []string{filepath.Dir(c.tpmState(vm.Name)), c.tpmState(vm.Name), c.tpmRuntime(vm.Name)} {
+		if err := privateDir(dir); err != nil {
+			return err
 		}
 	}
-	if e := c.stopTPM(v); e != nil {
-		return e
+	if err := c.stopTPM(vm); err != nil {
+		return err
 	}
-	t := c.tpmOptions(v)
+	t := c.tpmOptions(vm)
 	for _, p := range []string{t.Socket, t.ExitedMarker} {
-		if e := os.Remove(p); e != nil && !os.IsNotExist(e) {
-			return e
+		if err := os.Remove(p); err != nil && !os.IsNotExist(err) {
+			return err
 		}
 	}
 	return nil
@@ -125,55 +125,55 @@ func (c *Controller) prepareTPM(v model.VM) error {
 // waitTPM waits until a starting VM's swtpm serves its socket, or the
 // supervisor gives up on it. failed reports that the supervisor has ended,
 // so nothing of the start is running.
-func (c *Controller) waitTPM(v model.VM, supervisorPID uint32) (failed bool, err error) {
-	if v.TPM == "" {
+func (c *Controller) waitTPM(vm model.VM, supervisorPID uint32) (failed bool, err error) {
+	if vm.TPM == "" {
 		return false, nil
 	}
 	// The supervisor allows swtpm 5 seconds.
 	for i := 0; i < 400; i++ {
 		// An exit record, or a lost supervisor, is checked before the socket:
 		// a run that already ended leaves neither swtpm nor socket.
-		if exists(filepath.Join(c.runtime(v.Name), "exit.json")) || !c.owned(&supervisorPID, v.Name) {
-			for j := 0; j < 100 && c.owned(&supervisorPID, v.Name); j++ {
+		if exists(filepath.Join(c.runtime(vm.Name), "exit.json")) || !c.owned(&supervisorPID, vm.Name) {
+			for j := 0; j < 100 && c.owned(&supervisorPID, vm.Name); j++ {
 				c.Clock.Sleep(20 * time.Millisecond)
 			}
-			lines, _ := tail(c.tpmLog(v.Name), 5)
-			output, _ := tail(filepath.Join(c.runtime(v.Name), "hypervisor.log"), 5)
-			return true, fmt.Errorf("VM %s ended while its TPM was starting: %s", v.Name, strings.TrimSpace(strings.Join(append(lines, output...), "\n")))
+			lines, _ := tail(c.tpmLog(vm.Name), 5)
+			output, _ := tail(filepath.Join(c.runtime(vm.Name), "hypervisor.log"), 5)
+			return true, fmt.Errorf("VM %s ended while its TPM was starting: %s", vm.Name, strings.TrimSpace(strings.Join(append(lines, output...), "\n")))
 		}
-		if _, ok := c.tpmPID(v); ok && exists(c.tpmSocket(v.Name)) {
+		if _, ok := c.tpmPID(vm); ok && exists(c.tpmSocket(vm.Name)) {
 			return false, nil
 		}
 		c.Clock.Sleep(20 * time.Millisecond)
 	}
-	return false, fmt.Errorf("the TPM of VM %s did not become ready; inspect %s", v.Name, c.tpmRuntime(v.Name))
+	return false, fmt.Errorf("the TPM of VM %s did not become ready; inspect %s", vm.Name, c.tpmRuntime(vm.Name))
 }
 
-// tpmPID returns the PID of v's swtpm when it is running and is v's.
-func (c *Controller) tpmPID(v model.VM) (uint32, bool) {
+// tpmPID returns the PID of vm's swtpm when it is running and is vm's.
+func (c *Controller) tpmPID(vm model.VM) (uint32, bool) {
 	if c.Config.DryRun {
 		return 0, false
 	}
-	t := c.tpmOptions(v)
-	pid, e := readPID(t.PIDFile)
-	if e != nil || !c.Processes.Owned(c.ctx, pid, t.Program, "dir="+t.State) {
+	t := c.tpmOptions(vm)
+	pid, err := readPID(t.PIDFile)
+	if err != nil || !c.Processes.Owned(c.ctx, pid, t.Program, "dir="+t.State) {
 		return 0, false
 	}
 	return pid, true
 }
 
-// stopTPM ends a swtpm of v's that outlived its supervisor. The supervisor
+// stopTPM ends a swtpm of vm's that outlived its supervisor. The supervisor
 // stops swtpm itself whenever the hypervisor exits.
-func (c *Controller) stopTPM(v model.VM) error {
-	if v.TPM == "" {
+func (c *Controller) stopTPM(vm model.VM) error {
+	if vm.TPM == "" {
 		return nil
 	}
-	pid, ok := c.tpmPID(v)
+	pid, ok := c.tpmPID(vm)
 	if !ok {
 		return nil
 	}
-	if e := c.Processes.Signal(pid); e != nil && !errors.Is(e, syscall.ESRCH) {
-		return e
+	if err := c.Processes.Signal(pid); err != nil && !errors.Is(err, syscall.ESRCH) {
+		return err
 	}
 	for i := 0; i < 250; i++ {
 		if !c.Processes.Live(pid) {
@@ -181,58 +181,58 @@ func (c *Controller) stopTPM(v model.VM) error {
 		}
 		c.Clock.Sleep(20 * time.Millisecond)
 	}
-	return fmt.Errorf("swtpm PID %d of VM %s did not stop", pid, v.Name)
+	return fmt.Errorf("swtpm PID %d of VM %s did not stop", pid, vm.Name)
 }
 
-// tpmDevice reports v's TPM for status.
-func (c *Controller) tpmDevice(v model.VM) *model.TPMDevice {
-	if v.TPM == "" {
+// tpmDevice reports vm's TPM for status.
+func (c *Controller) tpmDevice(vm model.VM) *model.TPMDevice {
+	if vm.TPM == "" {
 		return nil
 	}
-	t := c.tpmOptions(v)
+	t := c.tpmOptions(vm)
 	d := &model.TPMDevice{
-		Type:     v.TPM,
+		Type:     vm.TPM,
 		StateDir: t.State,
 		Socket:   t.Socket,
 		Log:      t.Log,
 	}
-	if pid, ok := c.tpmPID(v); ok {
+	if pid, ok := c.tpmPID(vm); ok {
 		d.PID = &pid
 	}
-	d.Exited = v.Phase == model.Running && exists(t.ExitedMarker)
+	d.Exited = vm.Phase == model.Running && exists(t.ExitedMarker)
 	return d
 }
 
 // resetTPM returns a stopped VM's TPM to its manufactured state: a new
 // endorsement key and empty NV storage at the next start.
 func (c *Controller) resetTPM(name string, confirm bool) (model.VM, error) {
-	v, e := c.status(name)
-	if e != nil {
-		return v, e
+	vm, err := c.status(name)
+	if err != nil {
+		return vm, err
 	}
 	switch {
-	case v.TPM == "":
-		return v, fmt.Errorf("VM %s has no TPM", name)
-	case v.Phase == model.Running:
-		return v, fmt.Errorf("stop VM before resetting its TPM")
-	case !v.Disposable && !confirm:
-		return v, fmt.Errorf("resetting the TPM of a non-disposable VM requires --confirm")
+	case vm.TPM == "":
+		return vm, fmt.Errorf("VM %s has no TPM", name)
+	case vm.Phase == model.Running:
+		return vm, fmt.Errorf("stop VM before resetting its TPM")
+	case !vm.Disposable && !confirm:
+		return vm, fmt.Errorf("resetting the TPM of a non-disposable VM requires --confirm")
 	}
-	if e = c.stopTPM(v); e != nil {
-		return v, e
+	if err = c.stopTPM(vm); err != nil {
+		return vm, err
 	}
-	if e = os.RemoveAll(c.tpmState(name)); e != nil {
-		return v, e
+	if err = os.RemoveAll(c.tpmState(name)); err != nil {
+		return vm, err
 	}
-	return v, privateDir(c.tpmState(name))
+	return vm, privateDir(c.tpmState(name))
 }
 
 // removeTPM destroys a VM's TPM state.
-func (c *Controller) removeTPM(v model.VM) error {
-	if e := c.stopTPM(v); e != nil {
-		return e
+func (c *Controller) removeTPM(vm model.VM) error {
+	if err := c.stopTPM(vm); err != nil {
+		return err
 	}
-	return os.RemoveAll(c.tpmState(v.Name))
+	return os.RemoveAll(c.tpmState(vm.Name))
 }
 
 // tpmCheck is host doctor's swtpm check. A missing swtpm fails only when a
@@ -240,17 +240,17 @@ func (c *Controller) removeTPM(v model.VM) error {
 func (c *Controller) tpmCheck() protocol.DoctorCheck {
 	check := protocol.DoctorCheck{Name: "tpm:swtpm", OK: true}
 	users := []string{}
-	if vms, e := store.List[model.VM](c.stateDir("vms")); e == nil {
-		for _, v := range vms {
-			if v.TPM != "" {
-				users = append(users, "VM "+v.Name)
+	if vms, err := store.List[model.VM](c.stateDir("vms")); err == nil {
+		for _, vm := range vms {
+			if vm.TPM != "" {
+				users = append(users, "VM "+vm.Name)
 			}
 		}
 	}
-	if templates, e := store.List[model.Template](c.stateDir("templates")); e == nil {
-		for _, t := range templates {
-			if t.TPM != "" {
-				users = append(users, "template "+t.Name)
+	if templates, err := store.List[model.Template](c.stateDir("templates")); err == nil {
+		for _, tmpl := range templates {
+			if tmpl.TPM != "" {
+				users = append(users, "template "+tmpl.Name)
 			}
 		}
 	}
@@ -262,12 +262,12 @@ func (c *Controller) tpmCheck() protocol.DoctorCheck {
 		}
 		return check
 	}
-	out, e := c.run(c.Config.Swtpm, "--version")
+	out, err := c.run(c.Config.Swtpm, "--version")
 	version := strings.TrimSpace(strings.SplitN(out, "\n", 2)[0])
 	switch {
-	case e != nil:
+	case err != nil:
 		check.OK = false
-		check.Detail = fmt.Sprintf("%s --version: %v", c.Config.Swtpm, e)
+		check.Detail = fmt.Sprintf("%s --version: %v", c.Config.Swtpm, err)
 	case version == "":
 		check.Detail = c.Config.Swtpm
 	default:

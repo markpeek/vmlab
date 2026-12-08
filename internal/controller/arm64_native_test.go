@@ -50,14 +50,14 @@ func TestNativeEmulatedARM64(t *testing.T) {
 		t.Skip("set VMLAB_ARM64_IMAGE to a FreeBSD/arm64 raw image")
 	}
 	// UNIX socket paths are short; t.TempDir can exceed the limit.
-	dir, e := os.MkdirTemp("/tmp", "vmlab-arm64-")
-	if e != nil {
-		t.Fatal(e)
+	dir, err := os.MkdirTemp("/tmp", "vmlab-arm64-")
+	if err != nil {
+		t.Fatal(err)
 	}
 	t.Cleanup(func() { _ = os.RemoveAll(dir) })
 	helpers := filepath.Join(dir, "libexec")
-	if b, e := exec.Command("go", "build", "-o", helpers+"/", "../../cmd/vmlab-supervise", "../../cmd/vmlab-console").CombinedOutput(); e != nil {
-		t.Fatal(string(b), e)
+	if b, err := exec.Command("go", "build", "-o", helpers+"/", "../../cmd/vmlab-supervise", "../../cmd/vmlab-console").CombinedOutput(); err != nil {
+		t.Fatal(string(b), err)
 	}
 	cfg := config.Default()
 	cfg.Hypervisor, cfg.AllowEmulation = config.Bhyve, true
@@ -65,46 +65,46 @@ func TestNativeEmulatedARM64(t *testing.T) {
 	cfg.SocketPath, cfg.StorageBackend = filepath.Join(dir, "run/c.sock"), "file"
 	cfg.DumpSize, cfg.AllowedImportRoots = "64M", []string{dir, filepath.Dir(image)}
 	cfg.Normalize()
-	if e = cfg.Validate(); e != nil {
-		t.Fatal(e)
+	if err = cfg.Validate(); err != nil {
+		t.Fatal(err)
 	}
-	c, e := New(cfg, userNetBSD{&runner.Real{}})
-	if e != nil {
-		t.Fatal(e)
+	c, err := New(cfg, userNetBSD{&runner.Real{}})
+	if err != nil {
+		t.Fatal(err)
 	}
-	if e = c.initFileStorage(); e != nil {
-		t.Fatal(e)
+	if err = c.initFileStorage(); err != nil {
+		t.Fatal(err)
 	}
-	if _, e = c.importTemplate(protocol.Request{
+	if _, err = c.importTemplate(protocol.Request{
 		Name:   "arm",
 		Source: image,
 		Arch:   model.ARM64,
-	}); e != nil {
-		t.Fatal(e)
+	}); err != nil {
+		t.Fatal(err)
 	}
-	if _, e = registerKernel(c, t, dir, "arm-debug", machineARM64, machineARM64); e != nil {
-		t.Fatal(e)
+	if _, err = registerKernel(c, t, dir, "arm-debug", machineARM64, machineARM64); err != nil {
+		t.Fatal(err)
 	}
-	v, e := c.create(protocol.Request{
+	vm, err := c.create(protocol.Request{
 		Name:       "arm",
 		Template:   "arm",
 		Kernel:     "arm-debug",
 		Disposable: true,
 	})
-	if e != nil {
-		t.Fatal(e)
+	if err != nil {
+		t.Fatal(err)
 	}
-	v.ProvisionMode = model.ProvisionSeed
-	if e = store.Write(c.path("vms", "arm"), v); e != nil {
-		t.Fatal(e)
+	vm.ProvisionMode = model.ProvisionSeed
+	if err = store.Write(c.path("vms", "arm"), vm); err != nil {
+		t.Fatal(err)
 	}
 	began := time.Now()
-	if v, e = c.start("arm"); e != nil {
+	if vm, err = c.start("arm"); err != nil {
 		log, _ := os.ReadFile(filepath.Join(c.runtime("arm"), "hypervisor.log"))
-		t.Fatal(e, string(log))
+		t.Fatal(err, string(log))
 	}
 	defer func() {
-		if v, e := c.status("arm"); e == nil && v.Phase == model.Running {
+		if vm, err := c.status("arm"); err == nil && vm.Phase == model.Running {
 			_, _ = c.stop("arm", true)
 		}
 	}()
@@ -113,32 +113,32 @@ func TestNativeEmulatedARM64(t *testing.T) {
 		if strings.Contains(string(log), "login:") {
 			break
 		}
-		v, e := c.status("arm")
+		vm, err := c.status("arm")
 		hypervisor, _ := os.ReadFile(filepath.Join(c.runtime("arm"), "hypervisor.log"))
-		if e != nil || v.Phase != model.Running {
-			t.Fatal(v.Phase, v.ExitReason, e, string(hypervisor))
+		if err != nil || vm.Phase != model.Running {
+			t.Fatal(vm.Phase, vm.ExitReason, err, string(hypervisor))
 		}
 		if time.Since(began) > 10*time.Minute {
 			t.Fatal("no login prompt", string(log[max(0, len(log)-500):]))
 		}
 		time.Sleep(time.Second)
 	}
-	v, e = c.status("arm")
-	t.Log("login after", time.Since(began).Round(time.Second), v.Phase, v.GuestState)
-	if e != nil || v.GuestState != "running" {
-		t.Fatal(v.GuestState, e)
+	vm, err = c.status("arm")
+	t.Log("login after", time.Since(began).Round(time.Second), vm.Phase, vm.GuestState)
+	if err != nil || vm.GuestState != "running" {
+		t.Fatal(vm.GuestState, err)
 	}
 	began = time.Now()
-	_, e = c.stop("arm", false)
-	t.Log("vm stop:", e)
-	for v, e = c.status("arm"); v.Phase == model.Running && time.Since(began) < 2*time.Minute; v, e = c.status("arm") {
+	_, err = c.stop("arm", false)
+	t.Log("vm stop:", err)
+	for vm, err = c.status("arm"); vm.Phase == model.Running && time.Since(began) < 2*time.Minute; vm, err = c.status("arm") {
 		time.Sleep(time.Second)
 	}
-	t.Log("stopped after", time.Since(began).Round(time.Second), v.ExitReason)
-	if e != nil || v.ExitReason != model.ExitPoweroff {
-		t.Fatal(v.Phase, v.ExitReason, e)
+	t.Log("stopped after", time.Since(began).Round(time.Second), vm.ExitReason)
+	if err != nil || vm.ExitReason != model.ExitPoweroff {
+		t.Fatal(vm.Phase, vm.ExitReason, err)
 	}
-	if e = c.destroy("arm", false); e != nil {
-		t.Fatal(e)
+	if err = c.destroy("arm", false); err != nil {
+		t.Fatal(err)
 	}
 }

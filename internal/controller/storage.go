@@ -32,42 +32,42 @@ func (c *Controller) filePath(kind, name string) string {
 	return filepath.Join(c.Config.StorageRoot, kind, name)
 }
 
-func (c *Controller) validateTemplate(t model.Template, name string) error {
-	if t.Name != name || backend(t.StorageBackend) != c.Config.StorageBackend {
+func (c *Controller) validateTemplate(tmpl model.Template, name string) error {
+	if tmpl.Name != name || backend(tmpl.StorageBackend) != c.Config.StorageBackend {
 		return fmt.Errorf("template storage backend does not match configuration")
 	}
 	if c.Config.StorageBackend == config.StorageFile {
-		if t.Disk != c.filePath("templates", name+".raw") || t.Dataset != "" || t.Snapshot != "" {
+		if tmpl.Disk != c.filePath("templates", name+".raw") || tmpl.Dataset != "" || tmpl.Snapshot != "" {
 			return fmt.Errorf("invalid file template state")
 		}
 		return nil
 	}
-	if t.Dataset != c.Config.TemplateDataset(name) || t.Snapshot != t.Dataset+"@ready" || t.Disk != "" {
+	if tmpl.Dataset != c.Config.TemplateDataset(name) || tmpl.Snapshot != tmpl.Dataset+"@ready" || tmpl.Disk != "" {
 		return fmt.Errorf("invalid template state")
 	}
 	return nil
 }
 
-func (c *Controller) validateVMStorage(v model.VM) error {
-	if backend(v.StorageBackend) != c.Config.StorageBackend {
+func (c *Controller) validateVMStorage(vm model.VM) error {
+	if backend(vm.StorageBackend) != c.Config.StorageBackend {
 		return fmt.Errorf("VM storage backend does not match configuration")
 	}
-	if len(v.DataDisks) > model.MaxDataDisks {
-		return fmt.Errorf("VM state has %d data disks, more than %d", len(v.DataDisks), model.MaxDataDisks)
+	if len(vm.DataDisks) > model.MaxDataDisks {
+		return fmt.Errorf("VM state has %d data disks, more than %d", len(vm.DataDisks), model.MaxDataDisks)
 	}
-	for _, d := range v.DataDisks {
-		if _, e := config.DiskSize(d.Size); e != nil {
-			return fmt.Errorf("VM state: %w", e)
+	for _, d := range vm.DataDisks {
+		if _, err := config.DiskSize(d.Size); err != nil {
+			return fmt.Errorf("VM state: %w", err)
 		}
 	}
 	if c.Config.StorageBackend == config.StorageFile {
-		dir := c.filePath("vms", v.Name)
-		if v.Dataset != "" || v.DumpDataset != "" || v.Disk != filepath.Join(dir, "disk.raw") || v.DumpDevice != filepath.Join(dir, "dump.raw") {
+		dir := c.filePath("vms", vm.Name)
+		if vm.Dataset != "" || vm.DumpDataset != "" || vm.Disk != filepath.Join(dir, "disk.raw") || vm.DumpDevice != filepath.Join(dir, "dump.raw") {
 			return fmt.Errorf("VM state does not match owned files")
 		}
 		return nil
 	}
-	if v.Dataset != c.Config.VMDataset(v.Name) || v.Disk != "/dev/zvol/"+v.Dataset+"/disk" || v.DumpDataset != v.Dataset+"/dump" || v.DumpDevice != "/dev/zvol/"+v.DumpDataset {
+	if vm.Dataset != c.Config.VMDataset(vm.Name) || vm.Disk != "/dev/zvol/"+vm.Dataset+"/disk" || vm.DumpDataset != vm.Dataset+"/dump" || vm.DumpDevice != "/dev/zvol/"+vm.DumpDataset {
 		return fmt.Errorf("VM state does not match owned resources")
 	}
 	return nil
@@ -140,21 +140,21 @@ func (c *Controller) checkFile(path string) error {
 	return nil
 }
 
-func storageBytes(s string) (int64, error) {
-	if err := config.Size(s); err != nil {
+func storageBytes(size string) (int64, error) {
+	if err := config.Size(size); err != nil {
 		return 0, err
 	}
 	multiplier := uint64(1)
-	last := s[len(s)-1]
+	last := size[len(size)-1]
 	if last < '0' || last > '9' {
 		shift := strings.IndexByte("kmgt", strings.ToLower(string(last))[0])
 		if shift < 0 {
 			return 0, fmt.Errorf("invalid size")
 		}
 		multiplier <<= uint(10 * (shift + 1))
-		s = s[:len(s)-1]
+		size = size[:len(size)-1]
 	}
-	n, err := strconv.ParseUint(s, 10, 64)
+	n, err := strconv.ParseUint(size, 10, 64)
 	if err != nil || n > math.MaxInt64/multiplier {
 		return 0, fmt.Errorf("storage size overflows")
 	}
@@ -193,17 +193,17 @@ func allocateImage(in *os.File, dest string, size int64) (err error) {
 	defer func() { _ = out.Close(); _ = os.Remove(out.Name()) }()
 	var copied int64
 	if in != nil {
-		info, e := in.Stat()
-		if e != nil {
-			return e
+		var info os.FileInfo
+		if info, err = in.Stat(); err != nil {
+			return err
 		}
 		if !info.Mode().IsRegular() || info.Size() > size {
 			return fmt.Errorf("image exceeds requested size or is not regular")
 		}
 		// Wrapping the writer prevents sparse-copy optimizations.
-		copied, e = io.Copy(struct{ io.Writer }{out}, in)
-		if e != nil {
-			return e
+		copied, err = io.Copy(struct{ io.Writer }{out}, in)
+		if err != nil {
+			return err
 		}
 	}
 	if copied > size {
@@ -243,8 +243,8 @@ func syncDirectory(path string) error {
 // importDisk copies the image into the template's storage. With hidden, its
 // ZFS volume has volmode=dev, so the host's GEOM never tastes the guest's
 // partitions.
-func (c *Controller) importDisk(name, source, size string, in *os.File, hidden bool) (t model.Template, err error) {
-	t = model.Template{
+func (c *Controller) importDisk(name, source, size string, in *os.File, hidden bool) (tmpl model.Template, err error) {
+	tmpl = model.Template{
 		Record:         model.NewRecord(),
 		Name:           name,
 		Source:         source,
@@ -253,64 +253,64 @@ func (c *Controller) importDisk(name, source, size string, in *os.File, hidden b
 	}
 	if c.Config.StorageBackend == config.StorageFile {
 		if err = c.initFileStorage(); err != nil {
-			return t, err
+			return tmpl, err
 		}
-		n, e := storageBytes(size)
-		if e != nil {
-			return t, e
+		var n int64
+		if n, err = storageBytes(size); err != nil {
+			return tmpl, err
 		}
-		t.StorageBackend = config.StorageFile
-		t.Disk = c.filePath("templates", name+".raw")
-		err = allocateImage(in, t.Disk, n)
-		return t, err
+		tmpl.StorageBackend = config.StorageFile
+		tmpl.Disk = c.filePath("templates", name+".raw")
+		err = allocateImage(in, tmpl.Disk, n)
+		return tmpl, err
 	}
-	t.Dataset = c.Config.TemplateDataset(name)
-	t.Snapshot = t.Dataset + "@ready"
-	if err = c.datasetChild(t.Dataset); err != nil {
-		return t, err
+	tmpl.Dataset = c.Config.TemplateDataset(name)
+	tmpl.Snapshot = tmpl.Dataset + "@ready"
+	if err = c.datasetChild(tmpl.Dataset); err != nil {
+		return tmpl, err
 	}
 	// Only the shared parent may already exist. Never reuse a leftover volume.
 	if _, err = c.run(zfs, "create", "-p", "-o", "canmount=off", "-o", "mountpoint=none", c.Config.ZFSRoot+"/templates"); err != nil {
-		return t, err
+		return tmpl, err
 	}
 	create := []string{"create", "-V", size}
 	if hidden {
 		create = append(create, "-o", "volmode=dev")
 	}
-	if _, err = c.run(zfs, append(create, t.Dataset)...); err != nil {
-		return t, err
+	if _, err = c.run(zfs, append(create, tmpl.Dataset)...); err != nil {
+		return tmpl, err
 	}
 	defer func() {
 		if err != nil {
-			_, _ = c.run(zfs, "destroy", "-r", t.Dataset)
+			_, _ = c.run(zfs, "destroy", "-r", tmpl.Dataset)
 		}
 	}()
 	if !c.Config.DryRun {
-		if err = writeVolume("/dev/zvol/"+t.Dataset, in); err != nil {
-			return t, err
+		if err = writeVolume("/dev/zvol/"+tmpl.Dataset, in); err != nil {
+			return tmpl, err
 		}
 	}
-	_, err = c.run(zfs, "snapshot", t.Snapshot)
-	return t, err
+	_, err = c.run(zfs, "snapshot", tmpl.Snapshot)
+	return tmpl, err
 }
 
-func (c *Controller) removeTemplateDisk(t model.Template) error {
-	if err := c.validateTemplate(t, t.Name); err != nil {
+func (c *Controller) removeTemplateDisk(tmpl model.Template) error {
+	if err := c.validateTemplate(tmpl, tmpl.Name); err != nil {
 		return err
 	}
 	if c.Config.StorageBackend == config.StorageFile {
-		if err := privatePath(t.Disk, true); err != nil {
+		if err := privatePath(tmpl.Disk, true); err != nil {
 			return err
 		}
-		if err := os.Remove(t.Disk); err != nil && !os.IsNotExist(err) {
+		if err := os.Remove(tmpl.Disk); err != nil && !os.IsNotExist(err) {
 			return err
 		}
-		return syncDirectory(filepath.Dir(t.Disk))
+		return syncDirectory(filepath.Dir(tmpl.Disk))
 	}
-	if err := c.datasetChild(t.Dataset); err != nil {
+	if err := c.datasetChild(tmpl.Dataset); err != nil {
 		return err
 	}
-	_, err := c.run(zfs, "destroy", "-r", t.Dataset)
+	_, err := c.run(zfs, "destroy", "-r", tmpl.Dataset)
 	return err
 }
 
@@ -322,53 +322,53 @@ func dataDiskName(i int) string { return fmt.Sprintf("data%d", i) }
 // Linux.
 func dataDiskSerial(i int) string { return "vmlab-" + dataDiskName(i) }
 
-// dataDiskPaths are the devices or files of v's data disks, derived from
+// dataDiskPaths are the devices or files of vm's data disks, derived from
 // its storage rather than stored, so a record can't name another device.
-func (c *Controller) dataDiskPaths(v model.VM) []string {
+func (c *Controller) dataDiskPaths(vm model.VM) []string {
 	paths := []string{}
-	for i := range v.DataDisks {
+	for i := range vm.DataDisks {
 		if c.Config.StorageBackend == config.StorageFile {
-			paths = append(paths, filepath.Join(c.filePath("vms", v.Name), dataDiskName(i)+".raw"))
+			paths = append(paths, filepath.Join(c.filePath("vms", vm.Name), dataDiskName(i)+".raw"))
 		} else {
-			paths = append(paths, "/dev/zvol/"+v.Dataset+"/"+dataDiskName(i))
+			paths = append(paths, "/dev/zvol/"+vm.Dataset+"/"+dataDiskName(i))
 		}
 	}
 	return paths
 }
 
-// createDataDisks adds v's data disks: sparse zvols with volmode=dev, so
+// createDataDisks adds vm's data disks: sparse zvols with volmode=dev, so
 // the host never tastes what the guest writes to them, or sparse files.
 // Neither reserves space.
-func (c *Controller) createDataDisks(v model.VM) error {
-	for i, d := range v.DataDisks {
+func (c *Controller) createDataDisks(vm model.VM) error {
+	for i, d := range vm.DataDisks {
 		if c.Config.StorageBackend == config.StorageFile {
-			if e := createSparseFile(c.dataDiskPaths(v)[i], d.Size); e != nil {
-				return e
+			if err := createSparseFile(c.dataDiskPaths(vm)[i], d.Size); err != nil {
+				return err
 			}
 			continue
 		}
-		if _, e := c.run(zfs, "create", "-s", "-V", d.Size, "-o", "volmode=dev", v.Dataset+"/"+dataDiskName(i)); e != nil {
-			return e
+		if _, err := c.run(zfs, "create", "-s", "-V", d.Size, "-o", "volmode=dev", vm.Dataset+"/"+dataDiskName(i)); err != nil {
+			return err
 		}
 	}
 	return nil
 }
 
 func createSparseFile(path, size string) error {
-	n, e := config.DiskSize(size)
-	if e != nil {
-		return e
+	bytes, err := config.DiskSize(size)
+	if err != nil {
+		return err
 	}
-	if e = privatePath(path, true); e != nil {
-		return e
+	if err = privatePath(path, true); err != nil {
+		return err
 	}
-	f, e := os.OpenFile(path, os.O_RDWR|os.O_CREATE|os.O_EXCL, 0600)
-	if e != nil {
-		return e
+	f, err := os.OpenFile(path, os.O_RDWR|os.O_CREATE|os.O_EXCL, 0600)
+	if err != nil {
+		return err
 	}
-	if e = f.Truncate(int64(n)); e != nil {
+	if err = f.Truncate(int64(bytes)); err != nil {
 		_ = f.Close()
-		return e
+		return err
 	}
 	return f.Close()
 }
@@ -376,102 +376,102 @@ func createSparseFile(path, size string) error {
 // createDisks makes a VM's system, dump and data disks. With hidden, its
 // system disk clone has volmode=dev: a guest the host never mounts needn't
 // have its partitions tasted.
-func (c *Controller) createDisks(name string, t model.Template, data []model.DataDisk, hidden bool) (v model.VM, err error) {
-	v.Name = name
-	v.DataDisks = data
-	v.StorageBackend = c.Config.StorageBackend
+func (c *Controller) createDisks(name string, tmpl model.Template, data []model.DataDisk, hidden bool) (vm model.VM, err error) {
+	vm.Name = name
+	vm.DataDisks = data
+	vm.StorageBackend = c.Config.StorageBackend
 	if c.Config.StorageBackend == config.StorageFile {
-		in, e := c.openImage(t.Disk)
-		if e != nil {
-			return v, e
+		var in *os.File
+		if in, err = c.openImage(tmpl.Disk); err != nil {
+			return vm, err
 		}
 		defer func() { _ = in.Close() }()
 		if err = c.initFileStorage(); err != nil {
-			return v, err
+			return vm, err
 		}
 		dir := c.filePath("vms", name)
 		if err = os.Mkdir(dir, 0700); err != nil {
-			return v, err
+			return vm, err
 		}
 		defer func() {
 			if err != nil {
 				_ = os.RemoveAll(dir)
 			}
 		}()
-		v.StorageBackend = config.StorageFile
-		v.Disk = filepath.Join(dir, "disk.raw")
-		v.DumpDevice = filepath.Join(dir, "dump.raw")
-		info, e := in.Stat()
-		if e != nil {
-			return v, e
+		vm.StorageBackend = config.StorageFile
+		vm.Disk = filepath.Join(dir, "disk.raw")
+		vm.DumpDevice = filepath.Join(dir, "dump.raw")
+		var info os.FileInfo
+		if info, err = in.Stat(); err != nil {
+			return vm, err
 		}
-		n, e := storageBytes(c.Config.DumpSize)
-		if e != nil {
-			return v, e
+		var dumpSize int64
+		if dumpSize, err = storageBytes(c.Config.DumpSize); err != nil {
+			return vm, err
 		}
-		if n > math.MaxInt64-info.Size() {
-			return v, fmt.Errorf("combined disk size overflows")
+		if dumpSize > math.MaxInt64-info.Size() {
+			return vm, fmt.Errorf("combined disk size overflows")
 		}
-		if err = requireSpace(dir, n+info.Size()); err != nil {
-			return v, err
+		if err = requireSpace(dir, dumpSize+info.Size()); err != nil {
+			return vm, err
 		}
-		if err = allocateImage(in, v.Disk, info.Size()); err != nil {
-			return v, err
+		if err = allocateImage(in, vm.Disk, info.Size()); err != nil {
+			return vm, err
 		}
-		if err = allocateImage(nil, v.DumpDevice, n); err != nil {
-			return v, err
+		if err = allocateImage(nil, vm.DumpDevice, dumpSize); err != nil {
+			return vm, err
 		}
-		if err = c.createDataDisks(v); err != nil {
-			return v, err
+		if err = c.createDataDisks(vm); err != nil {
+			return vm, err
 		}
 		err = syncDirectory(filepath.Dir(dir))
-		return v, err
+		return vm, err
 	}
-	v.Dataset = c.Config.VMDataset(name)
-	v.Disk = "/dev/zvol/" + v.Dataset + "/disk"
-	v.DumpDataset = v.Dataset + "/dump"
-	v.DumpDevice = "/dev/zvol/" + v.DumpDataset
-	if err = c.datasetChild(v.Dataset); err != nil {
-		return v, err
+	vm.Dataset = c.Config.VMDataset(name)
+	vm.Disk = "/dev/zvol/" + vm.Dataset + "/disk"
+	vm.DumpDataset = vm.Dataset + "/dump"
+	vm.DumpDevice = "/dev/zvol/" + vm.DumpDataset
+	if err = c.datasetChild(vm.Dataset); err != nil {
+		return vm, err
 	}
 	// -p is only for the shared parent; a leftover VM must fail creation.
 	if _, err = c.run(zfs, "create", "-p", "-o", "canmount=off", "-o", "mountpoint=none", c.Config.ZFSRoot+"/vms"); err != nil {
-		return v, err
+		return vm, err
 	}
-	if _, err = c.run(zfs, "create", "-o", "canmount=off", "-o", "mountpoint=none", v.Dataset); err != nil {
-		return v, err
+	if _, err = c.run(zfs, "create", "-o", "canmount=off", "-o", "mountpoint=none", vm.Dataset); err != nil {
+		return vm, err
 	}
 	defer func() {
 		if err != nil {
-			_, _ = c.run(zfs, "destroy", "-r", v.Dataset)
+			_, _ = c.run(zfs, "destroy", "-r", vm.Dataset)
 		}
 	}()
 	clone := []string{"clone"}
 	if hidden {
 		clone = append(clone, "-o", "volmode=dev")
 	}
-	if _, err = c.run(zfs, append(clone, t.Snapshot, v.Dataset+"/disk")...); err != nil {
-		return v, err
+	if _, err = c.run(zfs, append(clone, tmpl.Snapshot, vm.Dataset+"/disk")...); err != nil {
+		return vm, err
 	}
-	if _, err = c.run(zfs, "create", "-V", c.Config.DumpSize, v.DumpDataset); err != nil {
-		return v, err
+	if _, err = c.run(zfs, "create", "-V", c.Config.DumpSize, vm.DumpDataset); err != nil {
+		return vm, err
 	}
-	err = c.createDataDisks(v)
-	return v, err
+	err = c.createDataDisks(vm)
+	return vm, err
 }
 
-func (c *Controller) removeDisks(v model.VM) error {
-	if err := c.validateVMStorage(v); err != nil {
+func (c *Controller) removeDisks(vm model.VM) error {
+	if err := c.validateVMStorage(vm); err != nil {
 		return err
 	}
 	if c.Config.StorageBackend == config.StorageFile {
-		dir := c.filePath("vms", v.Name)
+		dir := c.filePath("vms", vm.Name)
 		if err := privatePath(dir, true); err != nil {
 			return err
 		}
-		for _, path := range []string{v.Disk, v.DumpDevice} {
+		for _, path := range []string{vm.Disk, vm.DumpDevice} {
 			if exists(path) {
-				if err := c.releaseImage(path, filepath.Join(c.runtime(v.Name), "mount")); err != nil {
+				if err := c.releaseImage(path, filepath.Join(c.runtime(vm.Name), "mount")); err != nil {
 					return err
 				}
 			}
@@ -481,15 +481,15 @@ func (c *Controller) removeDisks(v model.VM) error {
 		}
 		return syncDirectory(filepath.Dir(dir))
 	}
-	if err := c.datasetChild(v.Dataset); err != nil {
+	if err := c.datasetChild(vm.Dataset); err != nil {
 		return err
 	}
 	// A destroy that failed at a later step is retried from the start, so a
 	// dataset that is already gone is not an error.
-	if _, err := c.run(zfs, "list", "-H", "-o", "name", v.Dataset); err != nil && strings.Contains(err.Error(), "dataset does not exist") {
+	if _, err := c.run(zfs, "list", "-H", "-o", "name", vm.Dataset); err != nil && strings.Contains(err.Error(), "dataset does not exist") {
 		return nil
 	}
-	_, err := c.run(zfs, "destroy", "-r", v.Dataset)
+	_, err := c.run(zfs, "destroy", "-r", vm.Dataset)
 	return err
 }
 
@@ -519,9 +519,9 @@ func (c *Controller) releaseImage(path, mountpoint string) error {
 		return err
 	}
 	for _, unit := range units {
-		mounts, e := c.platform.mounts()
-		if e != nil {
-			return e
+		mounts, err := c.platform.mounts()
+		if err != nil {
+			return err
 		}
 		for _, m := range mounts {
 			if m.device != unit && !strings.HasPrefix(m.device, unit+"p") {
@@ -530,12 +530,12 @@ func (c *Controller) releaseImage(path, mountpoint string) error {
 			if m.mountpoint != mountpoint {
 				return fmt.Errorf("%s mounted outside VM mountpoint; refusing recovery", unit)
 			}
-			if e = c.platform.unmount(mountpoint); e != nil {
-				return e
+			if err = c.platform.unmount(mountpoint); err != nil {
+				return err
 			}
 		}
-		if e = c.platform.detachImage(unit); e != nil {
-			return e
+		if err = c.platform.detachImage(unit); err != nil {
+			return err
 		}
 	}
 	return nil
@@ -586,17 +586,17 @@ func (c *Controller) checkFileStorage() error {
 	return errors.Join(f.Close(), os.Remove(f.Name()))
 }
 
-func (c *Controller) preserveDump(v model.VM, output string) (snapshot, backup string, err error) {
-	if v.StorageBackend != config.StorageFile {
-		snapshot = v.DumpDataset + "@collect-" + strings.TrimPrefix(filepath.Base(output), v.Name+"-")
-		if err = c.datasetChild(v.DumpDataset); err != nil {
+func (c *Controller) preserveDump(vm model.VM, output string) (snapshot, backup string, err error) {
+	if vm.StorageBackend != config.StorageFile {
+		snapshot = vm.DumpDataset + "@collect-" + strings.TrimPrefix(filepath.Base(output), vm.Name+"-")
+		if err = c.datasetChild(vm.DumpDataset); err != nil {
 			return
 		}
 		_, err = c.run(zfs, "snapshot", snapshot)
 		return
 	}
-	for _, path := range []string{v.Disk, v.DumpDevice} {
-		if err = c.releaseImage(path, filepath.Join(c.runtime(v.Name), "mount")); err != nil {
+	for _, path := range []string{vm.Disk, vm.DumpDevice} {
+		if err = c.releaseImage(path, filepath.Join(c.runtime(vm.Name), "mount")); err != nil {
 			return
 		}
 	}
@@ -605,15 +605,13 @@ func (c *Controller) preserveDump(v model.VM, output string) (snapshot, backup s
 		return
 	}
 	backup = filepath.Join(raw, "dump.raw")
-	in, e := c.openImage(v.DumpDevice)
-	if e != nil {
-		err = e
+	in, err := c.openImage(vm.DumpDevice)
+	if err != nil {
 		return
 	}
 	defer func() { _ = in.Close() }()
-	info, e := in.Stat()
-	if e != nil {
-		err = e
+	info, err := in.Stat()
+	if err != nil {
 		return
 	}
 	if err = allocateImage(in, backup, info.Size()); err != nil {
@@ -625,25 +623,25 @@ func (c *Controller) preserveDump(v model.VM, output string) (snapshot, backup s
 
 // extractDump copies a FreeBSD kernel dump out of the dump disk: with
 // savecore on a FreeBSD host, or with the built-in reader elsewhere.
-func (c *Controller) extractDump(v model.VM, output, backup string) error {
+func (c *Controller) extractDump(vm model.VM, output, backup string) error {
 	if !c.platform.hasSavecore() {
 		if c.Config.DryRun {
 			return nil
 		}
-		source := v.DumpDevice
-		if v.StorageBackend == config.StorageFile {
+		source := vm.DumpDevice
+		if vm.StorageBackend == config.StorageFile {
 			source = backup
 		}
 		_, _, err := kerneldump.Extract(source, output)
 		return err
 	}
-	if v.StorageBackend != config.StorageFile {
-		_, err := c.run(savecore, "-k", output, v.DumpDevice)
+	if vm.StorageBackend != config.StorageFile {
+		_, err := c.run(savecore, "-k", output, vm.DumpDevice)
 		return err
 	}
 	return c.withImageMode(backup, "", true, func(device string) error { _, err := c.run(savecore, "-k", output, device); return err })
 }
-func (c *Controller) clearDump(v model.VM, method string) error {
+func (c *Controller) clearDump(vm model.VM, method string) error {
 	switch {
 	case method != model.DumpDisk:
 		// Guest memory needs no clearing; kdump collection only accepts
@@ -653,22 +651,22 @@ func (c *Controller) clearDump(v model.VM, method string) error {
 		if c.Config.DryRun {
 			return nil
 		}
-		return kerneldump.Clear(v.DumpDevice)
-	case v.StorageBackend != config.StorageFile:
-		_, err := c.run(savecore, "-c", v.DumpDevice)
+		return kerneldump.Clear(vm.DumpDevice)
+	case vm.StorageBackend != config.StorageFile:
+		_, err := c.run(savecore, "-c", vm.DumpDevice)
 		return err
 	}
-	return c.withImage(v.DumpDevice, "", func(device string) error { _, err := c.run(savecore, "-c", device); return err })
+	return c.withImage(vm.DumpDevice, "", func(device string) error { _, err := c.run(savecore, "-c", device); return err })
 }
 
 // extractKdump copies the newest vmcore directory from a Linux guest's
 // ext4 dump disk, mounted read-only, into output/kdump.
-func (c *Controller) extractKdump(v model.VM, output, backup string) error {
-	limit, err := dumpLimit(v)
+func (c *Controller) extractKdump(vm model.VM, output, backup string) error {
+	limit, err := dumpLimit(vm)
 	if err != nil {
 		return err
 	}
-	mountpoint := filepath.Join(c.runtime(v.Name), "mount-dump")
+	mountpoint := filepath.Join(c.runtime(vm.Name), "mount-dump")
 	if err := os.MkdirAll(mountpoint, 0700); err != nil {
 		return err
 	}
@@ -681,18 +679,18 @@ func (c *Controller) extractKdump(v model.VM, output, backup string) error {
 		}
 		defer func() { err = errors.Join(err, c.platform.unmount(mountpoint)) }()
 		var since uint64
-		if v.StartedAt != nil {
-			since = *v.StartedAt
+		if vm.StartedAt != nil {
+			since = *vm.StartedAt
 		}
 		return copyKdump(mountpoint, filepath.Join(output, "kdump"), since, limit)
 	}
 	if c.Config.DryRun {
 		return copyKdump(mountpoint, filepath.Join(output, "kdump"), 0, limit)
 	}
-	if v.StorageBackend == config.StorageFile {
+	if vm.StorageBackend == config.StorageFile {
 		return c.withImageMode(backup, mountpoint, true, copyNewest)
 	}
-	return copyNewest(v.DumpDevice)
+	return copyNewest(vm.DumpDevice)
 }
 
 // copyKdump copies the vmcore and dmesg of the newest crash directory that
@@ -712,8 +710,8 @@ func copyKdump(mountpoint, dest string, since uint64, limit int64) error {
 	}
 	newest, newestTime := "", int64(0)
 	for _, item := range entries {
-		info, e := root.Lstat(item.Name())
-		if e != nil || !info.IsDir() || item.Name() == "lost+found" {
+		info, err := root.Lstat(item.Name())
+		if err != nil || !info.IsDir() || item.Name() == "lost+found" {
 			continue
 		}
 		if t := info.ModTime().Unix(); t >= int64(since) && t >= newestTime {
@@ -736,13 +734,13 @@ func copyKdump(mountpoint, dest string, since uint64, limit int64) error {
 		return err
 	}
 	copied, total := 0, int64(0)
-	for _, f := range files {
-		n := f.Name()
-		crashFile := n == "vmcore" || strings.HasPrefix(n, "dump.") || strings.HasPrefix(n, "dmesg.") || strings.HasPrefix(n, "vmcore-dmesg")
+	for _, entry := range files {
+		name := entry.Name()
+		crashFile := name == "vmcore" || strings.HasPrefix(name, "dump.") || strings.HasPrefix(name, "dmesg.") || strings.HasPrefix(name, "vmcore-dmesg")
 		if !crashFile {
 			continue
 		}
-		in, err := openRegular(crash, n)
+		in, err := openRegular(crash, name)
 		if errors.Is(err, errNotRegular) {
 			continue
 		}
@@ -756,7 +754,7 @@ func copyKdump(mountpoint, dest string, since uint64, limit int64) error {
 			}
 		}
 		if err == nil {
-			_, _, err = copyFrom(in, filepath.Join(dest, n))
+			_, _, err = copyFrom(in, filepath.Join(dest, name))
 		}
 		_ = in.Close()
 		if err != nil {

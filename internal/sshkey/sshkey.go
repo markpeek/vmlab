@@ -51,16 +51,16 @@ func Parse(line string) (Key, error) {
 	if !slices.Contains(types, fields[0]) {
 		return Key{}, fmt.Errorf("public key must start with its type (%s), with no options", strings.Join(types, ", "))
 	}
-	blob, e := base64.StdEncoding.DecodeString(fields[1])
-	if e != nil {
+	blob, err := base64.StdEncoding.DecodeString(fields[1])
+	if err != nil {
 		return Key{}, fmt.Errorf("public key is not valid base64")
 	}
 	// The blob starts with its own type as an SSH string.
 	if len(blob) < 4 {
 		return Key{}, fmt.Errorf("public key is truncated")
 	}
-	n := binary.BigEndian.Uint32(blob)
-	if uint64(n) > uint64(len(blob)-4) || !bytes.Equal(blob[4:4+n], []byte(fields[0])) || len(blob) == int(4+n) {
+	length := binary.BigEndian.Uint32(blob)
+	if uint64(length) > uint64(len(blob)-4) || !bytes.Equal(blob[4:4+length], []byte(fields[0])) || len(blob) == int(4+length) {
 		return Key{}, fmt.Errorf("public key data does not match its type %s", fields[0])
 	}
 	// The comment reaches vm status and other users' terminals, so it must
@@ -86,9 +86,9 @@ func ParseFile(b []byte) ([]Key, error) {
 		if line == "" || strings.HasPrefix(line, "#") {
 			continue
 		}
-		k, e := Parse(line)
-		if e != nil {
-			return nil, fmt.Errorf("line %d: %w", i+1, e)
+		k, err := Parse(line)
+		if err != nil {
+			return nil, fmt.Errorf("line %d: %w", i+1, err)
 		}
 		keys = append(keys, k)
 	}

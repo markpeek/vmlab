@@ -12,14 +12,14 @@ import (
 )
 
 func TestRestrictedExecutable(t *testing.T) {
-	if _, e := Run(Options{Status: filepath.Join(t.TempDir(), "exit.json"), Command: []string{"/bin/true"}}); e == nil {
+	if _, err := Run(Options{Status: filepath.Join(t.TempDir(), "exit.json"), Command: []string{"/bin/true"}}); err == nil {
 		t.Fatal("accepted arbitrary command")
 	}
-	if _, e := Run(Options{
+	if _, err := Run(Options{
 		Status:    filepath.Join(t.TempDir(), "exit.json"),
 		QMPEvents: "/x",
 		Command:   []string{BhyveProgram},
-	}); e == nil {
+	}); err == nil {
 		t.Fatal("accepted QMP events for bhyve")
 	}
 }
@@ -36,13 +36,13 @@ func TestExitAndSignals(t *testing.T) {
 			if scenario.sig {
 				signals <- syscall.SIGTERM
 			}
-			code, e := runChild(context.Background(), Options{Status: path, Command: scenario.command}, signals)
-			if e != nil || code != scenario.code {
-				t.Fatal(code, e)
+			code, err := runChild(context.Background(), Options{Status: path, Command: scenario.command}, signals)
+			if err != nil || code != scenario.code {
+				t.Fatal(code, err)
 			}
 			var record model.ExitRecord
-			if e = store.Read(path, &record); e != nil {
-				t.Fatal(e)
+			if err = store.Read(path, &record); err != nil {
+				t.Fatal(err)
 			}
 			if record.StoppedAt == 0 {
 				t.Fatal(record)
@@ -59,7 +59,7 @@ func TestExitAndSignals(t *testing.T) {
 }
 
 func TestQEMUReasons(t *testing.T) {
-	for _, c := range []struct {
+	for _, tc := range []struct {
 		shutdown string
 		panicked bool
 		code     int
@@ -73,25 +73,25 @@ func TestQEMUReasons(t *testing.T) {
 		{"", false, 1, model.ExitError},
 		{"", true, 0, model.ExitPanic},
 	} {
-		if got := qemuReason(c.shutdown, c.panicked, c.code); got != c.want {
-			t.Error(c, got)
+		if got := qemuReason(tc.shutdown, tc.panicked, tc.code); got != tc.want {
+			t.Error(tc, got)
 		}
 	}
 }
 
 func TestRebootNeedsMarker(t *testing.T) {
 	disk := filepath.Join(t.TempDir(), "dump.raw")
-	if e := os.WriteFile(disk, make([]byte, 4096), 0600); e != nil {
-		t.Fatal(e)
+	if err := os.WriteFile(disk, make([]byte, 4096), 0600); err != nil {
+		t.Fatal(err)
 	}
-	if ok, e := takeRebootMarker(disk); ok || e != nil {
-		t.Fatal("unmarked disk allowed a reboot", ok, e)
+	if ok, err := takeRebootMarker(disk); ok || err != nil {
+		t.Fatal("unmarked disk allowed a reboot", ok, err)
 	}
 	f, _ := os.OpenFile(disk, os.O_WRONLY, 0)
 	_, _ = f.WriteAt([]byte(RebootMarker+" abc\n"), 0)
 	_ = f.Close()
-	if ok, e := takeRebootMarker(disk); !ok || e != nil {
-		t.Fatal("marked reboot refused", ok, e)
+	if ok, err := takeRebootMarker(disk); !ok || err != nil {
+		t.Fatal("marked reboot refused", ok, err)
 	}
 	if ok, _ := takeRebootMarker(disk); ok {
 		t.Fatal("one marker allowed two reboots")
@@ -111,11 +111,11 @@ func TestRebootNeedsMarker(t *testing.T) {
 			t.Error(c, got)
 		}
 	}
-	if _, e := Run(Options{
+	if _, err := Run(Options{
 		Status:  filepath.Join(t.TempDir(), "s"),
 		Reboots: 1,
 		Command: []string{BhyveProgram},
-	}); e == nil {
+	}); err == nil {
 		t.Fatal("accepted reboots without a marker disk")
 	}
 }
@@ -129,26 +129,26 @@ func TestStoppedRunIsNotRestarted(t *testing.T) {
 		t.Helper()
 		b := make([]byte, 4096)
 		copy(b, RebootMarker+" abc\n")
-		if e := os.WriteFile(disk, b, 0600); e != nil {
-			t.Fatal(e)
+		if err := os.WriteFile(disk, b, 0600); err != nil {
+			t.Fatal(err)
 		}
 	}
 	rebooted := exec.Command("/usr/bin/true")
-	if e := rebooted.Run(); e != nil {
-		t.Fatal(e)
+	if err := rebooted.Run(); err != nil {
+		t.Fatal(err)
 	}
-	o := Options{
+	opts := Options{
 		Reboots:    1,
 		RebootDisk: disk,
 		Command:    []string{BhyveProgram},
 	}
 	mark()
-	if ok, e := allowReboot(o, rebooted, &reasons{}, 0); !ok || e != nil {
-		t.Fatal("a marked reboot was refused", ok, e)
+	if ok, err := allowReboot(opts, rebooted, &reasons{}, 0); !ok || err != nil {
+		t.Fatal("a marked reboot was refused", ok, err)
 	}
 	mark()
-	if ok, e := allowReboot(o, rebooted, &reasons{stopRequested: true}, 0); ok || e != nil {
-		t.Fatal("a stopped run was restarted", ok, e)
+	if ok, err := allowReboot(opts, rebooted, &reasons{stopRequested: true}, 0); ok || err != nil {
+		t.Fatal("a stopped run was restarted", ok, err)
 	}
 	if ok, _ := takeRebootMarker(disk); !ok {
 		t.Fatal("a refused reboot used up the marker")

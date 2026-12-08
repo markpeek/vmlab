@@ -87,7 +87,7 @@ func TestNativeFileStorage(t *testing.T) {
 	}); err != nil {
 		t.Fatal(err)
 	}
-	v, err := c.create(protocol.Request{
+	vm, err := c.create(protocol.Request{
 		Name:       "native-file",
 		Template:   "native-base",
 		Kernel:     "native-symbols",
@@ -96,18 +96,18 @@ func TestNativeFileStorage(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	mountpoint := filepath.Join(c.runtime(v.Name), "mount")
+	mountpoint := filepath.Join(c.runtime(vm.Name), "mount")
 	defer func() {
-		if exists(v.Disk) {
-			if err := c.releaseImage(v.Disk, mountpoint); err != nil {
+		if exists(vm.Disk) {
+			if err := c.releaseImage(vm.Disk, mountpoint); err != nil {
 				t.Error("VM cleanup:", err)
 			}
 		}
 	}()
-	if _, err = c.prepareGuest(v, false); err != nil {
+	if _, err = c.prepareGuest(vm, false); err != nil {
 		t.Fatal(err)
 	}
-	err = c.withImage(v.Disk, mountpoint, func(device string) error {
+	err = c.withImage(vm.Disk, mountpoint, func(device string) error {
 		if _, err := c.run("/sbin/mount", "-r", "-t", "ufs", device+"p1", mountpoint); err != nil {
 			return err
 		}
@@ -122,7 +122,7 @@ func TestNativeFileStorage(t *testing.T) {
 		t.Fatal(err)
 	}
 	// Cleanup must finish before the successful-test cleanup removes backing files.
-	if err = c.removeDisks(v); err != nil {
+	if err = c.removeDisks(vm); err != nil {
 		t.Fatal(err)
 	}
 	if err = c.removeTemplate(protocol.Request{Name: "native-base", Confirm: true}); err != nil {

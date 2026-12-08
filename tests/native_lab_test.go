@@ -47,7 +47,7 @@ func TestNativeLab(t *testing.T) {
 		if !filepath.IsAbs(storageRoot) || filepath.Clean(storageRoot) != storageRoot || !strings.HasSuffix(storageRoot, "/vmlab-test") {
 			t.Fatal("storage root must be an absolute path ending in /vmlab-test")
 		}
-		if _, e := os.Lstat(storageRoot); !os.IsNotExist(e) {
+		if _, err := os.Lstat(storageRoot); !os.IsNotExist(err) {
 			t.Fatal("file acceptance requires a new storage directory")
 		}
 	case "zfs":
@@ -70,7 +70,7 @@ func TestNativeLab(t *testing.T) {
 	}
 	// Independent controllers cannot coordinate global tap/nmdm allocation.
 	// Require the documented dedicated host instead of touching an existing VM.
-	if entries, e := os.ReadDir("/dev/vmm"); runtime.GOOS == "freebsd" && e == nil && len(entries) > 0 {
+	if entries, err := os.ReadDir("/dev/vmm"); runtime.GOOS == "freebsd" && err == nil && len(entries) > 0 {
 		t.Fatal("native acceptance requires a host without existing VMs")
 	}
 	image := os.Getenv("VMLAB_TEST_IMAGE")
@@ -81,34 +81,34 @@ func TestNativeLab(t *testing.T) {
 		if !filepath.IsAbs(p) {
 			t.Fatal("fixture paths must be absolute")
 		}
-		if _, e := os.Stat(p); e != nil {
-			t.Fatal(e)
+		if _, err := os.Stat(p); err != nil {
+			t.Fatal(err)
 		}
 	}
-	dir, e := os.MkdirTemp("/tmp", "vmlab-native-")
-	if e != nil {
-		t.Fatal(e)
+	dir, err := os.MkdirTemp("/tmp", "vmlab-native-")
+	if err != nil {
+		t.Fatal(err)
 	}
-	group, e := user.LookupGroup("vmlab")
-	if e != nil {
-		t.Fatal(e)
+	group, err := user.LookupGroup("vmlab")
+	if err != nil {
+		t.Fatal(err)
 	}
-	gid, e := strconv.Atoi(group.Gid)
-	if e != nil {
-		t.Fatal(e)
+	gid, err := strconv.Atoi(group.Gid)
+	if err != nil {
+		t.Fatal(err)
 	}
-	if e = os.Chown(dir, -1, gid); e != nil {
-		t.Fatal(e)
+	if err = os.Chown(dir, -1, gid); err != nil {
+		t.Fatal(err)
 	}
-	if e = os.Chmod(dir, os.ModeSetgid|0770); e != nil {
-		t.Fatal(e)
+	if err = os.Chmod(dir, os.ModeSetgid|0770); err != nil {
+		t.Fatal(err)
 	}
 	t.Log("preserved acceptance evidence:", dir)
 	ctx, cancel := context.WithTimeout(context.Background(), 18*time.Minute)
 	defer cancel()
-	root, e := filepath.Abs("..")
-	if e != nil {
-		t.Fatal(e)
+	root, err := filepath.Abs("..")
+	if err != nil {
+		t.Fatal(err)
 	}
 	bin := filepath.Join(root, "bin")
 	clientBin := filepath.Join(bin, "vmlab")
@@ -132,30 +132,30 @@ func TestNativeLab(t *testing.T) {
 	cfg.LabCIDR = "192.0.3.0/24"
 	cfg.SSHAuthorizedKeys = pub
 	cfg.AllowedImportRoots = []string{filepath.Dir(image), symbols}
-	b, e := toml.Marshal(cfg)
-	if e != nil {
-		t.Fatal(e)
+	data, err := toml.Marshal(cfg)
+	if err != nil {
+		t.Fatal(err)
 	}
 	configPath := filepath.Join(dir, "config.toml")
-	if e = os.WriteFile(configPath, b, 0600); e != nil {
-		t.Fatal(e)
+	if err = os.WriteFile(configPath, data, 0600); err != nil {
+		t.Fatal(err)
 	}
-	log, e := os.Create(filepath.Join(dir, "daemon.log"))
-	if e != nil {
-		t.Fatal(e)
+	log, err := os.Create(filepath.Join(dir, "daemon.log"))
+	if err != nil {
+		t.Fatal(err)
 	}
 	defer func() { _ = log.Close() }()
 	daemon := exec.CommandContext(ctx, daemonBin, "--config", configPath)
 	daemon.Stdout = log
 	daemon.Stderr = log
-	if e = daemon.Start(); e != nil {
-		t.Fatal(e)
+	if err = daemon.Start(); err != nil {
+		t.Fatal(err)
 	}
 	defer func() { _ = daemon.Process.Signal(os.Interrupt); _ = daemon.Wait() }()
 	ready := false
 	for i := 0; i < 200; i++ {
-		conn, e := net.DialTimeout("unix", cfg.SocketPath, 20*time.Millisecond)
-		if e == nil {
+		conn, err := net.DialTimeout("unix", cfg.SocketPath, 20*time.Millisecond)
+		if err == nil {
 			_ = conn.Close()
 			ready = true
 			break
@@ -170,21 +170,21 @@ func TestNativeLab(t *testing.T) {
 		// Only stdout is JSON; the client prints warnings on stderr.
 		var stderr bytes.Buffer
 		cmd.Stderr = &stderr
-		b, e := cmd.Output()
+		b, err := cmd.Output()
 		var r protocol.Response
 		if parse := json.Unmarshal(b, &r); parse != nil {
 			return r, fmt.Errorf("%v: %s%s: %w", args, stderr.Bytes(), b, parse)
 		}
-		if e != nil || !r.OK {
+		if err != nil || !r.OK {
 			return r, fmt.Errorf("%v: %s", args, r.Message)
 		}
 		return r, nil
 	}
 	must := func(args ...string) protocol.Response {
 		t.Helper()
-		r, e := cli(args...)
-		if e != nil {
-			t.Fatal(e)
+		r, err := cli(args...)
+		if err != nil {
+			t.Fatal(err)
 		}
 		return r
 	}
@@ -192,8 +192,8 @@ func TestNativeLab(t *testing.T) {
 	must("host", "init", "--confirm")
 	doctor := must("host", "doctor")
 	var health protocol.Doctor
-	if e = json.Unmarshal(doctor.Data, &health); e != nil {
-		t.Fatal(e)
+	if err = json.Unmarshal(doctor.Data, &health); err != nil {
+		t.Fatal(err)
 	}
 	analyzer := map[string]string{model.FreeBSD: "kgdb", model.Linux: "crash"}[guestOS]
 	canAnalyze := slices.Contains(health.Capabilities.Analyzers, analyzer)
@@ -220,7 +220,7 @@ func TestNativeLab(t *testing.T) {
 		t.Helper()
 		deadline := time.Now().Add(2 * time.Minute)
 		for time.Now().Before(deadline) {
-			if _, e := remote("/usr/bin/true"); e == nil {
+			if _, err := remote("/usr/bin/true"); err == nil {
 				return
 			}
 			time.Sleep(time.Second)
@@ -228,23 +228,23 @@ func TestNativeLab(t *testing.T) {
 		t.Fatal("guest SSH did not become ready; evidence retained")
 	}
 	waitSSH()
-	r := must("vm", "stats", name)
-	if !bytes.Contains(r.Data, []byte(`"counters"`)) {
+	response := must("vm", "stats", name)
+	if !bytes.Contains(response.Data, []byte(`"counters"`)) {
 		t.Fatal("statistics missing")
 	}
 	local := filepath.Join(dir, "transfer.txt")
-	if e = os.WriteFile(local, []byte("go acceptance transfer\n"), 0600); e != nil {
-		t.Fatal(e)
+	if err = os.WriteFile(local, []byte("go acceptance transfer\n"), 0600); err != nil {
+		t.Fatal(err)
 	}
 	for _, args := range [][]string{{"vm", "push", name, local, "/tmp/go-transfer.txt", "-i", identity}, {"vm", "pull", name, "/tmp/go-transfer.txt", local + ".returned", "-i", identity}} {
 		cmd := exec.CommandContext(ctx, clientBin, append([]string{"--socket", cfg.SocketPath}, args...)...)
-		if b, e := cmd.CombinedOutput(); e != nil {
-			t.Fatalf("transfer: %s %v", b, e)
+		if b, err := cmd.CombinedOutput(); err != nil {
+			t.Fatalf("transfer: %s %v", b, err)
 		}
 	}
-	returned, e := os.ReadFile(local + ".returned")
-	if e != nil || string(returned) != "go acceptance transfer\n" {
-		t.Fatal("transfer mismatch", e)
+	returned, err := os.ReadFile(local + ".returned")
+	if err != nil || string(returned) != "go acceptance transfer\n" {
+		t.Fatal("transfer mismatch", err)
 	}
 	mount9p := "'kldload p9fs 2>/dev/null || true; kldload virtio_p9fs 2>/dev/null || true; mkdir -p /mnt/labshare; mount -t p9fs labshare /mnt/labshare; echo shared > /mnt/labshare/go-test'"
 	if guestOS == model.Linux {
@@ -252,17 +252,17 @@ func TestNativeLab(t *testing.T) {
 		// cloud kernel; that is a property of the guest, not of the lab.
 		mount9p = "'modprobe 9p 2>/dev/null; modprobe 9pnet_virtio 2>/dev/null; grep -qw 9p /proc/filesystems || exit 3; mkdir -p /mnt/labshare && mount -t 9p -o trans=virtio,version=9p2000.L labshare /mnt/labshare && echo shared > /mnt/labshare/go-test'"
 	}
-	b9p, e := remote("/bin/sh", "-c", mount9p)
+	b9p, err := remote("/bin/sh", "-c", mount9p)
 	var exit *exec.ExitError
 	switch {
-	case guestOS == model.Linux && errors.As(e, &exit) && exit.ExitCode() == 3:
+	case guestOS == model.Linux && errors.As(err, &exit) && exit.ExitCode() == 3:
 		t.Log("guest kernel has no 9p support; skipping the share check")
-	case e != nil:
-		t.Fatalf("9P: %s %v", b9p, e)
+	case err != nil:
+		t.Fatalf("9P: %s %v", b9p, err)
 	default:
-		shared, e := os.ReadFile(filepath.Join(cfg.StateRoot, "shares", name, "go-test"))
-		if e != nil || strings.TrimSpace(string(shared)) != "shared" {
-			t.Fatal("9P share did not reach host", e)
+		shared, err := os.ReadFile(filepath.Join(cfg.StateRoot, "shares", name, "go-test"))
+		if err != nil || strings.TrimSpace(string(shared)) != "shared" {
+			t.Fatal("9P share did not reach host", err)
 		}
 	}
 	// The data disk is found by its serial, at its full size.
@@ -270,16 +270,16 @@ func TestNativeLab(t *testing.T) {
 	if guestOS == model.Linux {
 		size = "'blockdev --getsize64 /dev/disk/by-id/virtio-vmlab-data0'"
 	}
-	if b, e := remote("/bin/sh", "-c", size); e != nil || strings.TrimSpace(string(b)) != "67108864" {
-		t.Fatalf("data disk: %s %v", b, e)
+	if b, err := remote("/bin/sh", "-c", size); err != nil || strings.TrimSpace(string(b)) != "67108864" {
+		t.Fatalf("data disk: %s %v", b, err)
 	}
 	// Exercise interactive forwarding while confirming serial logging continues.
-	conn, e := net.Dial("unix", filepath.Join(cfg.RuntimeRoot(), "vms", name, "console.sock"))
-	if e != nil {
-		t.Fatal(e)
+	conn, err := net.Dial("unix", filepath.Join(cfg.RuntimeRoot(), "vms", name, "console.sock"))
+	if err != nil {
+		t.Fatal(err)
 	}
-	if _, e = conn.Write([]byte("\r")); e != nil {
-		t.Fatal(e)
+	if _, err = conn.Write([]byte("\r")); err != nil {
+		t.Fatal(err)
 	}
 	_ = conn.Close()
 	must("vm", "logs", name, "--lines", "20")
@@ -293,8 +293,8 @@ func TestNativeLab(t *testing.T) {
 	for i := 0; i < 100 && !resetStopped; i++ {
 		status := must("vm", "status", name)
 		var vm model.VM
-		if e = json.Unmarshal(status.Data, &vm); e != nil {
-			t.Fatal(e)
+		if err = json.Unmarshal(status.Data, &vm); err != nil {
+			t.Fatal(err)
 		}
 		if vm.Phase == model.Stopped {
 			if vm.ExitStatus == nil || *vm.ExitStatus != 0 {
@@ -320,8 +320,8 @@ func TestNativeLab(t *testing.T) {
 			_, _ = remote("/bin/sync")
 			_, _ = remote("/bin/sh", "-c", "'echo 1 > /proc/sys/kernel/sysrq; echo c > /proc/sysrq-trigger'")
 		} else {
-			if b, e := remote("/sbin/sysctl", "debug.debugger_on_panic=0"); e != nil {
-				t.Fatalf("panic policy: %s %v", b, e)
+			if b, err := remote("/sbin/sysctl", "debug.debugger_on_panic=0"); err != nil {
+				t.Fatalf("panic policy: %s %v", b, err)
 			}
 			_, _ = remote("/bin/sync")
 			_, _ = remote("/sbin/sysctl", "debug.kdb.panic=1")
@@ -331,8 +331,8 @@ func TestNativeLab(t *testing.T) {
 			logs := must("vm", "logs", name, "--lines", "1000")
 			status := must("run", "status", name)
 			var vm model.VM
-			if e = json.Unmarshal(status.Data, &vm); e != nil {
-				t.Fatal(e)
+			if err = json.Unmarshal(status.Data, &vm); err != nil {
+				t.Fatal(err)
 			}
 			// Guest memory is collected from the paused guest; the other
 			// methods wait for the guest to finish its dump and stop.
@@ -354,9 +354,9 @@ func TestNativeLab(t *testing.T) {
 		must("run", "collect", name)
 		if !canAnalyze {
 			// The host has no analyzer for this guest, such as crash on FreeBSD.
-			r, e := cli("run", "analyze", name)
-			if e == nil || !strings.Contains(r.Message, "offline analysis") {
-				t.Fatal("analysis without", analyzer, "did not report offline analysis:", r.Message, e)
+			r, err := cli("run", "analyze", name)
+			if err == nil || !strings.Contains(r.Message, "offline analysis") {
+				t.Fatal("analysis without", analyzer, "did not report offline analysis:", r.Message, err)
 			}
 			t.Log(analyzer, "unavailable; collected run left for offline analysis")
 			must("run", "clean", name)
@@ -365,12 +365,12 @@ func TestNativeLab(t *testing.T) {
 		}
 		r := must("run", "analyze", name)
 		var report string
-		if e = json.Unmarshal(r.Data, &report); e != nil {
-			t.Fatal(e)
+		if err = json.Unmarshal(r.Data, &report); err != nil {
+			t.Fatal(err)
 		}
-		b, e := os.ReadFile(report)
-		if e != nil || !bytes.Contains(bytes.ToLower(b), []byte("panic")) {
-			t.Fatal("analysis did not report panic", e)
+		b, err := os.ReadFile(report)
+		if err != nil || !bytes.Contains(bytes.ToLower(b), []byte("panic")) {
+			t.Fatal("analysis did not report panic", err)
 		}
 	} else {
 		must("vm", "stop", name)

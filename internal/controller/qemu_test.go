@@ -44,13 +44,13 @@ func qemuController(t *testing.T, backend string) (string, *runner.Real, *Contro
 	writeTest(t, cfg.FirmwareVars, "vars")
 	writeTest(t, cfg.SSHAuthorizedKeys, testPublicKey+"\n")
 	r := &runner.Real{DryRun: true}
-	c, e := New(cfg, r)
-	if e != nil {
-		t.Fatal(e)
+	c, err := New(cfg, r)
+	if err != nil {
+		t.Fatal(err)
 	}
 	if backend == "file" {
-		if e = c.initFileStorage(); e != nil {
-			t.Fatal(e)
+		if err = c.initFileStorage(); err != nil {
+			t.Fatal(err)
 		}
 	}
 	return dir, r, c
@@ -60,13 +60,13 @@ func qemuController(t *testing.T, backend string) (string, *runner.Real, *Contro
 func seedLinux(t *testing.T, c *Controller, dir string) {
 	t.Helper()
 	writeTest(t, filepath.Join(dir, "linux.raw"), "disk")
-	if _, e := c.importTemplate(protocol.Request{
+	if _, err := c.importTemplate(protocol.Request{
 		Name:       "debian",
 		Source:     filepath.Join(dir, "linux.raw"),
 		GuestOS:    model.Linux,
 		RootDevice: "/dev/vda1",
-	}); e != nil {
-		t.Fatal(e)
+	}); err != nil {
+		t.Fatal(err)
 	}
 	tree := filepath.Join(dir, "linux-build")
 	for p, body := range map[string]string{
@@ -84,24 +84,24 @@ func seedLinux(t *testing.T, c *Controller, dir string) {
 	} {
 		writeTest(t, filepath.Join(tree, p), body)
 	}
-	if e := os.Symlink(tree, filepath.Join(tree, "lib/modules/6.12.0-vmlab/build")); e != nil {
-		t.Fatal(e)
+	if err := os.Symlink(tree, filepath.Join(tree, "lib/modules/6.12.0-vmlab/build")); err != nil {
+		t.Fatal(err)
 	}
-	if _, e := c.registerKernel(protocol.Request{
+	if _, err := c.registerKernel(protocol.Request{
 		Name:    "linux-debug",
 		Source:  tree,
 		Kind:    model.KernelKindBuild,
 		GuestOS: model.Linux,
-	}); e != nil {
-		t.Fatal(e)
+	}); err != nil {
+		t.Fatal(err)
 	}
 }
 
-func qemuArgs(t *testing.T, c *Controller, v model.VM) []string {
+func qemuArgs(t *testing.T, c *Controller, vm model.VM) []string {
 	t.Helper()
-	args, e := c.engineFor(v).args(v)
-	if e != nil {
-		t.Fatal(e)
+	args, err := c.engineFor(vm).args(vm)
+	if err != nil {
+		t.Fatal(err)
 	}
 	return args
 }
@@ -118,25 +118,25 @@ func argAfter(args []string, flag, prefix string) string {
 func TestLinuxSymbolsFromBuildTree(t *testing.T) {
 	dir, _, c := qemuController(t, "zfs")
 	seedLinux(t, c, dir)
-	s, e := c.namedKernel("linux-debug")
-	if e != nil {
-		t.Fatal(e)
+	kern, err := c.namedKernel("linux-debug")
+	if err != nil {
+		t.Fatal(err)
 	}
 	paths := []string{}
-	for _, f := range s.Files {
+	for _, f := range kern.Files {
 		paths = append(paths, filepath.ToSlash(f.Path))
 	}
 	want := []string{"System.map", "bzImage", "config", "lib/modules/6.12.0-vmlab/kernel/drivers/misc/panic_open.ko", "lib/modules/6.12.0-vmlab/kernel/net/netfilter/xt_DSCP.ko", "lib/modules/6.12.0-vmlab/kernel/net/netfilter/xt_dscp.ko", "lib/modules/6.12.0-vmlab/modules.dep", "vmlinux"}
-	if !slices.Equal(paths, want) || s.Release != "6.12.0-vmlab" || s.GuestOS() != model.Linux {
-		t.Fatal(paths, s.Release, s.GuestOS())
+	if !slices.Equal(paths, want) || kern.Release != "6.12.0-vmlab" || kern.GuestOS() != model.Linux {
+		t.Fatal(paths, kern.Release, kern.GuestOS())
 	}
 	writeTest(t, filepath.Join(dir, "partial/vmlinux"), "x")
-	if _, e := c.registerKernel(protocol.Request{
+	if _, err := c.registerKernel(protocol.Request{
 		Name:    "partial",
 		Source:  filepath.Join(dir, "partial"),
 		Kind:    model.KernelKindBundle,
 		GuestOS: model.Linux,
-	}); e == nil {
+	}); err == nil {
 		t.Fatal("accepted Linux symbols without a kernel image")
 	}
 }
@@ -146,43 +146,43 @@ func TestTemplateAndSymbolGuestsMustMatch(t *testing.T) {
 	seedLinux(t, c, dir)
 	writeTest(t, filepath.Join(dir, "symbols/kernel"), "kernel")
 	writeTest(t, filepath.Join(dir, "symbols/kernel.debug"), "debug")
-	if _, e := c.registerKernel(protocol.Request{
+	if _, err := c.registerKernel(protocol.Request{
 		Name:   "freebsd-debug",
 		Source: filepath.Join(dir, "symbols"),
 		Kind:   model.KernelKindBundle,
-	}); e != nil {
-		t.Fatal(e)
+	}); err != nil {
+		t.Fatal(err)
 	}
-	if _, e := c.create(protocol.Request{
+	if _, err := c.create(protocol.Request{
 		Name:     "mixed",
 		Template: "debian",
 		Kernel:   "freebsd-debug",
-	}); e == nil || !strings.Contains(e.Error(), "but kernel") {
-		t.Fatal("accepted mismatched guest OS", e)
+	}); err == nil || !strings.Contains(err.Error(), "but kernel") {
+		t.Fatal("accepted mismatched guest OS", err)
 	}
-	if _, e := c.importTemplate(protocol.Request{
+	if _, err := c.importTemplate(protocol.Request{
 		Name:    "noroot",
 		Source:  filepath.Join(dir, "linux.raw"),
 		GuestOS: model.Linux,
-	}); e == nil {
+	}); err == nil {
 		t.Fatal("accepted Linux template without root device")
 	}
 	for _, args := range []string{"quiet; reboot", "a\"b", "$(id)"} {
-		if _, e := c.create(protocol.Request{
+		if _, err := c.create(protocol.Request{
 			Name:       "bad-args",
 			Template:   "debian",
 			Kernel:     "linux-debug",
 			KernelArgs: args,
-		}); e == nil {
+		}); err == nil {
 			t.Fatal("accepted kernel arguments", args)
 		}
 	}
-	if _, e := c.create(protocol.Request{
+	if _, err := c.create(protocol.Request{
 		Name:       "bad-dump",
 		Template:   "debian",
 		Kernel:     "linux-debug",
 		DumpMethod: model.DumpDisk,
-	}); e == nil {
+	}); err == nil {
 		t.Fatal("accepted a FreeBSD dump method for Linux")
 	}
 }
@@ -191,7 +191,7 @@ func TestQEMULinuxGuestArguments(t *testing.T) {
 	dir, _, c := qemuController(t, "zfs")
 	seedLinux(t, c, dir)
 	port := uint16(2345)
-	v, e := c.create(protocol.Request{
+	vm, err := c.create(protocol.Request{
 		Name:       "linux-one",
 		Template:   "debian",
 		Kernel:     "linux-debug",
@@ -199,17 +199,17 @@ func TestQEMULinuxGuestArguments(t *testing.T) {
 		Share9P:    true,
 		GDBPort:    &port,
 	})
-	if e != nil {
-		t.Fatal(e)
+	if err != nil {
+		t.Fatal(err)
 	}
-	if v.Hypervisor() != config.QEMU || v.GuestOS() != model.Linux || v.Provisioning() != model.ProvisionSeed || v.DumpMethodName() != model.DumpGuestMemory || v.MAC != "02:76:6d:00:00:00" {
-		t.Fatalf("%+v", v)
+	if vm.Hypervisor() != config.QEMU || vm.GuestOS() != model.Linux || vm.Provisioning() != model.ProvisionSeed || vm.DumpMethodName() != model.DumpGuestMemory || vm.MAC != "02:76:6d:00:00:00" {
+		t.Fatalf("%+v", vm)
 	}
-	if v, e = c.writeSeeds(v); e != nil {
-		t.Fatal(e)
+	if vm, err = c.writeSeeds(vm); err != nil {
+		t.Fatal(err)
 	}
-	args := qemuArgs(t, c, v)
-	private := filepath.Join(c.runtime(v.Name), model.QEMUPrivateDir)
+	args := qemuArgs(t, c, vm)
+	private := filepath.Join(c.runtime(vm.Name), model.QEMUPrivateDir)
 	for _, want := range [][2]string{
 		{"-machine", "q35,accel=kvm"},
 		{"-action", "reboot=shutdown,shutdown=poweroff,panic=pause"},
@@ -222,31 +222,31 @@ func TestQEMULinuxGuestArguments(t *testing.T) {
 		{"-kernel", kernelBlob(t, c, "linux-debug", "bzImage")},
 		{"-append", "root=/dev/vda1 ro console=ttyS0,115200 panic=10 oops=panic nokaslr"},
 		{"-gdb", "tcp:127.0.0.1:2345"},
-		{"-drive", "if=none,id=seed0,format=raw,readonly=on,file=" + v.Seed},
-		{"-drive", "if=none,id=payload0,format=raw,readonly=on,file=" + v.Payload},
+		{"-drive", "if=none,id=seed0,format=raw,readonly=on,file=" + vm.Seed},
+		{"-drive", "if=none,id=payload0,format=raw,readonly=on,file=" + vm.Payload},
 	} {
 		if got := argAfter(args, want[0], want[1]); got != want[1] {
 			t.Errorf("missing %s %s", want[0], want[1])
 		}
 	}
-	if argAfter(args, "-fsdev", "local,id=labshare,path="+c.share(v.Name)) == "" {
+	if argAfter(args, "-fsdev", "local,id=labshare,path="+c.share(vm.Name)) == "" {
 		t.Error("missing 9p share")
 	}
-	flags := c.engineFor(v).supervisorFlags(v)
+	flags := c.engineFor(vm).supervisorFlags(vm)
 	if !slices.Equal(flags, []string{"--qmp-events", private + "/qmp-events.sock"}) {
 		t.Fatal(flags)
 	}
-	if !slices.Equal(c.engineFor(v).consoleFlags(v), []string{"--serial-socket", private + "/serial.sock"}) {
-		t.Fatal(c.engineFor(v).consoleFlags(v))
+	if !slices.Equal(c.engineFor(vm).consoleFlags(vm), []string{"--serial-socket", private + "/serial.sock"}) {
+		t.Fatal(c.engineFor(vm).consoleFlags(vm))
 	}
-	kdump, e := c.create(protocol.Request{
+	kdump, err := c.create(protocol.Request{
 		Name:       "linux-kdump",
 		Template:   "debian",
 		Kernel:     "linux-debug",
 		DumpMethod: model.DumpKdump,
 	})
-	if e != nil {
-		t.Fatal(e)
+	if err != nil {
+		t.Fatal(err)
 	}
 	args = qemuArgs(t, c, kdump)
 	if slices.Contains(args, "pvpanic") || !strings.Contains(argAfter(args, "-append", "root="), "crashkernel=256M") || argAfter(args, "-action", "reboot=shutdown") != "reboot=shutdown,shutdown=poweroff" {
@@ -263,14 +263,14 @@ func TestQEMUValuesEscapeCommas(t *testing.T) {
 // readFAT extracts a file from a FAT image with mtools when available.
 func readFAT(t *testing.T, image, path string) string {
 	t.Helper()
-	if _, e := exec.LookPath("mtype"); e != nil {
+	if _, err := exec.LookPath("mtype"); err != nil {
 		t.Skip("mtools not installed")
 	}
 	cmd := exec.Command("mtype", "-i", image, "::/"+path)
 	cmd.Env = append(os.Environ(), "MTOOLSRC=/dev/null")
-	out, e := cmd.CombinedOutput()
-	if e != nil {
-		t.Fatalf("%s: %v %s", path, e, out)
+	out, err := cmd.CombinedOutput()
+	if err != nil {
+		t.Fatalf("%s: %v %s", path, err, out)
 	}
 	return string(out)
 }
@@ -278,27 +278,27 @@ func readFAT(t *testing.T, image, path string) string {
 func TestLinuxSeedAndPayload(t *testing.T) {
 	dir, _, c := qemuController(t, "zfs")
 	seedLinux(t, c, dir)
-	v, e := c.create(protocol.Request{
+	vm, err := c.create(protocol.Request{
 		Name:       "seeded",
 		Template:   "debian",
 		Kernel:     "linux-debug",
 		DumpMethod: model.DumpKdump,
 	})
-	if e != nil {
-		t.Fatal(e)
+	if err != nil {
+		t.Fatal(err)
 	}
-	if v, e = c.writeSeeds(v); e != nil {
-		t.Fatal(e)
+	if vm, err = c.writeSeeds(vm); err != nil {
+		t.Fatal(err)
 	}
-	info, e := os.Stat(c.seedDir(v.Name))
-	if e != nil || info.Mode().Perm() != 0700 {
-		t.Fatal("seed directory is not private", e)
+	info, err := os.Stat(c.seedDir(vm.Name))
+	if err != nil || info.Mode().Perm() != 0700 {
+		t.Fatal("seed directory is not private", err)
 	}
-	network := readFAT(t, v.Seed, "network-config")
+	network := readFAT(t, vm.Seed, "network-config")
 	if !strings.Contains(network, `macaddress: "02:76:6d:00:00:00"`) || !strings.Contains(network, `"192.0.2.10/24"`) {
 		t.Fatal(network)
 	}
-	user := readFAT(t, v.Seed, "user-data")
+	user := readFAT(t, vm.Seed, "user-data")
 	if !strings.HasPrefix(user, "#cloud-config\n") || !strings.Contains(user, "ssh_deletekeys: false\n") || !strings.Contains(user, "/dev/disk/by-label/CIDATA") {
 		t.Fatal(user)
 	}
@@ -307,10 +307,10 @@ func TestLinuxSeedAndPayload(t *testing.T) {
 	if strings.Contains(user, "ssh_authorized_keys") || strings.Contains(user, "write_files") {
 		t.Fatal("user-data still has per-instance SSH writes", user)
 	}
-	if readFAT(t, v.Seed, "vmlab/authorized_keys") != testPublicKey+"\n" || readFAT(t, v.Seed, "vmlab/sshd_config") != sshdSettings+"\n" {
+	if readFAT(t, vm.Seed, "vmlab/authorized_keys") != testPublicKey+"\n" || readFAT(t, vm.Seed, "vmlab/sshd_config") != sshdSettings+"\n" {
 		t.Fatal("seed SSH files")
 	}
-	script := readFAT(t, v.Seed, "vmlab/linux-guest.sh")
+	script := readFAT(t, vm.Seed, "vmlab/linux-guest.sh")
 	if !strings.Contains(script, `release="6.12.0-vmlab"`) || !strings.Contains(script, "kdump=true") || !strings.Contains(script, "install=false") {
 		t.Fatal(script)
 	}
@@ -320,33 +320,33 @@ func TestLinuxSeedAndPayload(t *testing.T) {
 	// Debian cloud images rewrite apt's mirror lists with https:// after
 	// bootcmd on an instance's first boot, so the switch runs again later.
 	c.Config.GuestProxy, c.Config.GuestProxyAptHTTP = "http://192.0.2.1:3128", true
-	if v, e = c.writeSeeds(v); e != nil {
-		t.Fatal(e)
+	if vm, err = c.writeSeeds(vm); err != nil {
+		t.Fatal(err)
 	}
-	user = readFAT(t, v.Seed, "user-data")
+	user = readFAT(t, vm.Seed, "user-data")
 	if !strings.Contains(user, "runcmd:\n") || !strings.Contains(user, "/bin/sh /run/vmlab/seed/vmlab/apt-http.sh") {
 		t.Fatal(user)
 	}
-	if readFAT(t, v.Seed, "vmlab/apt-http.sh") != c.linuxAptHTTPScript("") {
+	if readFAT(t, vm.Seed, "vmlab/apt-http.sh") != c.linuxAptHTTPScript("") {
 		t.Fatal("apt-http.sh")
 	}
 	root := t.TempDir()
 	writeTest(t, filepath.Join(root, "etc/apt/mirrors/debian.list"), "https://deb.debian.org/debian\n")
 	apt := filepath.Join(t.TempDir(), "apt-http.sh")
 	writeTest(t, apt, c.linuxAptHTTPScript(root))
-	if out, e := exec.Command("/bin/sh", apt).CombinedOutput(); e != nil {
-		t.Fatal(string(out), e)
+	if out, err := exec.Command("/bin/sh", apt).CombinedOutput(); err != nil {
+		t.Fatal(string(out), err)
 	}
 	if b, _ := os.ReadFile(filepath.Join(root, "etc/apt/mirrors/debian.list")); string(b) != "http://deb.debian.org/debian\n" {
 		t.Fatalf("%q", b)
 	}
 	c.Config.GuestProxy, c.Config.GuestProxyAptHTTP = "", false
-	archive := readFAT(t, v.Payload, "modules/6.12.0-vmlab.tar")
+	archive := readFAT(t, vm.Payload, "modules/6.12.0-vmlab.tar")
 	tr := tar.NewReader(strings.NewReader(archive))
 	names := map[string]string{}
 	for {
-		h, e := tr.Next()
-		if e != nil {
+		h, err := tr.Next()
+		if err != nil {
 			break
 		}
 		b, _ := io.ReadAll(tr)
@@ -355,18 +355,18 @@ func TestLinuxSeedAndPayload(t *testing.T) {
 	if names["kernel/drivers/misc/panic_open.ko"] != "ko" || names["kernel/net/netfilter/xt_DSCP.ko"] != "upper" || names["kernel/net/netfilter/xt_dscp.ko"] != "lower" || len(names) != 4 {
 		t.Fatal("payload module archive", names)
 	}
-	if v.PayloadManifest == "" || strings.TrimSpace(readFAT(t, v.Payload, "MANIFEST")) != v.PayloadManifest {
+	if vm.PayloadManifest == "" || strings.TrimSpace(readFAT(t, vm.Payload, "MANIFEST")) != vm.PayloadManifest {
 		t.Fatal("payload manifest")
 	}
 	// Seeds are regenerated on every start and removed with the VM.
-	if _, e = c.writeSeeds(v); e != nil {
-		t.Fatal(e)
+	if _, err = c.writeSeeds(vm); err != nil {
+		t.Fatal(err)
 	}
-	if e = c.destroy(v.Name, false); e == nil {
+	if err = c.destroy(vm.Name, false); err == nil {
 		t.Fatal("destroyed a non-disposable VM")
 	}
-	if e = c.destroy(v.Name, true); e != nil || exists(c.seedDir(v.Name)) {
-		t.Fatal("seeds remain", e)
+	if err = c.destroy(vm.Name, true); err != nil || exists(c.seedDir(vm.Name)) {
+		t.Fatal("seeds remain", err)
 	}
 }
 
@@ -374,52 +374,52 @@ func TestLinuxSeedAndPayload(t *testing.T) {
 func seedFreeBSD(t *testing.T, c *Controller, dir string) {
 	t.Helper()
 	writeTest(t, filepath.Join(dir, "base.raw"), "disk")
-	if _, e := c.importTemplate(protocol.Request{Name: "base", Source: filepath.Join(dir, "base.raw")}); e != nil {
-		t.Fatal(e)
+	if _, err := c.importTemplate(protocol.Request{Name: "base", Source: filepath.Join(dir, "base.raw")}); err != nil {
+		t.Fatal(err)
 	}
 	writeTest(t, filepath.Join(dir, "symbols/kernel"), "kernel")
 	writeTest(t, filepath.Join(dir, "symbols/kernel.debug"), "debug")
 	writeTest(t, filepath.Join(dir, "symbols/panic_open.ko"), "module")
-	if _, e := c.registerKernel(protocol.Request{
+	if _, err := c.registerKernel(protocol.Request{
 		Name:   "debug",
 		Source: filepath.Join(dir, "symbols"),
 		Kind:   model.KernelKindBundle,
-	}); e != nil {
-		t.Fatal(e)
+	}); err != nil {
+		t.Fatal(err)
 	}
 }
 
 func TestFreeBSDGuestOnQEMU(t *testing.T) {
 	dir, _, c := qemuController(t, "zfs")
 	seedFreeBSD(t, c, dir)
-	v, e := c.create(protocol.Request{
+	vm, err := c.create(protocol.Request{
 		Name:     "bsd",
 		Template: "base",
 		Kernel:   "debug",
 	})
-	if e != nil {
-		t.Fatal(e)
+	if err != nil {
+		t.Fatal(err)
 	}
-	if v.Provisioning() != model.ProvisionSeed || v.DumpMethodName() != model.DumpDisk {
-		t.Fatalf("%+v", v)
+	if vm.Provisioning() != model.ProvisionSeed || vm.DumpMethodName() != model.DumpDisk {
+		t.Fatalf("%+v", vm)
 	}
-	if v, e = c.writeSeeds(v); e != nil {
-		t.Fatal(e)
+	if vm, err = c.writeSeeds(vm); err != nil {
+		t.Fatal(err)
 	}
-	if !strings.Contains(readFAT(t, v.Seed, "vmlab/rc.conf"), `dumpdev="/dev/vtbd1"`) {
+	if !strings.Contains(readFAT(t, vm.Seed, "vmlab/rc.conf"), `dumpdev="/dev/vtbd1"`) {
 		t.Fatal("FreeBSD rc.conf block")
 	}
-	if readFAT(t, v.Payload, "boot/kernel/kernel") != "kernel" || readFAT(t, v.Payload, "boot/kernel/panic_open.ko") != "module" {
+	if readFAT(t, vm.Payload, "boot/kernel/kernel") != "kernel" || readFAT(t, vm.Payload, "boot/kernel/panic_open.ko") != "module" {
 		t.Fatal("FreeBSD payload")
 	}
 	// Every guest reboot ends QEMU; the supervisor restarts it once, and only
 	// when the guest marked the reboot on its dump disk.
-	args := qemuArgs(t, c, v)
+	args := qemuArgs(t, c, vm)
 	if argAfter(args, "-action", "reboot=") != "reboot=shutdown,shutdown=poweroff" || slices.Contains(args, "-kernel") || slices.Contains(args, "pvpanic") {
 		t.Fatal(args)
 	}
-	flags := c.engineFor(v).supervisorFlags(v)
-	if i := slices.Index(flags, "--reboot-disk"); !slices.Contains(flags, "--reboots") || i < 0 || flags[i+1] != v.DumpDevice {
+	flags := c.engineFor(vm).supervisorFlags(vm)
+	if i := slices.Index(flags, "--reboot-disk"); !slices.Contains(flags, "--reboots") || i < 0 || flags[i+1] != vm.DumpDevice {
 		t.Fatal(flags)
 	}
 }
@@ -427,29 +427,29 @@ func TestFreeBSDGuestOnQEMU(t *testing.T) {
 // dumpImage writes a FreeBSD kernel dump at the end of a raw dump disk.
 func dumpImage(t *testing.T, path string, data []byte) {
 	t.Helper()
-	info, e := os.Stat(path)
-	if e != nil {
-		t.Fatal(e)
+	info, err := os.Stat(path)
+	if err != nil {
+		t.Fatal(err)
 	}
 	size := info.Size()
-	h := make([]byte, kerneldump.HeaderSize)
-	copy(h, kerneldump.MagicDump)
-	copy(h[20:], "amd64")
-	binary.BigEndian.PutUint32(h[32:], kerneldump.Version)
-	binary.BigEndian.PutUint64(h[40:], uint64(len(data)))  // dumplength
-	binary.BigEndian.PutUint32(h[60:], 512)                // blocksize
-	binary.BigEndian.PutUint64(h[496:], uint64(len(data))) // dumpextent
-	binary.BigEndian.PutUint32(h[508:], kerneldump.Parity(h))
-	f, e := os.OpenFile(path, os.O_WRONLY, 0)
-	if e != nil {
-		t.Fatal(e)
+	header := make([]byte, kerneldump.HeaderSize)
+	copy(header, kerneldump.MagicDump)
+	copy(header[20:], "amd64")
+	binary.BigEndian.PutUint32(header[32:], kerneldump.Version)
+	binary.BigEndian.PutUint64(header[40:], uint64(len(data)))  // dumplength
+	binary.BigEndian.PutUint32(header[60:], 512)                // blocksize
+	binary.BigEndian.PutUint64(header[496:], uint64(len(data))) // dumpextent
+	binary.BigEndian.PutUint32(header[508:], kerneldump.Parity(header))
+	f, err := os.OpenFile(path, os.O_WRONLY, 0)
+	if err != nil {
+		t.Fatal(err)
 	}
 	defer func() { _ = f.Close() }()
 	trailer := size - 512
 	leader := trailer - int64(len(data)) - 512
-	for off, b := range map[int64][]byte{leader: h, leader + 512: data, trailer: h} {
-		if _, e = f.WriteAt(b, off); e != nil {
-			t.Fatal(e)
+	for off, b := range map[int64][]byte{leader: header, leader + 512: data, trailer: header} {
+		if _, err = f.WriteAt(b, off); err != nil {
+			t.Fatal(err)
 		}
 	}
 }
@@ -458,17 +458,17 @@ func TestFreeBSDDumpCollectedWithoutSavecore(t *testing.T) {
 	dir, _, c := qemuController(t, "file")
 	c.Config.DumpSize = "1M"
 	seedFreeBSD(t, c, dir)
-	v, e := c.create(protocol.Request{
+	vm, err := c.create(protocol.Request{
 		Name:       "bsd",
 		Template:   "base",
 		Kernel:     "debug",
 		Disposable: true,
 	})
-	if e != nil {
-		t.Fatal(e)
+	if err != nil {
+		t.Fatal(err)
 	}
 	core := bytes.Repeat([]byte("minidump"), 1000)
-	dumpImage(t, v.DumpDevice, core)
+	dumpImage(t, vm.DumpDevice, core)
 	c.Clock = fakeClock{}
 	// Only the artifact chmod reaches the runner; extraction is in-process.
 	c.Config.DryRun = false
@@ -478,19 +478,19 @@ func TestFreeBSDDumpCollectedWithoutSavecore(t *testing.T) {
 		return runner.Output{}, nil
 	})
 	c.Processes = &fakeProcesses{}
-	out, e := c.collect(v.Name)
-	if e != nil {
-		t.Fatal(e)
+	out, err := c.collect(vm.Name)
+	if err != nil {
+		t.Fatal(err)
 	}
-	got, e := os.ReadFile(filepath.Join(out, "vmcore.0"))
-	if e != nil || !bytes.Equal(got, core) {
-		t.Fatal("extracted core", e)
+	got, err := os.ReadFile(filepath.Join(out, "vmcore.0"))
+	if err != nil || !bytes.Equal(got, core) {
+		t.Fatal("extracted core", err)
 	}
 	if !exists(filepath.Join(out, "raw/dump.raw")) {
 		t.Fatal("raw dump copy missing")
 	}
-	if _, _, e = kerneldump.Extract(v.DumpDevice, t.TempDir()); e != kerneldump.ErrNoDump {
-		t.Fatal("dump not cleared", e)
+	if _, _, err = kerneldump.Extract(vm.DumpDevice, t.TempDir()); err != kerneldump.ErrNoDump {
+		t.Fatal("dump not cleared", err)
 	}
 	for _, cmd := range records {
 		if cmd.Program == savecore || cmd.Program == mdconfig {
@@ -499,8 +499,8 @@ func TestFreeBSDDumpCollectedWithoutSavecore(t *testing.T) {
 	}
 	// Without kgdb on the host, analysis explains where the run is.
 	c.Config.KGDB = filepath.Join(dir, "missing-kgdb")
-	if _, e = c.analyze(v.Name, nil); e == nil || !strings.Contains(e.Error(), "offline analysis") {
-		t.Fatal(e)
+	if _, err = c.analyze(vm.Name, nil); err == nil || !strings.Contains(err.Error(), "offline analysis") {
+		t.Fatal(err)
 	}
 }
 
@@ -518,26 +518,26 @@ func TestGuestMemoryCollectionAndCrashAnalysis(t *testing.T) {
 	if !response.OK {
 		t.Fatal(response.Message)
 	}
-	out, e := c.collect("panicky")
-	if e != nil {
-		t.Fatal(e)
+	out, err := c.collect("panicky")
+	if err != nil {
+		t.Fatal(err)
 	}
-	v, e := c.load("panicky")
-	if e != nil || v.Phase != model.Collected {
-		t.Fatal(v.Phase, e)
+	vm, err := c.load("panicky")
+	if err != nil || vm.Phase != model.Collected {
+		t.Fatal(vm.Phase, err)
 	}
 	var record collectionRecord
-	if e = store.Read(filepath.Join(out, "collection.json"), &record); e != nil || record.Method != model.DumpGuestMemory || !record.Verified {
-		t.Fatalf("%+v %v", record, e)
+	if err = store.Read(filepath.Join(out, "collection.json"), &record); err != nil || record.Method != model.DumpGuestMemory || !record.Verified {
+		t.Fatalf("%+v %v", record, err)
 	}
 	crash := filepath.Join(dir, "crash")
 	writeTest(t, crash, "")
 	c.Config.Crash = crash
 	r := &failingRunner{}
 	c.Runner = r
-	report, e := c.analyze("panicky", nil)
-	if e != nil || filepath.Base(report) != "crash.txt" {
-		t.Fatal(report, e)
+	report, err := c.analyze("panicky", nil)
+	if err != nil || filepath.Base(report) != "crash.txt" {
+		t.Fatal(report, err)
 	}
 	found := false
 	for _, cmd := range r.records {
@@ -555,20 +555,20 @@ func TestGuestMemoryCollectionAndCrashAnalysis(t *testing.T) {
 		Analyzer   string `json:"analyzer"`
 		Conclusive bool   `json:"conclusive"`
 	}
-	if e = store.Read(filepath.Join(out, "analysis.json"), &analysis); e != nil || analysis.Analyzer != "crash" || analysis.Conclusive {
-		t.Fatalf("%+v %v", analysis, e)
+	if err = store.Read(filepath.Join(out, "analysis.json"), &analysis); err != nil || analysis.Analyzer != "crash" || analysis.Conclusive {
+		t.Fatalf("%+v %v", analysis, err)
 	}
 }
 
 func TestCrashCommandsLoadModules(t *testing.T) {
-	s, e := crashCommands([]model.AnalysisModule{{Module: "/run/modules/x/panic-open.ko"}}, "")
-	if e != nil || !strings.Contains(s, "mod -s panic_open /run/modules/x/panic-open.ko\n") || !strings.HasSuffix(s, "exit\n") {
-		t.Fatal(s, e)
+	script, err := crashCommands([]model.AnalysisModule{{Module: "/run/modules/x/panic-open.ko"}}, "")
+	if err != nil || !strings.Contains(script, "mod -s panic_open /run/modules/x/panic-open.ko\n") || !strings.HasSuffix(script, "exit\n") {
+		t.Fatal(script, err)
 	}
-	if s, e = crashCommands(nil, "/state/lib/modules/6.12"); e != nil || !strings.Contains(s, "mod -S /state/lib/modules/6.12\n") {
-		t.Fatal(s, e)
+	if script, err = crashCommands(nil, "/state/lib/modules/6.12"); err != nil || !strings.Contains(script, "mod -S /state/lib/modules/6.12\n") {
+		t.Fatal(script, err)
 	}
-	if _, e = crashCommands([]model.AnalysisModule{{Module: "/x;y.ko"}}, ""); e == nil {
+	if _, err = crashCommands([]model.AnalysisModule{{Module: "/x;y.ko"}}, ""); err == nil {
 		t.Fatal("accepted unsafe module path")
 	}
 	if !conclusiveReport(true, "      PANIC: \"Kernel panic - not syncing\"") || conclusiveReport(true, "no panic") {
@@ -625,14 +625,14 @@ func TestLinuxNetworkOwnership(t *testing.T) {
 		t.Run(scenario.name, func(t *testing.T) {
 			dir, _, c := qemuController(t, "zfs")
 			seedLinux(t, c, dir)
-			v, e := c.create(protocol.Request{
+			vm, err := c.create(protocol.Request{
 				Name:       "case",
 				Template:   "debian",
 				Kernel:     "linux-debug",
 				Disposable: true,
 			})
-			if e != nil {
-				t.Fatal(e)
+			if err != nil {
+				t.Fatal(err)
 			}
 			c.Config.DryRun = false
 			h := &ipHost{}
@@ -640,9 +640,9 @@ func TestLinuxNetworkOwnership(t *testing.T) {
 				h.links = append(h.links, *scenario.tap)
 			}
 			c.Runner = h
-			created, e := c.platform.network(v)
-			if (e == nil) != scenario.owned {
-				t.Fatal(e)
+			created, err := c.platform.network(vm)
+			if (err == nil) != scenario.owned {
+				t.Fatal(err)
 			}
 			if created != (scenario.tap == nil) {
 				t.Fatal("created", created)
@@ -654,8 +654,8 @@ func TestLinuxNetworkOwnership(t *testing.T) {
 				t.Fatal("bridge not created", h.calls)
 			}
 			h.calls = nil
-			if e = c.platform.releaseTap(v); e != nil {
-				t.Fatal(e)
+			if err = c.platform.releaseTap(vm); err != nil {
+				t.Fatal(err)
 			}
 			if deleted := slices.Contains(h.calls, "link del dev tap0"); deleted != (scenario.owned && scenario.tap != nil) {
 				t.Fatal("deleted", deleted, h.calls)
@@ -679,30 +679,30 @@ func TestLinuxImageAttachmentParsing(t *testing.T) {
 		}
 		return runner.Output{}, nil
 	})
-	got, e := c.platform.attachedImages("/s/vms/b/disk.raw")
-	if e != nil || !slices.Equal(got, []string{"loop4"}) {
-		t.Fatal(got, e)
+	got, err := c.platform.attachedImages("/s/vms/b/disk.raw")
+	if err != nil || !slices.Equal(got, []string{"loop4"}) {
+		t.Fatal(got, err)
 	}
-	m, e := c.platform.mounts()
-	if e != nil || m[0] != (mountEntry{"loop3p1", "/run/vmlab/vms/a/mount"}) {
-		t.Fatal(m, e)
+	m, err := c.platform.mounts()
+	if err != nil || m[0] != (mountEntry{"loop3p1", "/run/vmlab/vms/a/mount"}) {
+		t.Fatal(m, err)
 	}
-	if d, e := c.platform.attachImage("/s/x.raw", true); e != nil || d != "/dev/loop7" {
-		t.Fatal(d, e)
+	if d, err := c.platform.attachImage("/s/x.raw", true); err != nil || d != "/dev/loop7" {
+		t.Fatal(d, err)
 	}
 }
 
 func TestProcIdentity(t *testing.T) {
 	root := t.TempDir()
 	pid := uint32(os.Getpid())
-	self, e := os.Executable()
-	if e != nil {
-		t.Fatal(e)
+	self, err := os.Executable()
+	if err != nil {
+		t.Fatal(err)
 	}
 	dir := filepath.Join(root, fmt.Sprint(pid))
 	writeTest(t, filepath.Join(dir, "cmdline"), "/usr/local/libexec/vmlab-supervise\x00--status\x00/run/vm/exit.json\x00")
-	if e = os.Symlink(self, filepath.Join(dir, "exe")); e != nil {
-		t.Fatal(e)
+	if err = os.Symlink(self, filepath.Join(dir, "exe")); err != nil {
+		t.Fatal(err)
 	}
 	p := procProcesses{root: root, uid: 0}
 	if p.Owned(context.Background(), pid, self, "/run/vm/exit.json") {
@@ -723,9 +723,9 @@ func TestProcIdentity(t *testing.T) {
 
 func TestQEMUStatsAndVersion(t *testing.T) {
 	raw := json.RawMessage(`[{"provider":"kvm","qom-path":"/machine/unattached/device[0]","stats":[{"name":"exits","value":42},{"name":"halt_wait_hist","value":[1,2]}]}]`)
-	s, e := qemuStats("vm", raw, time.Unix(10, 0))
-	if e != nil || len(s.VCPUs) != 1 || len(s.VCPUs[0].Counters) != 1 || s.VCPUs[0].Counters[0].Description != "kvm:exits" || s.VCPUs[0].Counters[0].Value != 42 {
-		t.Fatalf("%+v %v", s, e)
+	s, err := qemuStats("vm", raw, time.Unix(10, 0))
+	if err != nil || len(s.VCPUs) != 1 || len(s.VCPUs[0].Counters) != 1 || s.VCPUs[0].Counters[0].Description != "kvm:exits" || s.VCPUs[0].Counters[0].Value != 42 {
+		t.Fatalf("%+v %v", s, err)
 	}
 	for out, ok := range map[string]bool{"QEMU emulator version 10.0.13 (Debian)": true, "QEMU emulator version 7.1.0": false, "QEMU emulator version 7.2.0": true, "nonsense": false} {
 		if _, got := qemuVersion(out); got != ok {
@@ -738,8 +738,8 @@ func TestDoctorReportsCapabilities(t *testing.T) {
 	_, _, c := qemuController(t, "zfs")
 	response := c.Handle(context.Background(), protocol.Request{Version: protocol.Version, Operation: protocol.HostDoctor})
 	var d protocol.Doctor
-	if e := json.Unmarshal(response.Data, &d); e != nil {
-		t.Fatal(e)
+	if err := json.Unmarshal(response.Data, &d); err != nil {
+		t.Fatal(err)
 	}
 	if d.Capabilities.Hypervisor != config.QEMU || !slices.Contains(d.Capabilities.DumpMethods, model.DumpGuestMemory) || len(d.Checks) == 0 {
 		t.Fatalf("%+v", d)
@@ -749,11 +749,11 @@ func TestDoctorReportsCapabilities(t *testing.T) {
 func TestVFIOBinding(t *testing.T) {
 	sysfs := t.TempDir()
 	for dev, driver := range map[string]string{"0000:03:00.0": "vfio-pci", "0000:04:00.0": "igb"} {
-		if e := os.MkdirAll(filepath.Join(sysfs, dev), 0700); e != nil {
-			t.Fatal(e)
+		if err := os.MkdirAll(filepath.Join(sysfs, dev), 0700); err != nil {
+			t.Fatal(err)
 		}
-		if e := os.Symlink("../../../bus/pci/drivers/"+driver, filepath.Join(sysfs, dev, "driver")); e != nil {
-			t.Fatal(e)
+		if err := os.Symlink("../../../bus/pci/drivers/"+driver, filepath.Join(sysfs, dev, "driver")); err != nil {
+			t.Fatal(err)
 		}
 	}
 	if !vfioCheck(sysfs, "0000:03:00.0").OK || vfioCheck(sysfs, "0000:04:00.0").OK || vfioCheck(sysfs, "0000:05:00.0").OK {
@@ -761,11 +761,11 @@ func TestVFIOBinding(t *testing.T) {
 	}
 	_, _, c := qemuController(t, "zfs")
 	c.Config.AllowedPassthrough = []string{"0000:03:00.0"}
-	if e := c.validateDevices([]string{"0/1/0"}, false, nil); e == nil {
+	if err := c.validateDevices([]string{"0/1/0"}, false, nil); err == nil {
 		t.Fatal("accepted a bhyve selector on QEMU")
 	}
-	if e := c.validateDevices([]string{"0000:03:00.0"}, false, nil); e != nil {
-		t.Fatal(e)
+	if err := c.validateDevices([]string{"0000:03:00.0"}, false, nil); err != nil {
+		t.Fatal(err)
 	}
 }
 
@@ -786,15 +786,15 @@ func TestKdumpCollectionReassemblesFlattenedCores(t *testing.T) {
 	flat = append(flat, bytes.Repeat([]byte{0xff}, 8)...)
 	writeTest(t, filepath.Join(crash, "dump.202611172131"), string(flat))
 	writeTest(t, filepath.Join(crash, "dmesg.202611172131"), "Kernel panic")
-	if e := copyKdump(mount, filepath.Join(dest, "kdump"), 0, 1<<30); e != nil {
-		t.Fatal(e)
+	if err := copyKdump(mount, filepath.Join(dest, "kdump"), 0, 1<<30); err != nil {
+		t.Fatal(err)
 	}
-	core, e := linuxCore(dest)
-	if e != nil || filepath.Base(core) != "dump.202611172131.kdump" {
-		t.Fatal(core, e)
+	core, err := linuxCore(dest)
+	if err != nil || filepath.Base(core) != "dump.202611172131.kdump" {
+		t.Fatal(core, err)
 	}
-	if e = verifyLinuxCore(dest); e != nil {
-		t.Fatal(e)
+	if err = verifyLinuxCore(dest); err != nil {
+		t.Fatal(err)
 	}
 	if b, _ := os.ReadFile(core); string(b) != "KDUMP   body" {
 		t.Fatalf("%q", b)
@@ -802,7 +802,7 @@ func TestKdumpCollectionReassemblesFlattenedCores(t *testing.T) {
 }
 
 func TestLinuxGuestScriptOnBhyve(t *testing.T) {
-	v := model.VM{
+	vm := model.VM{
 		Name:           "case",
 		GuestOSName:    model.Linux,
 		HypervisorName: config.Bhyve,
@@ -811,7 +811,7 @@ func TestLinuxGuestScriptOnBhyve(t *testing.T) {
 		DumpMethod:     model.DumpKdump,
 		Payload:        "/p",
 	}
-	script := linuxGuestScript(v, model.Kernel{Release: "6.12.117+deb13-amd64"}, "")
+	script := linuxGuestScript(vm, model.Kernel{Release: "6.12.117+deb13-amd64"}, "")
 	for _, want := range []string{"install=true", `extra="oops=panic"`, "grub-set-default", "grubby --set-default", `printf 'VMLAB-REBOOT %s\n' "$release" | dd of="$dump"`, `echo "GRUB_CMDLINE_LINUX=\"\$GRUB_CMDLINE_LINUX $extra\""`} {
 		if !strings.Contains(script, want) {
 			t.Errorf("script lacks %q", want)
@@ -846,14 +846,14 @@ func TestLinuxGuestScriptOnBhyve(t *testing.T) {
 	}
 	path := filepath.Join(t.TempDir(), "linux-guest.sh")
 	writeTest(t, path, script)
-	if out, e := exec.Command("/bin/sh", "-n", path).CombinedOutput(); e != nil {
-		t.Fatalf("shell syntax: %v %s", e, out)
+	if out, err := exec.Command("/bin/sh", "-n", path).CombinedOutput(); err != nil {
+		t.Fatalf("shell syntax: %v %s", err, out)
 	}
-	if flags := rebootFlags(nil, v); !slices.Equal(flags, []string{"--reboots", "1", "--reboot-disk", v.DumpDevice}) {
+	if flags := rebootFlags(nil, vm); !slices.Equal(flags, []string{"--reboots", "1", "--reboot-disk", vm.DumpDevice}) {
 		t.Fatal(flags)
 	}
-	v.HypervisorName = config.QEMU
-	if flags := rebootFlags(nil, v); flags != nil {
+	vm.HypervisorName = config.QEMU
+	if flags := rebootFlags(nil, vm); flags != nil {
 		t.Fatal("QEMU boots Linux kernels directly and needs no reboot", flags)
 	}
 }

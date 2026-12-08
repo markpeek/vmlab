@@ -40,7 +40,7 @@ func TestRenderReadableOutput(t *testing.T) {
 	}
 	withDisks := vm
 	withDisks.DataDisks = []model.DataDisk{{Size: "50G"}, {Size: "8G"}}
-	for _, c := range []struct {
+	for _, tc := range []struct {
 		name      string
 		operation protocol.Operation
 		response  protocol.Response
@@ -89,19 +89,19 @@ owner:      alice
 		}), "COUNTER  VCPU0  VCPU1\nexits    12345      7\n1 more counter is zero on every vCPU; --json lists them\n"},
 	} {
 		var out bytes.Buffer
-		if e := render(&out, false, c.operation, c.response); e != nil {
-			t.Errorf("%s: %v", c.name, e)
+		if err := render(&out, false, tc.operation, tc.response); err != nil {
+			t.Errorf("%s: %v", tc.name, err)
 			continue
 		}
-		if out.String() != c.want {
-			t.Errorf("%s: got\n%s\nwant\n%s", c.name, out.String(), c.want)
+		if out.String() != tc.want {
+			t.Errorf("%s: got\n%s\nwant\n%s", tc.name, out.String(), tc.want)
 		}
 	}
 }
 
 func TestFailuresGoToStderrUnlessJSON(t *testing.T) {
 	failed := protocol.Failure(errors.New("no such VM"))
-	for _, c := range []struct {
+	for _, tc := range []struct {
 		json           bool
 		stdout, stderr string
 	}{
@@ -113,23 +113,23 @@ func TestFailuresGoToStderrUnlessJSON(t *testing.T) {
 		cmd.SetOut(&stdout)
 		cmd.SetErr(&stderr)
 		var exit *ExitError
-		if e := output(cmd, c.json, protocol.VMStatus, "t1", false, failed); !errors.As(e, &exit) || exit.Code != 2 {
-			t.Fatalf("json %v: %v", c.json, e)
+		if err := output(cmd, tc.json, protocol.VMStatus, "t1", false, failed); !errors.As(err, &exit) || exit.Code != 2 {
+			t.Fatalf("json %v: %v", tc.json, err)
 		}
-		if !strings.Contains(stdout.String(), c.stdout) || (c.stdout == "" && stdout.Len() > 0) || stderr.String() != c.stderr {
-			t.Errorf("json %v: stdout %q, stderr %q", c.json, stdout.String(), stderr.String())
+		if !strings.Contains(stdout.String(), tc.stdout) || (tc.stdout == "" && stdout.Len() > 0) || stderr.String() != tc.stderr {
+			t.Errorf("json %v: stdout %q, stderr %q", tc.json, stdout.String(), stderr.String())
 		}
 	}
 }
 
 func TestStatusListsDataDisks(t *testing.T) {
-	v := model.VM{
+	vm := model.VM{
 		Name:      "t1",
 		DataDisks: []model.DataDisk{{Size: "50G"}, {Size: "8G"}},
 		Phase:     model.Created,
 	}
 	var out bytes.Buffer
-	if e := render(&out, false, protocol.VMStatus, protocol.Success("VM status", v)); e != nil || !strings.Contains(out.String(), "data disks:  50G, 8G\n") {
-		t.Fatalf("%v\n%s", e, out.String())
+	if err := render(&out, false, protocol.VMStatus, protocol.Success("VM status", vm)); err != nil || !strings.Contains(out.String(), "data disks:  50G, 8G\n") {
+		t.Fatalf("%v\n%s", err, out.String())
 	}
 }

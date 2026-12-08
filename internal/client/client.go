@@ -35,25 +35,25 @@ type ExitError struct {
 func (e *ExitError) Error() string { return e.Err.Error() }
 func RPC(ctx context.Context, socket string, r protocol.Request) (protocol.Response, error) {
 	var response protocol.Response
-	conn, e := (&net.Dialer{Timeout: 10 * time.Second}).DialContext(ctx, "unix", socket)
-	if e != nil {
-		if errors.Is(e, syscall.EACCES) {
-			return response, socketPermissionError(socket, e, systemGroups{})
+	conn, err := (&net.Dialer{Timeout: 10 * time.Second}).DialContext(ctx, "unix", socket)
+	if err != nil {
+		if errors.Is(err, syscall.EACCES) {
+			return response, socketPermissionError(socket, err, systemGroups{})
 		}
-		return response, e
+		return response, err
 	}
 	defer func() { _ = conn.Close() }()
-	if e = json.NewEncoder(conn).Encode(r); e != nil {
-		return response, e
+	if err = json.NewEncoder(conn).Encode(r); err != nil {
+		return response, err
 	}
 	stop := context.AfterFunc(ctx, func() { _ = conn.Close() })
 	defer stop()
-	b, e := bufio.NewReader(io.LimitReader(conn, 64*1024*1024)).ReadBytes('\n')
-	if e != nil {
-		return response, e
+	b, err := bufio.NewReader(io.LimitReader(conn, 64*1024*1024)).ReadBytes('\n')
+	if err != nil {
+		return response, err
 	}
-	if e = json.Unmarshal(b, &response); e != nil {
-		return response, e
+	if err = json.Unmarshal(b, &response); err != nil {
+		return response, err
 	}
 	if response.Version != protocol.Version {
 		return response, fmt.Errorf("unsupported response version %d", response.Version)
@@ -82,12 +82,12 @@ func Command() *cobra.Command {
 	groups["vm"].AddCommand(groups["vm tpm"])
 	groups["vm generation"] = &cobra.Command{Use: "generation", Short: "Manage generations of a VM's build"}
 	groups["vm"].AddCommand(groups["vm generation"])
-	add := func(group, use string, operation protocol.Operation, n int) *cobra.Command {
+	add := func(group, use string, operation protocol.Operation, nargs int) *cobra.Command {
 		r := protocol.Request{Version: protocol.Version, Operation: operation}
 		var size, memory, publicKey string
 		var cpus, gdb uint16
 		var generation uint32
-		cmd := &cobra.Command{Use: use, Args: cobra.ExactArgs(n)}
+		cmd := &cobra.Command{Use: use, Args: cobra.ExactArgs(nargs)}
 		many := slices.Contains(multipleNames, operation)
 		if many {
 			cmd.Use, cmd.Args = strings.Replace(use, "NAME", "NAME...", 1), cobra.MinimumNArgs(1)
@@ -97,10 +97,10 @@ func Command() *cobra.Command {
 			if many {
 				names = args
 			}
-			if n > 0 {
+			if nargs > 0 {
 				r.Name = args[0]
 			}
-			if n == 2 {
+			if nargs == 2 {
 				r.Source = args[1]
 			}
 			if cmd.Flags().Changed("size") {
@@ -122,26 +122,26 @@ func Command() *cobra.Command {
 				r.Generation = &generation
 			}
 			if (operation == protocol.VMCreate || operation == protocol.RunStart) && !r.NoSSHKey {
-				key, _, e := resolvePublicKey(publicKey)
-				if e != nil {
-					return e
+				key, _, err := resolvePublicKey(publicKey)
+				if err != nil {
+					return err
 				}
 				if r.PublicKey = key; key == "" {
 					_, _ = fmt.Fprintf(cmd.ErrOrStderr(), "vmlab: warning: no SSH public key found, so the guest gets only the host's ssh_authorized_keys; set identity or public_key in vmlab/client.toml, %s, or --public-key\n", PublicKeyVariable)
 				}
 			}
 			if operation == protocol.VMGenerationPin {
-				n, e := strconv.ParseUint(args[1], 10, 32)
-				if e != nil {
+				n, err := strconv.ParseUint(args[1], 10, 32)
+				if err != nil {
 					return fmt.Errorf("invalid generation %q", args[1])
 				}
 				g := uint32(n)
 				r.Source, r.Generation, r.Kernel = "", &g, args[2]
 			}
 			if len(names) == 0 {
-				response, e := RPC(cmd.Context(), socket, r)
-				if e != nil {
-					return e
+				response, err := RPC(cmd.Context(), socket, r)
+				if err != nil {
+					return err
 				}
 				return output(cmd, jsonOutput, operation, "", false, response)
 			}
@@ -251,76 +251,75 @@ func Command() *cobra.Command {
 	for _, verb := range []string{"console", "ssh", "push", "pull"} {
 		var remote Remote
 		var connectTimeout uint16
-		v := verb
-		cmd := &cobra.Command{Use: v + " NAME", Args: cobra.MinimumNArgs(1)}
-		if v == "console" {
+		cmd := &cobra.Command{Use: verb + " NAME", Args: cobra.MinimumNArgs(1)}
+		if verb == "console" {
 			cmd.Args = cobra.ExactArgs(1)
 		}
-		if v == "push" || v == "pull" {
+		if verb == "push" || verb == "pull" {
 			cmd.Use += " SOURCE DESTINATION"
 			cmd.Args = cobra.ExactArgs(3)
 		}
-		if v == "ssh" {
+		if verb == "ssh" {
 			cmd.Use += " [-- COMMAND...]"
 		}
-		if v != "console" {
+		if verb != "console" {
 			remoteFlags(cmd, &remote, &connectTimeout)
 		}
-		if v == "push" || v == "pull" {
+		if verb == "push" || verb == "pull" {
 			cmd.Flags().BoolVarP(&remote.Recursive, "recursive", "r", false, "Copy directories recursively")
 		}
 		cmd.RunE = func(cmd *cobra.Command, args []string) error {
-			if v != "console" {
-				if e := remote.resolve(cmd, connectTimeout); e != nil {
-					return e
+			if verb != "console" {
+				if err := remote.resolve(cmd, connectTimeout); err != nil {
+					return err
 				}
 			}
 			op := protocol.VMStatus
-			if v == "console" {
+			if verb == "console" {
 				op = protocol.VMConsole
 			}
-			response, e := RPC(cmd.Context(), socket, protocol.Request{
+			response, err := RPC(cmd.Context(), socket, protocol.Request{
 				Version:   protocol.Version,
 				Operation: op,
 				Name:      args[0],
 			})
-			if e != nil {
-				return e
+			if err != nil {
+				return err
 			}
 			if jsonOutput || !response.OK {
 				return output(cmd, jsonOutput, op, args[0], false, response)
 			}
-			if v == "console" {
+			if verb == "console" {
 				var path string
-				if e = json.Unmarshal(response.Data, &path); e != nil {
-					return e
+				if err = json.Unmarshal(response.Data, &path); err != nil {
+					return err
 				}
 				return Attach(cmd.Context(), path, os.Stdin, os.Stdout)
 			}
 			var vm model.VM
-			if e = json.Unmarshal(response.Data, &vm); e != nil {
-				return e
+			if err = json.Unmarshal(response.Data, &vm); err != nil {
+				return err
 			}
 			if vm.Phase != model.Running {
 				return fmt.Errorf("VM is not running")
 			}
-			program, argv, e := RemoteArgs(v, vm, remote, args[1:])
-			if e != nil {
-				return e
+			program, argv, err := RemoteArgs(verb, vm, remote, args[1:])
+			if err != nil {
+				return err
 			}
 			child := exec.CommandContext(cmd.Context(), program, argv...)
 			child.Stdin = os.Stdin
 			child.Stdout = cmd.OutOrStdout()
 			child.Stderr = cmd.ErrOrStderr()
-			if e = child.Run(); e != nil {
-				if exit, ok := e.(*exec.ExitError); ok {
+			if err = child.Run(); err != nil {
+				if exit, ok := err.(*exec.ExitError); ok {
 					code := exit.ExitCode()
 					if code < 0 {
 						code = 128 + int(exit.Sys().(syscall.WaitStatus).Signal())
 					}
-					return &ExitError{code, e}
+					return &ExitError{code, err}
 				}
-				return e
+				return err
 			}
 			return nil
 		}
@@ -339,7 +338,7 @@ func remoteFlags(cmd *cobra.Command, remote *Remote, connectTimeout *uint16) {
 }
 
 // resolve completes the connection settings from flags and defaults.
-func (r *Remote) resolve(cmd *cobra.Command, connectTimeout uint16) (e error) {
+func (r *Remote) resolve(cmd *cobra.Command, connectTimeout uint16) (err error) {
 	if cmd.Flags().Changed("connect-timeout") {
 		if connectTimeout == 0 {
 			return fmt.Errorf("--connect-timeout must be positive")
@@ -347,12 +346,12 @@ func (r *Remote) resolve(cmd *cobra.Command, connectTimeout uint16) (e error) {
 		r.Options = append(r.Options, fmt.Sprintf("ConnectTimeout=%d", connectTimeout))
 	}
 	for _, option := range r.Options {
-		if e = validateSSHOption(option); e != nil {
-			return e
+		if err = validateSSHOption(option); err != nil {
+			return err
 		}
 	}
-	r.Identity, e = resolveIdentity(r.Identity)
-	return e
+	r.Identity, err = resolveIdentity(r.Identity)
+	return err
 }
 
 func waitCommand(socket *string, jsonOutput *bool) *cobra.Command {
@@ -370,8 +369,8 @@ func waitCommand(socket *string, jsonOutput *bool) *cobra.Command {
 	cmd.Flags().Uint32Var(&timeout, "timeout", 300, "Seconds to wait")
 	cmd.RunE = func(cmd *cobra.Command, args []string) error {
 		if ssh {
-			if e := remote.resolve(cmd, connectTimeout); e != nil {
-				return e
+			if err := remote.resolve(cmd, connectTimeout); err != nil {
+				return err
 			}
 		}
 		return runWait(cmd.Context(), newWaiter(*socket, args[0], remote), cmd.OutOrStdout(), *jsonOutput, args[0], ssh, time.Duration(timeout)*time.Second)
@@ -403,23 +402,23 @@ func each(cmd *cobra.Command, socket string, jsonOutput bool, r protocol.Request
 	failed, shown := 0, false
 	for _, name := range names {
 		r.Name = name
-		response, e := RPC(cmd.Context(), socket, r)
-		if e != nil {
-			return e
+		response, err := RPC(cmd.Context(), socket, r)
+		if err != nil {
+			return err
 		}
 		block := r.Operation == protocol.RunStatus || r.Operation == protocol.VMStatus
 		if shown && block && response.OK && !jsonOutput {
-			if _, e = fmt.Fprintln(cmd.OutOrStdout()); e != nil {
-				return e
+			if _, err = fmt.Fprintln(cmd.OutOrStdout()); err != nil {
+				return err
 			}
 		}
-		e = output(cmd, jsonOutput, r.Operation, name, many, response)
+		err = output(cmd, jsonOutput, r.Operation, name, many, response)
 		var exit *ExitError
 		switch {
-		case errors.As(e, &exit):
+		case errors.As(err, &exit):
 			failed++
-		case e != nil:
-			return e
+		case err != nil:
+			return err
 		default:
 			shown = true
 		}
@@ -438,65 +437,65 @@ func each(cmd *cobra.Command, socket string, jsonOutput bool, r protocol.Request
 // failure is prefixed with its name. A failure's message goes to stderr,
 // except with --json, where the response is the output, and for host
 // doctor, whose failed checks are its report.
-func output(cmd *cobra.Command, jsonOutput bool, operation protocol.Operation, name string, many bool, r protocol.Response) error {
-	if !r.OK && !jsonOutput && operation != protocol.HostDoctor {
-		message := printable(r.Message)
+func output(cmd *cobra.Command, jsonOutput bool, operation protocol.Operation, name string, many bool, response protocol.Response) error {
+	if !response.OK && !jsonOutput && operation != protocol.HostDoctor {
+		message := printable(response.Message)
 		if many {
 			message = printable(name) + ": " + message
 		}
 		_, _ = fmt.Fprintln(cmd.ErrOrStderr(), "vmlab:", message)
-		return &ExitError{2, fmt.Errorf("%s", r.Message)}
+		return &ExitError{2, fmt.Errorf("%s", response.Message)}
 	}
-	if r.OK && !jsonOutput && name != "" && (len(r.Data) == 0 || string(r.Data) == "null") {
-		_, e := fmt.Fprintf(cmd.OutOrStdout(), "%s: %s\n", printable(r.Message), printable(name))
-		return e
+	if response.OK && !jsonOutput && name != "" && (len(response.Data) == 0 || string(response.Data) == "null") {
+		_, err := fmt.Fprintf(cmd.OutOrStdout(), "%s: %s\n", printable(response.Message), printable(name))
+		return err
 	}
-	if e := render(cmd.OutOrStdout(), jsonOutput, operation, r); e != nil {
-		return e
+	if err := render(cmd.OutOrStdout(), jsonOutput, operation, response); err != nil {
+		return err
 	}
-	if !r.OK {
-		return &ExitError{2, fmt.Errorf("%s", r.Message)}
+	if !response.OK {
+		return &ExitError{2, fmt.Errorf("%s", response.Message)}
 	}
 	return nil
 }
 
-func render(w io.Writer, jsonOutput bool, operation protocol.Operation, r protocol.Response) error {
+func render(w io.Writer, jsonOutput bool, operation protocol.Operation, response protocol.Response) error {
 	if jsonOutput {
 		e := json.NewEncoder(w)
 		e.SetIndent("", "  ")
-		return e.Encode(r)
+		return e.Encode(response)
 	}
 	if operation == protocol.HostDoctor {
-		return renderDoctor(w, r)
+		return renderDoctor(w, response)
 	}
-	if !r.OK || len(r.Data) == 0 || string(r.Data) == "null" {
-		_, e := fmt.Fprintln(w, printable(r.Message))
-		return e
+	if !response.OK || len(response.Data) == 0 || string(response.Data) == "null" {
+		_, err := fmt.Fprintln(w, printable(response.Message))
+		return err
 	}
 	switch operation {
 	case protocol.KernelList, protocol.VMGenerations:
-		return renderKernels(w, r.Data, operation == protocol.VMGenerations)
+		return renderKernels(w, response.Data, operation == protocol.VMGenerations)
 	case protocol.KernelRegister, protocol.VMBuild, protocol.VMGenerationPin:
-		return renderKernel(w, r.Message, r.Data)
+		return renderKernel(w, response.Message, response.Data)
 	case protocol.RunAnalyze, protocol.RunCollect, protocol.RunExport:
-		return renderPath(w, r)
+		return renderPath(w, response)
 	case protocol.RunStart, protocol.VMCreate, protocol.VMReset, protocol.VMSet, protocol.VMSetKernel, protocol.VMStart, protocol.VMStop, protocol.VMTPMReset:
-		return renderVMChange(w, operation, r)
+		return renderVMChange(w, operation, response)
 	case protocol.RunStatus, protocol.VMStatus:
-		return renderStatus(w, r.Data)
+		return renderStatus(w, response.Data)
 	case protocol.TemplateImport:
-		return renderTemplate(w, r)
+		return renderTemplate(w, response)
 	case protocol.TemplateList:
-		return renderTemplates(w, r.Data)
+		return renderTemplates(w, response.Data)
 	case protocol.VMList:
-		return renderVMs(w, r.Data)
+		return renderVMs(w, response.Data)
 	case protocol.VMLogs:
-		return renderLogs(w, r.Data)
+		return renderLogs(w, response.Data)
 	case protocol.VMStats:
-		return renderStats(w, r.Data)
+		return renderStats(w, response.Data)
 	}
-	_, e := fmt.Fprintln(w, printable(r.Message))
-	return e
+	_, err := fmt.Fprintln(w, printable(response.Message))
+	return err
 }
 
 // architectures lists how a host runs each guest architecture.
@@ -509,11 +508,11 @@ func architectures(m map[string]string) string {
 }
 
 // kernelLabel is what a VM boots: a named kernel, or a build's generation.
-func kernelLabel(v model.VM) string {
-	if v.Build != nil {
-		return fmt.Sprintf("%s#%d (build)", v.Name, v.Generation)
+func kernelLabel(vm model.VM) string {
+	if vm.Build != nil {
+		return fmt.Sprintf("%s#%d (build)", vm.Name, vm.Generation)
 	}
-	return v.Kernel
+	return vm.Kernel
 }
 
 // kernelUse mirrors the controller's report of a kernel and its users.
@@ -530,24 +529,24 @@ type kernelUse struct {
 
 // renderKernel summarizes one kernel; its file list is for --json.
 func renderKernel(w io.Writer, message string, data json.RawMessage) error {
-	var k model.Kernel
-	if e := json.Unmarshal(data, &k); e != nil {
-		return e
+	var kern model.Kernel
+	if err := json.Unmarshal(data, &kern); err != nil {
+		return err
 	}
 	var total uint64
-	for _, f := range k.Files {
+	for _, f := range kern.Files {
 		total += f.Bytes
 	}
-	line := fmt.Sprintf("%s\n%s: %d files, %s, %s new", message, k.Name, len(k.Files), mib(total), mib(k.NewBytes))
-	if n := len(k.Changed); n > 0 {
-		shown := k.Changed[:min(n, 8)]
+	line := fmt.Sprintf("%s\n%s: %d files, %s, %s new", message, kern.Name, len(kern.Files), mib(total), mib(kern.NewBytes))
+	if n := len(kern.Changed); n > 0 {
+		shown := kern.Changed[:min(n, 8)]
 		line += "; changed: " + strings.Join(shown, ", ")
 		if n > len(shown) {
 			line += fmt.Sprintf(" and %d more", n-len(shown))
 		}
 	}
-	_, e := fmt.Fprintln(w, line)
-	return e
+	_, err := fmt.Fprintln(w, line)
+	return err
 }
 
 func mib(n uint64) string { return fmt.Sprintf("%.0fM", float64(n)/(1<<20)) }
@@ -555,41 +554,41 @@ func mib(n uint64) string { return fmt.Sprintf("%.0fM", float64(n)/(1<<20)) }
 // renderKernels prints named kernels, or a VM's generations.
 func renderKernels(w io.Writer, data json.RawMessage, generations bool) error {
 	var list []kernelUse
-	if e := json.Unmarshal(data, &list); e != nil {
-		return e
+	if err := json.Unmarshal(data, &list); err != nil {
+		return err
 	}
 	if len(list) == 0 {
-		_, e := fmt.Fprintln(w, "no kernels")
-		return e
+		_, err := fmt.Fprintln(w, "no kernels")
+		return err
 	}
 	tw := tabwriter.NewWriter(w, 0, 0, 2, ' ', 0)
 	header := "NAME\tGUEST\tARCH\tRELEASE\tFILES\tSIZE\tONLY HERE\tVMS\tRUNS"
 	if generations {
 		header = "GENERATION\tCREATED\tFILES\tCHANGED\tNEW\tSTATE\tRUNS\tPINNED AS"
 	}
-	if _, e := fmt.Fprintln(tw, header); e != nil {
-		return e
+	if _, err := fmt.Fprintln(tw, header); err != nil {
+		return err
 	}
-	for _, k := range list {
-		var e error
+	for _, use := range list {
+		var err error
 		if generations {
 			state := []string{}
-			if k.Current {
+			if use.Current {
 				state = append(state, "current")
 			}
-			if k.Booted {
+			if use.Booted {
 				state = append(state, "booted")
 			}
-			_, e = fmt.Fprintf(tw, "%d\t%s\t%d\t%d\t%s\t%s\t%d\t%s\n", k.Generation, time.Unix(int64(k.CreatedAt), 0).Format(time.DateTime), len(k.Files), len(k.Changed), mib(k.NewBytes), strings.Join(state, ","), k.Runs, strings.Join(k.PinnedAs, ","))
+			_, err = fmt.Fprintf(tw, "%d\t%s\t%d\t%d\t%s\t%s\t%d\t%s\n", use.Generation, time.Unix(int64(use.CreatedAt), 0).Format(time.DateTime), len(use.Files), len(use.Changed), mib(use.NewBytes), strings.Join(state, ","), use.Runs, strings.Join(use.PinnedAs, ","))
 		} else {
-			release := k.Release
+			release := use.Release
 			if release == "" {
 				release = "-"
 			}
-			_, e = fmt.Fprintf(tw, "%s\t%s\t%s\t%s\t%d\t%s\t%s\t%s\t%d\n", k.Name, k.GuestOS(), k.Arch(), release, len(k.Files), mib(k.Bytes), mib(k.UniqueBytes), strings.Join(k.VMs, ","), k.Runs)
+			_, err = fmt.Fprintf(tw, "%s\t%s\t%s\t%s\t%d\t%s\t%s\t%s\t%d\n", use.Name, use.GuestOS(), use.Arch(), release, len(use.Files), mib(use.Bytes), mib(use.UniqueBytes), strings.Join(use.VMs, ","), use.Runs)
 		}
-		if e != nil {
-			return e
+		if err != nil {
+			return err
 		}
 	}
 	return tw.Flush()
@@ -598,18 +597,18 @@ func renderKernels(w io.Writer, data json.RawMessage, generations bool) error {
 // exitLabel describes why a VM stopped: its exit reason, and the raw status
 // only when the reason doesn't explain it. Records written before reasons
 // were kept fall back to bhyve's documented statuses.
-func exitLabel(v model.VM) string {
-	reason := v.ExitReason
-	if reason == "" && v.ExitStatus != nil && v.Hypervisor() == config.Bhyve {
-		reason = model.BhyveExitReason(*v.ExitStatus)
+func exitLabel(vm model.VM) string {
+	reason := vm.ExitReason
+	if reason == "" && vm.ExitStatus != nil && vm.Hypervisor() == config.Bhyve {
+		reason = model.BhyveExitReason(*vm.ExitStatus)
 	}
 	switch {
-	case v.ExitStatus == nil:
+	case vm.ExitStatus == nil:
 		return reason
 	case reason == "":
-		return fmt.Sprintf("exit %d", *v.ExitStatus)
+		return fmt.Sprintf("exit %d", *vm.ExitStatus)
 	case reason == model.ExitError:
-		return fmt.Sprintf("%s, exit %d", reason, *v.ExitStatus)
+		return fmt.Sprintf("%s, exit %d", reason, *vm.ExitStatus)
 	}
 	return reason
 }
@@ -617,50 +616,50 @@ func exitLabel(v model.VM) string {
 // renderVMs prints one line per VM; --json gives the complete records.
 func renderVMs(w io.Writer, data json.RawMessage) error {
 	var vms []model.VM
-	if e := json.Unmarshal(data, &vms); e != nil {
-		return e
+	if err := json.Unmarshal(data, &vms); err != nil {
+		return err
 	}
 	if len(vms) == 0 {
-		_, e := fmt.Fprintln(w, "no VMs")
-		return e
+		_, err := fmt.Fprintln(w, "no VMs")
+		return err
 	}
 	tw := tabwriter.NewWriter(w, 0, 0, 2, ' ', 0)
-	if _, e := fmt.Fprintln(tw, "NAME\tPHASE\tPID\tADDRESS\tGUEST\tARCH\tHYPERVISOR\tTEMPLATE\tKERNEL"); e != nil {
-		return e
+	if _, err := fmt.Fprintln(tw, "NAME\tPHASE\tPID\tADDRESS\tGUEST\tARCH\tHYPERVISOR\tTEMPLATE\tKERNEL"); err != nil {
+		return err
 	}
 	problems := []string{}
-	for _, v := range vms {
-		if v.Problem != "" {
-			problems = append(problems, v.Name+": "+printable(v.Problem))
-			if _, e := fmt.Fprintf(tw, "%s\tunloadable\t-\t-\t-\t-\t-\t-\t-\n", v.Name); e != nil {
-				return e
+	for _, vm := range vms {
+		if vm.Problem != "" {
+			problems = append(problems, vm.Name+": "+printable(vm.Problem))
+			if _, err := fmt.Fprintf(tw, "%s\tunloadable\t-\t-\t-\t-\t-\t-\t-\n", vm.Name); err != nil {
+				return err
 			}
 			continue
 		}
-		phase := string(v.Phase)
-		if v.GuestState != "" {
-			phase += " (" + v.GuestState + ")"
-		} else if label := exitLabel(v); (v.Phase == model.Stopped || v.Phase == model.Collected) && label != "" {
+		phase := string(vm.Phase)
+		if vm.GuestState != "" {
+			phase += " (" + vm.GuestState + ")"
+		} else if label := exitLabel(vm); (vm.Phase == model.Stopped || vm.Phase == model.Collected) && label != "" {
 			phase += " (" + label + ")"
 		}
-		hypervisor := v.Hypervisor()
-		if v.Emulated {
+		hypervisor := vm.Hypervisor()
+		if vm.Emulated {
 			hypervisor += " (emulated)"
 		}
 		pid := "-"
-		if v.PID != nil {
-			pid = strconv.FormatUint(uint64(*v.PID), 10)
+		if vm.PID != nil {
+			pid = strconv.FormatUint(uint64(*vm.PID), 10)
 		}
-		if _, e := fmt.Fprintf(tw, "%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\n", v.Name, phase, pid, v.Address, v.GuestOS(), v.Arch(), hypervisor, v.Template, kernelLabel(v)); e != nil {
-			return e
+		if _, err := fmt.Fprintf(tw, "%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\n", vm.Name, phase, pid, vm.Address, vm.GuestOS(), vm.Arch(), hypervisor, vm.Template, kernelLabel(vm)); err != nil {
+			return err
 		}
 	}
-	if e := tw.Flush(); e != nil {
-		return e
+	if err := tw.Flush(); err != nil {
+		return err
 	}
 	for _, p := range problems {
-		if _, e := fmt.Fprintln(w, p); e != nil {
-			return e
+		if _, err := fmt.Fprintln(w, p); err != nil {
+			return err
 		}
 	}
 	return nil

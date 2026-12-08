@@ -16,31 +16,31 @@ import (
 func TestUserKeysReachGuests(t *testing.T) {
 	dir, _, c := testController(t)
 	seed(t, c, dir)
-	v, e := c.create(protocol.Request{
+	vm, err := c.create(protocol.Request{
 		Name:      "mine",
 		Template:  "base",
 		Kernel:    "debug",
 		PublicKey: "  " + userPublicKey + "\n",
 	})
-	if e != nil || v.PublicKey != userPublicKey {
-		t.Fatal(v.PublicKey, e)
+	if err != nil || vm.PublicKey != userPublicKey {
+		t.Fatal(vm.PublicKey, err)
 	}
-	kern, e := c.namedKernel("debug")
-	if e != nil {
-		t.Fatal(e)
+	kern, err := c.namedKernel("debug")
+	if err != nil {
+		t.Fatal(err)
 	}
 	root := filepath.Join(dir, "guest")
-	if e = makeGuestRoot(root); e != nil {
-		t.Fatal(e)
+	if err = makeGuestRoot(root); err != nil {
+		t.Fatal(err)
 	}
 	authorized := func() string {
 		t.Helper()
-		if e := c.configureGuest(v, kern, root); e != nil {
-			t.Fatal(e)
+		if err := c.configureGuest(vm, kern, root); err != nil {
+			t.Fatal(err)
 		}
-		b, e := os.ReadFile(filepath.Join(root, "root/.ssh/authorized_keys"))
-		if e != nil {
-			t.Fatal(e)
+		b, err := os.ReadFile(filepath.Join(root, "root/.ssh/authorized_keys"))
+		if err != nil {
+			t.Fatal(err)
 		}
 		return string(b)
 	}
@@ -53,13 +53,13 @@ func TestUserKeysReachGuests(t *testing.T) {
 		t.Fatal(got)
 	}
 	// Seeded guests get the same lines.
-	if keys, e := c.authorizedKeys(v); e != nil || strings.Join(keys, "\n") != userPublicKey+"\n"+testPublicKey {
-		t.Fatal(keys, e)
+	if keys, err := c.authorizedKeys(vm); err != nil || strings.Join(keys, "\n") != userPublicKey+"\n"+testPublicKey {
+		t.Fatal(keys, err)
 	}
 	// A damaged record or host file stops the start instead of locking SSH out.
 	writeTest(t, c.Config.SSHAuthorizedKeys, "not a key\n")
-	if e := c.configureGuest(v, kern, root); e == nil || !strings.Contains(e.Error(), "line 1") {
-		t.Fatal(e)
+	if err := c.configureGuest(vm, kern, root); err == nil || !strings.Contains(err.Error(), "line 1") {
+		t.Fatal(err)
 	}
 }
 
@@ -69,29 +69,29 @@ func TestCreateRequiresAnSSHKey(t *testing.T) {
 	c.Config.SSHAuthorizedKeys = ""
 	create := func(r protocol.Request) error {
 		r.Template, r.Kernel = "base", "debug"
-		_, e := c.create(r)
-		return e
+		_, err := c.create(r)
+		return err
 	}
-	if e := create(protocol.Request{Name: "keyless"}); e == nil || !strings.Contains(e.Error(), "no SSH key would reach the guest") {
-		t.Fatal(e)
+	if err := create(protocol.Request{Name: "keyless"}); err == nil || !strings.Contains(err.Error(), "no SSH key would reach the guest") {
+		t.Fatal(err)
 	}
-	if e := create(protocol.Request{Name: "options", PublicKey: `command="/bin/sh" ` + userPublicKey}); e == nil || !strings.Contains(e.Error(), "no options") {
-		t.Fatal(e)
+	if err := create(protocol.Request{Name: "options", PublicKey: `command="/bin/sh" ` + userPublicKey}); err == nil || !strings.Contains(err.Error(), "no options") {
+		t.Fatal(err)
 	}
-	if e := create(protocol.Request{Name: "two", PublicKey: userPublicKey + "\n" + testPublicKey}); e == nil || !strings.Contains(e.Error(), "one line") {
-		t.Fatal(e)
+	if err := create(protocol.Request{Name: "two", PublicKey: userPublicKey + "\n" + testPublicKey}); err == nil || !strings.Contains(err.Error(), "one line") {
+		t.Fatal(err)
 	}
-	if e := create(protocol.Request{Name: "console-only", NoSSHKey: true}); e != nil {
-		t.Fatal(e)
+	if err := create(protocol.Request{Name: "console-only", NoSSHKey: true}); err != nil {
+		t.Fatal(err)
 	}
-	if e := create(protocol.Request{Name: "user", PublicKey: userPublicKey}); e != nil {
-		t.Fatal(e)
+	if err := create(protocol.Request{Name: "user", PublicKey: userPublicKey}); err != nil {
+		t.Fatal(err)
 	}
 	// A bad host file fails creation even when the user sent a key.
 	c.Config.SSHAuthorizedKeys = filepath.Join(dir, "bad_keys")
 	writeTest(t, c.Config.SSHAuthorizedKeys, `from="10.0.0.1" `+testPublicKey+"\n")
-	if e := create(protocol.Request{Name: "bad-host", PublicKey: userPublicKey}); e == nil || !strings.Contains(e.Error(), "bad_keys") {
-		t.Fatal(e)
+	if err := create(protocol.Request{Name: "bad-host", PublicKey: userPublicKey}); err == nil || !strings.Contains(err.Error(), "bad_keys") {
+		t.Fatal(err)
 	}
 }
 
@@ -137,9 +137,9 @@ func TestRunStartKeepsTheCreatorsKey(t *testing.T) {
 	if r := run(protocol.Request{Name: "mine", PublicKey: userPublicKey}); !r.OK {
 		t.Fatal(r)
 	}
-	v, e := c.load("mine")
-	if e != nil || v.PublicKey != userPublicKey || !v.Disposable {
-		t.Fatal(v.PublicKey, v.Disposable, e)
+	vm, err := c.load("mine")
+	if err != nil || vm.PublicKey != userPublicKey || !vm.Disposable {
+		t.Fatal(vm.PublicKey, vm.Disposable, err)
 	}
 }
 
@@ -148,28 +148,28 @@ func TestRunStartKeepsTheCreatorsKey(t *testing.T) {
 func TestRemovedKeysAreRevoked(t *testing.T) {
 	dir, _, c := testController(t)
 	seed(t, c, dir)
-	kern, e := c.namedKernel("debug")
-	if e != nil {
-		t.Fatal(e)
+	kern, err := c.namedKernel("debug")
+	if err != nil {
+		t.Fatal(err)
 	}
 	hostKeys := c.Config.SSHAuthorizedKeys
-	managed, e := c.create(protocol.Request{
+	managed, err := c.create(protocol.Request{
 		Name:     "managed",
 		Template: "base",
 		Kernel:   "debug",
 	})
-	if e != nil {
-		t.Fatal(e)
+	if err != nil {
+		t.Fatal(err)
 	}
 	c.Config.SSHAuthorizedKeys = ""
-	unmanaged, e := c.create(protocol.Request{
+	unmanaged, err := c.create(protocol.Request{
 		Name:     "unmanaged",
 		Template: "base",
 		Kernel:   "debug",
 		NoSSHKey: true,
 	})
-	if e != nil || !unmanaged.NoSSHKey {
-		t.Fatal(unmanaged.NoSSHKey, e)
+	if err != nil || !unmanaged.NoSSHKey {
+		t.Fatal(unmanaged.NoSSHKey, err)
 	}
 	c.Config.SSHAuthorizedKeys = hostKeys
 	for _, tc := range []struct {
@@ -185,20 +185,20 @@ func TestRemovedKeysAreRevoked(t *testing.T) {
 		{unmanaged, "", "template key\n"},
 	} {
 		root := filepath.Join(t.TempDir(), "guest")
-		if e := makeGuestRoot(root); e != nil {
-			t.Fatal(e)
+		if err := makeGuestRoot(root); err != nil {
+			t.Fatal(err)
 		}
 		writeTest(t, filepath.Join(root, "root/.ssh/authorized_keys"), "template key\n")
 		writeTest(t, hostKeys, tc.hostKey)
-		if e := c.configureGuest(tc.v, kern, root); e != nil {
-			t.Fatal(e)
+		if err := c.configureGuest(tc.v, kern, root); err != nil {
+			t.Fatal(err)
 		}
-		if b, e := os.ReadFile(filepath.Join(root, "root/.ssh/authorized_keys")); e != nil || string(b) != tc.want {
-			t.Fatalf("%s with host keys %q: %q %v", tc.v.Name, tc.hostKey, b, e)
+		if b, err := os.ReadFile(filepath.Join(root, "root/.ssh/authorized_keys")); err != nil || string(b) != tc.want {
+			t.Fatalf("%s with host keys %q: %q %v", tc.v.Name, tc.hostKey, b, err)
 		}
-		files, e := c.seedFiles(tc.v, kern, mustKeys(t, c, tc.v))
-		if e != nil {
-			t.Fatal(e)
+		files, err := c.seedFiles(tc.v, kern, mustKeys(t, c, tc.v))
+		if err != nil {
+			t.Fatal(err)
 		}
 		seeded := slices.IndexFunc(files, func(f fat.File) bool { return f.Path == "vmlab/authorized_keys" })
 		if tc.want == "template key\n" {
@@ -211,11 +211,11 @@ func TestRemovedKeysAreRevoked(t *testing.T) {
 	}
 }
 
-func mustKeys(t *testing.T, c *Controller, v model.VM) []string {
+func mustKeys(t *testing.T, c *Controller, vm model.VM) []string {
 	t.Helper()
-	keys, e := c.authorizedKeys(v)
-	if e != nil {
-		t.Fatal(e)
+	keys, err := c.authorizedKeys(vm)
+	if err != nil {
+		t.Fatal(err)
 	}
 	return keys
 }

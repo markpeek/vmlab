@@ -11,20 +11,20 @@ import (
 // connect(2), and SO_PEERGROUPS (Linux 4.13 and later) for its
 // supplementary groups.
 func credentials(fd int) (Identity, error) {
-	u, e := unix.GetsockoptUcred(fd, unix.SOL_SOCKET, unix.SO_PEERCRED)
-	if e != nil {
-		return Identity{}, e
+	cred, err := unix.GetsockoptUcred(fd, unix.SOL_SOCKET, unix.SO_PEERCRED)
+	if err != nil {
+		return Identity{}, err
 	}
-	id := Identity{UID: u.Uid, GIDs: []uint32{u.Gid}}
-	groups, e := peerGroups(fd)
+	id := Identity{UID: cred.Uid, GIDs: []uint32{cred.Gid}}
+	groups, err := peerGroups(fd)
 	switch {
-	case errors.Is(e, unix.ENOPROTOOPT):
+	case errors.Is(err, unix.ENOPROTOOPT):
 		id.Partial = true
-	case e != nil:
-		return Identity{}, e
+	case err != nil:
+		return Identity{}, err
 	default:
 		for _, g := range groups {
-			if g != u.Gid {
+			if g != cred.Gid {
 				id.GIDs = append(id.GIDs, g)
 			}
 		}

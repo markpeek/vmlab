@@ -27,15 +27,15 @@ func fakeWaiter(release string, vms []model.VM, ssh []sshResult) (*waiter, *time
 		*i++
 		return k
 	}
-	var a, b int
+	var statusCalls, sshCalls int
 	return &waiter{
 		status: func(context.Context) (model.VM, protocol.Response, error) {
-			vm := vms[next(&a, len(vms))]
+			vm := vms[next(&statusCalls, len(vms))]
 			return vm, protocol.Success("VM status", vm), nil
 		},
 		release: func(context.Context, model.VM) (string, error) { return release, nil },
 		ssh: func(context.Context, model.VM) (string, string, error) {
-			r := ssh[next(&b, len(ssh))]
+			r := ssh[next(&sshCalls, len(ssh))]
 			if r.text != "" {
 				return "", r.text, errors.New("exit status 255")
 			}
@@ -89,9 +89,9 @@ func TestWait(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			w, elapsed := fakeWaiter(tc.release, tc.vms, tc.results)
-			_, e := w.wait(context.Background(), tc.ssh, 90*time.Second)
-			if tc.want == "" && e != nil || tc.want != "" && (e == nil || !strings.Contains(e.Error(), tc.want)) {
-				t.Fatal(e)
+			_, err := w.wait(context.Background(), tc.ssh, 90*time.Second)
+			if tc.want == "" && err != nil || tc.want != "" && (err == nil || !strings.Contains(err.Error(), tc.want)) {
+				t.Fatal(err)
 			}
 			if elapsed.Seconds() != tc.seconds {
 				t.Fatal(elapsed)
@@ -104,23 +104,23 @@ func TestWaitOutput(t *testing.T) {
 	stopped := model.VM{Name: "case", Phase: model.Stopped}
 	w, _ := fakeWaiter("", []model.VM{stopped}, nil)
 	var out bytes.Buffer
-	e := runWait(context.Background(), *w, &out, true, "case", false, time.Second)
+	err := runWait(context.Background(), *w, &out, true, "case", false, time.Second)
 	var exit *ExitError
-	var r protocol.Response
-	if !errors.As(e, &exit) || exit.Code != 2 || json.Unmarshal(out.Bytes(), &r) != nil || r.OK || !strings.Contains(r.Message, "is stopped") {
-		t.Fatal(e, out.String())
+	var response protocol.Response
+	if !errors.As(err, &exit) || exit.Code != 2 || json.Unmarshal(out.Bytes(), &response) != nil || response.OK || !strings.Contains(response.Message, "is stopped") {
+		t.Fatal(err, out.String())
 	}
 	out.Reset()
-	if e = runWait(context.Background(), *w, &out, false, "case", false, time.Second); e == nil || errors.As(e, &exit) && exit == nil || out.Len() != 0 {
-		t.Fatal(e, out.String())
+	if err = runWait(context.Background(), *w, &out, false, "case", false, time.Second); err == nil || errors.As(err, &exit) && exit == nil || out.Len() != 0 {
+		t.Fatal(err, out.String())
 	}
 	w, _ = fakeWaiter("", []model.VM{{Name: "case", Phase: model.Running}}, nil)
-	if e = runWait(context.Background(), *w, &out, false, "case", false, time.Second); e != nil || out.String() != "VM case is ready\n" {
-		t.Fatal(e, out.String())
+	if err = runWait(context.Background(), *w, &out, false, "case", false, time.Second); err != nil || out.String() != "VM case is ready\n" {
+		t.Fatal(err, out.String())
 	}
 	out.Reset()
-	if e = runWait(context.Background(), *w, &out, true, "case", false, time.Second); e != nil || !strings.Contains(out.String(), `"phase": "running"`) {
-		t.Fatal(e, out.String())
+	if err = runWait(context.Background(), *w, &out, true, "case", false, time.Second); err != nil || !strings.Contains(out.String(), `"phase": "running"`) {
+		t.Fatal(err, out.String())
 	}
 }
 
@@ -131,19 +131,19 @@ func TestIdentityDefaults(t *testing.T) {
 	t.Setenv(IdentityVariable, "")
 	write := func(p, body string) string {
 		t.Helper()
-		if e := os.MkdirAll(filepath.Dir(p), 0700); e != nil {
-			t.Fatal(e)
+		if err := os.MkdirAll(filepath.Dir(p), 0700); err != nil {
+			t.Fatal(err)
 		}
-		if e := os.WriteFile(p, []byte(body), 0600); e != nil {
-			t.Fatal(e)
+		if err := os.WriteFile(p, []byte(body), 0600); err != nil {
+			t.Fatal(err)
 		}
 		return p
 	}
 	check := func(flag, want, message string) {
 		t.Helper()
-		got, e := resolveIdentity(flag)
-		if got != want || message == "" && e != nil || message != "" && (e == nil || !strings.Contains(e.Error(), message)) {
-			t.Fatal(got, e)
+		got, err := resolveIdentity(flag)
+		if got != want || message == "" && err != nil || message != "" && (err == nil || !strings.Contains(err.Error(), message)) {
+			t.Fatal(got, err)
 		}
 	}
 	check("", "", "")
@@ -173,20 +173,20 @@ func TestPublicKeyDefaults(t *testing.T) {
 	t.Setenv(PublicKeyVariable, "")
 	write := func(p, body string) string {
 		t.Helper()
-		if e := os.MkdirAll(filepath.Dir(p), 0700); e != nil {
-			t.Fatal(e)
+		if err := os.MkdirAll(filepath.Dir(p), 0700); err != nil {
+			t.Fatal(err)
 		}
-		if e := os.WriteFile(p, []byte(body), 0600); e != nil {
-			t.Fatal(e)
+		if err := os.WriteFile(p, []byte(body), 0600); err != nil {
+			t.Fatal(err)
 		}
 		return p
 	}
 	other := strings.Replace(testPublicKey, "lab@test", "other", 1)
 	check := func(flag, wantPath, message string) {
 		t.Helper()
-		key, path, e := resolvePublicKey(flag)
-		if path != wantPath || message == "" && e != nil || message != "" && (e == nil || !strings.Contains(e.Error(), message)) {
-			t.Fatal(key, path, e)
+		key, path, err := resolvePublicKey(flag)
+		if path != wantPath || message == "" && err != nil || message != "" && (err == nil || !strings.Contains(err.Error(), message)) {
+			t.Fatal(key, path, err)
 		}
 		if wantPath != "" && !strings.HasPrefix(key, "ssh-ed25519 ") {
 			t.Fatal(key)
@@ -223,12 +223,12 @@ func TestPublicKeyDefaults(t *testing.T) {
 
 func TestSSHOptions(t *testing.T) {
 	vm := model.VM{Address: "192.0.2.10", Phase: model.Running}
-	_, args, e := RemoteArgs("ssh", vm, Remote{Options: []string{"ConnectTimeout=3", "LogLevel=DEBUG1"}}, nil)
-	if e != nil || slices.Index(args, "ConnectTimeout=3") > slices.Index(args, "ConnectTimeout=10") || slices.Index(args, "LogLevel=DEBUG1") > slices.Index(args, "LogLevel=ERROR") {
-		t.Fatal(args, e)
+	_, args, err := RemoteArgs("ssh", vm, Remote{Options: []string{"ConnectTimeout=3", "LogLevel=DEBUG1"}}, nil)
+	if err != nil || slices.Index(args, "ConnectTimeout=3") > slices.Index(args, "ConnectTimeout=10") || slices.Index(args, "LogLevel=DEBUG1") > slices.Index(args, "LogLevel=ERROR") {
+		t.Fatal(args, err)
 	}
 	for _, bad := range []string{"ProxyCommand=x", "StrictHostKeyChecking=yes", "ConnectTimeout", "ConnectTimeout=", "ConnectTimeout=1 -oProxyCommand=x", "LocalCommand=ls", "connecttimeout=3"} {
-		if _, _, e := RemoteArgs("ssh", vm, Remote{Options: []string{bad}}, nil); e == nil {
+		if _, _, err := RemoteArgs("ssh", vm, Remote{Options: []string{bad}}, nil); err == nil {
 			t.Error("accepted", bad)
 		}
 	}
@@ -243,7 +243,7 @@ func TestWaitHintsAtAMissingHook(t *testing.T) {
 		Phase:         model.Running,
 	}
 	refused := []sshResult{{text: "ssh: connect to host 192.0.2.10 port 22: Connection refused"}}
-	for _, c := range []struct {
+	for _, tc := range []struct {
 		name   string
 		vm     model.VM
 		serial []string
@@ -257,11 +257,11 @@ func TestWaitHintsAtAMissingHook(t *testing.T) {
 			Phase:   model.Running,
 		}, nil, false},
 	} {
-		w, _ := fakeWaiter("", []model.VM{c.vm}, refused)
-		w.serial = func(context.Context) ([]string, error) { return c.serial, nil }
-		_, e := w.wait(context.Background(), true, 10*time.Second)
-		if e == nil || strings.Contains(e.Error(), "vmlab rc.d hook") != c.hint {
-			t.Errorf("%s: %v", c.name, e)
+		w, _ := fakeWaiter("", []model.VM{tc.vm}, refused)
+		w.serial = func(context.Context) ([]string, error) { return tc.serial, nil }
+		_, err := w.wait(context.Background(), true, 10*time.Second)
+		if err == nil || strings.Contains(err.Error(), "vmlab rc.d hook") != tc.hint {
+			t.Errorf("%s: %v", tc.name, err)
 		}
 	}
 }

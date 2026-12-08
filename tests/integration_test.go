@@ -33,9 +33,9 @@ func TestDaemonCLIAndSupervisor(t *testing.T) {
 }
 
 func testDaemonCLIAndSupervisor(t *testing.T, hypervisor, backend string) {
-	dir, e := os.MkdirTemp("/tmp", "vmlab-integration-")
-	if e != nil {
-		t.Fatal(e)
+	dir, err := os.MkdirTemp("/tmp", "vmlab-integration-")
+	if err != nil {
+		t.Fatal(err)
 	}
 	defer func() { _ = os.RemoveAll(dir) }()
 	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
@@ -43,8 +43,8 @@ func testDaemonCLIAndSupervisor(t *testing.T, hypervisor, backend string) {
 	bin := filepath.Join(dir, "bin")
 	build := exec.CommandContext(ctx, "go", "build", "-o", bin+"/", "./cmd/...")
 	build.Dir = ".."
-	if b, e := build.CombinedOutput(); e != nil {
-		t.Fatalf("build: %s %v", b, e)
+	if b, err := build.CombinedOutput(); err != nil {
+		t.Fatalf("build: %s %v", b, err)
 	}
 	cfg := config.Default()
 	cfg.Hypervisor = hypervisor
@@ -56,25 +56,25 @@ func testDaemonCLIAndSupervisor(t *testing.T, hypervisor, backend string) {
 	cfg.Firmware = filepath.Join(dir, "firmware")
 	cfg.AllowedImportRoots = []string{dir}
 	cfg.DryRun = true
-	gids, e := os.Getgroups()
-	if e != nil {
-		t.Fatal(e)
+	gids, err := os.Getgroups()
+	if err != nil {
+		t.Fatal(err)
 	}
 	gids = append([]int{os.Getgid()}, gids...)
 	for _, gid := range gids {
-		g, e := user.LookupGroupId(strconv.Itoa(gid))
-		if e == nil {
+		g, err := user.LookupGroupId(strconv.Itoa(gid))
+		if err == nil {
 			cfg.SocketGroup = g.Name
 			break
 		}
 	}
 	write := func(p string, b []byte) {
 		t.Helper()
-		if e := os.MkdirAll(filepath.Dir(p), 0700); e != nil {
-			t.Fatal(e)
+		if err := os.MkdirAll(filepath.Dir(p), 0700); err != nil {
+			t.Fatal(err)
 		}
-		if e := os.WriteFile(p, b, 0600); e != nil {
-			t.Fatal(e)
+		if err := os.WriteFile(p, b, 0600); err != nil {
+			t.Fatal(err)
 		}
 	}
 	write(cfg.Firmware, []byte("firmware"))
@@ -83,19 +83,19 @@ func testDaemonCLIAndSupervisor(t *testing.T, hypervisor, backend string) {
 		write(cfg.FirmwareVars, []byte("vars"))
 	}
 	cfg.Normalize()
-	b, e := toml.Marshal(cfg)
-	if e != nil {
-		t.Fatal(e)
+	data, err := toml.Marshal(cfg)
+	if err != nil {
+		t.Fatal(err)
 	}
 	configPath := filepath.Join(dir, "config.toml")
-	write(configPath, b)
+	write(configPath, data)
 	check := exec.CommandContext(ctx, filepath.Join(bin, "vmlabd"), "--config", configPath, "--check")
-	if b, e = check.CombinedOutput(); e != nil || !bytes.Contains(b, []byte("configuration is valid")) {
-		t.Fatalf("check: %s %v", b, e)
+	if data, err = check.CombinedOutput(); err != nil || !bytes.Contains(data, []byte("configuration is valid")) {
+		t.Fatalf("check: %s %v", data, err)
 	}
-	log, e := os.Create(filepath.Join(dir, "daemon.log"))
-	if e != nil {
-		t.Fatal(e)
+	log, err := os.Create(filepath.Join(dir, "daemon.log"))
+	if err != nil {
+		t.Fatal(err)
 	}
 	defer func() { _ = log.Close() }()
 	start := func() *exec.Cmd {
@@ -103,12 +103,12 @@ func testDaemonCLIAndSupervisor(t *testing.T, hypervisor, backend string) {
 		cmd := exec.CommandContext(ctx, filepath.Join(bin, "vmlabd"), "--config", configPath)
 		cmd.Stdout = log
 		cmd.Stderr = log
-		if e := cmd.Start(); e != nil {
-			t.Fatal(e)
+		if err := cmd.Start(); err != nil {
+			t.Fatal(err)
 		}
 		deadline := time.Now().Add(3 * time.Second)
 		for time.Now().Before(deadline) {
-			if _, e := os.Stat(cfg.SocketPath); e == nil {
+			if _, err := os.Stat(cfg.SocketPath); err == nil {
 				return cmd
 			}
 			time.Sleep(10 * time.Millisecond)
@@ -130,13 +130,13 @@ func testDaemonCLIAndSupervisor(t *testing.T, hypervisor, backend string) {
 		cmd := exec.CommandContext(ctx, filepath.Join(bin, "vmlab"), append([]string{"--socket", cfg.SocketPath}, args...)...)
 		// The client reads keys from its own settings, never the user's.
 		cmd.Env = append(os.Environ(), "HOME="+dir, "XDG_CONFIG_HOME="+filepath.Join(dir, "config"), "VMLAB_IDENTITY=", "VMLAB_PUBLIC_KEY=")
-		b, e := cmd.CombinedOutput()
+		b, err := cmd.CombinedOutput()
 		code := 0
-		if e != nil {
-			if exit, ok := e.(*exec.ExitError); ok {
+		if err != nil {
+			if exit, ok := err.(*exec.ExitError); ok {
 				code = exit.ExitCode()
 			} else {
-				t.Fatal(e)
+				t.Fatal(err)
 			}
 		}
 		if code != want {
@@ -144,16 +144,16 @@ func testDaemonCLIAndSupervisor(t *testing.T, hypervisor, backend string) {
 		}
 		return b
 	}
-	b = cli(0, "--json", "template", "list")
+	data = cli(0, "--json", "template", "list")
 	var response protocol.Response
-	if e = json.Unmarshal(b, &response); e != nil || !response.OK || string(response.Data) != "[]" {
-		t.Fatalf("%s %v", b, e)
+	if err = json.Unmarshal(data, &response); err != nil || !response.OK || string(response.Data) != "[]" {
+		t.Fatalf("%s %v", data, err)
 	}
-	b = cli(2, "host", "doctor")
+	data = cli(2, "host", "doctor")
 	platformCheck := map[string]string{config.Bhyve: "kernel:vmm", config.QEMU: "device:/dev/kvm"}[hypervisor]
 	for _, text := range []string{"CHECK", "STATUS", platformCheck, "FAIL", "Hypervisor: " + hypervisor, "Result: host has failed checks"} {
-		if !bytes.Contains(b, []byte(text)) {
-			t.Fatalf("doctor missing %q: %s", text, b)
+		if !bytes.Contains(data, []byte(text)) {
+			t.Fatalf("doctor missing %q: %s", text, data)
 		}
 	}
 	write(filepath.Join(dir, "base.raw"), []byte("disk"))
@@ -162,9 +162,9 @@ func testDaemonCLIAndSupervisor(t *testing.T, hypervisor, backend string) {
 	cli(0, "template", "import", "base", filepath.Join(dir, "base.raw"))
 	cli(0, "kernel", "register", "debug", filepath.Join(dir, "symbols"), "--kind", "bundle")
 	// With no host keys, vm create needs the user's key.
-	b = cli(2, "vm", "create", "case", "--template", "base", "--kernel", "debug", "--disposable", "--share-9p")
-	if !bytes.Contains(b, []byte("warning: no SSH public key found")) || !bytes.Contains(b, []byte("no SSH key would reach the guest")) {
-		t.Fatalf("%s", b)
+	data = cli(2, "vm", "create", "case", "--template", "base", "--kernel", "debug", "--disposable", "--share-9p")
+	if !bytes.Contains(data, []byte("warning: no SSH public key found")) || !bytes.Contains(data, []byte("no SSH key would reach the guest")) {
+		t.Fatalf("%s", data)
 	}
 	identity := filepath.Join(dir, "keys/vmlab")
 	write(identity, []byte("private"))
@@ -172,46 +172,46 @@ func testDaemonCLIAndSupervisor(t *testing.T, hypervisor, backend string) {
 	write(filepath.Join(dir, "config/vmlab/client.toml"), []byte(`identity = "`+identity+`"`+"\n"))
 	cli(0, "vm", "create", "case", "--template", "base", "--kernel", "debug", "--disposable", "--share-9p")
 	cli(0, "vm", "start", "case")
-	if b = cli(0, "--json", "vm", "status", "case"); !bytes.Contains(b, []byte(`"public_key": "`+testPublicKey+`"`)) {
-		t.Fatalf("%s", b)
+	if data = cli(0, "--json", "vm", "status", "case"); !bytes.Contains(data, []byte(`"public_key": "`+testPublicKey+`"`)) {
+		t.Fatalf("%s", data)
 	}
 	cli(0, "--json", "vm", "logs", "case", "--lines", "0")
 	cli(0, "vm", "stop", "case")
-	if e = daemon.Process.Signal(os.Interrupt); e != nil {
-		t.Fatal(e)
+	if err = daemon.Process.Signal(os.Interrupt); err != nil {
+		t.Fatal(err)
 	}
-	if e = daemon.Wait(); e != nil {
-		t.Fatal(e)
+	if err = daemon.Wait(); err != nil {
+		t.Fatal(err)
 	}
 	daemon = nil
 	daemon = start()
-	b = cli(0, "--json", "vm", "status", "case")
-	if !bytes.Contains(b, []byte(`"phase": "stopped"`)) {
-		t.Fatal(string(b))
+	data = cli(0, "--json", "vm", "status", "case")
+	if !bytes.Contains(data, []byte(`"phase": "stopped"`)) {
+		t.Fatal(string(data))
 	}
 	if backend == "file" {
 		var vm model.VM
-		if e := store.Read(filepath.Join(cfg.StateRoot, "vms/case.json"), &vm); e != nil {
-			t.Fatal(e)
+		if err := store.Read(filepath.Join(cfg.StateRoot, "vms/case.json"), &vm); err != nil {
+			t.Fatal(err)
 		}
 		if vm.StorageBackend != "file" || !strings.HasSuffix(vm.Disk, "/storage/vms/case/disk.raw") {
 			t.Fatal(vm)
 		}
-		if _, e := os.Stat(vm.Disk); e != nil {
-			t.Fatal(e)
+		if _, err := os.Stat(vm.Disk); err != nil {
+			t.Fatal(err)
 		}
 	}
 	cli(0, "run", "clean", "case")
 	if backend == "file" {
-		if _, e := os.Stat(filepath.Join(cfg.StateRoot, "storage/vms/case")); !os.IsNotExist(e) {
-			t.Fatal("VM file storage remains", e)
+		if _, err := os.Stat(filepath.Join(cfg.StateRoot, "storage/vms/case")); !os.IsNotExist(err) {
+			t.Fatal("VM file storage remains", err)
 		}
 	}
 	cli(2, "vm", "status", "case")
 	status := filepath.Join(dir, "exit.json")
 	program := ""
 	for _, p := range supervisor.Programs() {
-		if _, e := os.Stat(p); e == nil {
+		if _, err := os.Stat(p); err == nil {
 			program = p
 		}
 	}
@@ -220,21 +220,21 @@ func testDaemonCLIAndSupervisor(t *testing.T, hypervisor, backend string) {
 		return
 	}
 	cmd := exec.CommandContext(ctx, filepath.Join(bin, "vmlab-supervise"), "--status", status, "--", program, "-h")
-	e = cmd.Run()
+	err = cmd.Run()
 	code := 0
-	if e != nil {
-		if x, ok := e.(*exec.ExitError); ok {
+	if err != nil {
+		if x, ok := err.(*exec.ExitError); ok {
 			code = x.ExitCode()
 		} else {
-			t.Fatal(e)
+			t.Fatal(err)
 		}
 	}
 	var record model.ExitRecord
-	if e = store.Read(status, &record); e != nil || record.ExitStatus == nil || *record.ExitStatus != int32(code) || record.StoppedAt == 0 {
-		t.Fatalf("%+v %v", record, e)
+	if err = store.Read(status, &record); err != nil || record.ExitStatus == nil || *record.ExitStatus != int32(code) || record.StoppedAt == 0 {
+		t.Fatalf("%+v %v", record, err)
 	}
 	cmd = exec.CommandContext(ctx, filepath.Join(bin, "vmlab-supervise"), "--status", status, "--", "/bin/true")
-	if e = cmd.Run(); e == nil {
+	if err = cmd.Run(); err == nil {
 		t.Fatal("supervisor executed unrestricted command")
 	}
 }
@@ -250,8 +250,8 @@ func TestStagedInstallation(t *testing.T) {
 		t.Helper()
 		cmd := exec.CommandContext(ctx, "make", "install", "DESTDIR="+dir, "PREFIX="+prefix)
 		cmd.Dir = ".."
-		if b, e := cmd.CombinedOutput(); e != nil {
-			t.Fatalf("install: %s %v", b, e)
+		if b, err := cmd.CombinedOutput(); err != nil {
+			t.Fatalf("install: %s %v", b, err)
 		}
 	}
 	install()
@@ -261,31 +261,31 @@ func TestStagedInstallation(t *testing.T) {
 	}
 	for _, rel := range []string{"bin/vmlab", "sbin/vmlabd", "libexec/vmlab-console", "libexec/vmlab-supervise", service, "etc/vmlab.toml", "share/vmlab/guest/freebsd/vmlab"} {
 		p := filepath.Join(dir, prefix, rel)
-		info, e := os.Stat(p)
-		if e != nil {
-			t.Fatal(p, e)
+		info, err := os.Stat(p)
+		if err != nil {
+			t.Fatal(p, err)
 		}
 		if strings.Contains(rel, "vmlab") && !strings.HasSuffix(rel, ".toml") && !strings.HasSuffix(rel, ".service") && info.Mode().Perm() != 0555 && info.Mode().Perm() != 0444 {
 			t.Fatal(p, info.Mode())
 		}
 	}
 
-	sample, e := config.Load(filepath.Join(dir, prefix, "etc/vmlab.toml"))
-	if e != nil || sample.HelperRoot != prefix+"/libexec" {
-		t.Fatal("custom helper prefix not installed", sample.HelperRoot, e)
+	sample, err := config.Load(filepath.Join(dir, prefix, "etc/vmlab.toml"))
+	if err != nil || sample.HelperRoot != prefix+"/libexec" {
+		t.Fatal("custom helper prefix not installed", sample.HelperRoot, err)
 	}
-	rc, e := os.ReadFile(filepath.Join(dir, prefix, service))
-	if e != nil || !bytes.Contains(rc, []byte(prefix+"/sbin/vmlabd")) {
-		t.Fatal("custom service prefix not installed", e)
+	rc, err := os.ReadFile(filepath.Join(dir, prefix, service))
+	if err != nil || !bytes.Contains(rc, []byte(prefix+"/sbin/vmlabd")) {
+		t.Fatal("custom service prefix not installed", err)
 	}
 	configPath := filepath.Join(dir, prefix, "etc/vmlab.toml")
-	if e := os.WriteFile(configPath, []byte("keep existing config\n"), 0600); e != nil {
-		t.Fatal(e)
+	if err := os.WriteFile(configPath, []byte("keep existing config\n"), 0600); err != nil {
+		t.Fatal(err)
 	}
 	install()
-	b, e := os.ReadFile(configPath)
-	if e != nil || string(b) != "keep existing config\n" {
-		t.Fatal("configuration overwritten", e)
+	b, err := os.ReadFile(configPath)
+	if err != nil || string(b) != "keep existing config\n" {
+		t.Fatal("configuration overwritten", err)
 	}
 }
 

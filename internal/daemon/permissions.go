@@ -24,49 +24,49 @@ func tightenTree(top string, regroup *groupChange, skip ...string) error {
 	// Configured roots are trusted and may be symlinks, such as /var/db on
 	// another volume. Walk their targets, and match skips against the same
 	// resolved paths.
-	top, e := filepath.EvalSymlinks(top)
-	if e != nil {
-		return e
+	top, err := filepath.EvalSymlinks(top)
+	if err != nil {
+		return err
 	}
 	resolved := []string{}
 	for _, s := range skip {
-		if r, e := filepath.EvalSymlinks(s); e == nil {
+		if r, err := filepath.EvalSymlinks(s); err == nil {
 			resolved = append(resolved, r)
 		}
 	}
 	skip = resolved
 	var topDev uint64
 	root := os.Geteuid() == 0
-	return filepath.WalkDir(top, func(path string, d fs.DirEntry, e error) error {
-		if e != nil {
-			return e
+	return filepath.WalkDir(top, func(path string, entry fs.DirEntry, err error) error {
+		if err != nil {
+			return err
 		}
 		if slices.Contains(skip, path) {
-			if d.IsDir() {
+			if entry.IsDir() {
 				return fs.SkipDir
 			}
 			return nil
 		}
 		var st unix.Stat_t
-		if e = unix.Lstat(path, &st); e != nil {
-			return e
+		if err = unix.Lstat(path, &st); err != nil {
+			return err
 		}
 		if path == top {
 			topDev = uint64(st.Dev)
 		} else if uint64(st.Dev) != topDev {
-			if d.IsDir() {
+			if entry.IsDir() {
 				return fs.SkipDir
 			}
 			return nil
 		}
 		if root && st.Uid != 0 {
-			if e = os.Lchown(path, 0, -1); e != nil {
-				return e
+			if err = os.Lchown(path, 0, -1); err != nil {
+				return err
 			}
 		}
 		if regroup != nil && int(st.Gid) == regroup.from && (root || int(st.Uid) == os.Geteuid()) {
-			if e = os.Lchown(path, -1, regroup.to); e != nil {
-				return e
+			if err = os.Lchown(path, -1, regroup.to); err != nil {
+				return err
 			}
 		}
 		kind := uint32(st.Mode) & unix.S_IFMT
@@ -89,13 +89,13 @@ type groupChange struct{ from, to int }
 // AT_SYMLINK_NOFOLLOW, so there the entry is opened without following links
 // and changed through its descriptor.
 func chmodNoFollow(path string, mode uint32) error {
-	e := unix.Fchmodat(unix.AT_FDCWD, path, mode, unix.AT_SYMLINK_NOFOLLOW)
-	if e != unix.EOPNOTSUPP && e != unix.ENOTSUP && e != unix.ENOSYS {
-		return e
+	err := unix.Fchmodat(unix.AT_FDCWD, path, mode, unix.AT_SYMLINK_NOFOLLOW)
+	if err != unix.EOPNOTSUPP && err != unix.ENOTSUP && err != unix.ENOSYS {
+		return err
 	}
-	fd, e := unix.Open(path, unix.O_RDONLY|unix.O_NOFOLLOW|unix.O_NONBLOCK|unix.O_CLOEXEC|unix.O_NOCTTY, 0)
-	if e != nil {
-		return e
+	fd, err := unix.Open(path, unix.O_RDONLY|unix.O_NOFOLLOW|unix.O_NONBLOCK|unix.O_CLOEXEC|unix.O_NOCTTY, 0)
+	if err != nil {
+		return err
 	}
 	defer func() { _ = unix.Close(fd) }()
 	return unix.Fchmod(fd, mode)

@@ -15,13 +15,13 @@ import (
 func fakeQEMU(t *testing.T, replies map[string]string) string {
 	t.Helper()
 	path := filepath.Join(t.TempDir(), "qmp.sock")
-	l, err := net.Listen("unix", path)
+	listener, err := net.Listen("unix", path)
 	if err != nil {
 		t.Fatal(err)
 	}
-	t.Cleanup(func() { _ = l.Close() })
+	t.Cleanup(func() { _ = listener.Close() })
 	go func() {
-		conn, err := l.Accept()
+		conn, err := listener.Accept()
 		if err != nil {
 			return
 		}
@@ -58,9 +58,9 @@ func TestCommandsEventsAndErrors(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer func() { _ = c.Close() }()
-	s, err := c.QueryStatus(ctx)
-	if err != nil || s.Status != "guest-panicked" || s.Running {
-		t.Fatal(s, err)
+	status, err := c.QueryStatus(ctx)
+	if err != nil || status.Status != "guest-panicked" || status.Running {
+		t.Fatal(status, err)
 	}
 	if e, err := c.NextEvent(ctx); err != nil || e.Event != "GUEST_PANICKED" {
 		t.Fatal("queued event", e, err)
@@ -83,13 +83,13 @@ func TestCommandsEventsAndErrors(t *testing.T) {
 
 func TestRejectsMissingGreeting(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "s")
-	l, err := net.Listen("unix", path)
+	listener, err := net.Listen("unix", path)
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer func() { _ = l.Close() }()
+	defer func() { _ = listener.Close() }()
 	go func() {
-		conn, err := l.Accept()
+		conn, err := listener.Accept()
 		if err == nil {
 			_, _ = conn.Write([]byte(`{"return": {}}` + "\n"))
 			_ = conn.Close()

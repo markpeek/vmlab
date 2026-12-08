@@ -161,20 +161,20 @@ func (r Request) Validate() error {
 // Decode reads one request. The version is checked before the fields, so a
 // client of another version gets a version error, not an unknown field.
 // Unknown fields are refused, so a request is never half understood.
-func Decode(b []byte) (Request, error) {
+func Decode(data []byte) (Request, error) {
 	var r Request
 	var version struct {
 		Version int `json:"version"`
 	}
-	if e := json.Unmarshal(b, &version); e == nil && version.Version != Version {
+	if err := json.Unmarshal(data, &version); err == nil && version.Version != Version {
 		return r, fmt.Errorf("unsupported protocol version %d; require %d", version.Version, Version)
 	}
-	d := json.NewDecoder(bytes.NewReader(b))
+	d := json.NewDecoder(bytes.NewReader(data))
 	d.DisallowUnknownFields()
-	if e := d.Decode(&r); e != nil {
-		return r, e
+	if err := d.Decode(&r); err != nil {
+		return r, err
 	}
-	if e := d.Decode(new(any)); e != io.EOF {
+	if err := d.Decode(new(any)); err != io.EOF {
 		return r, fmt.Errorf("expected one JSON object")
 	}
 	return r, r.Validate()
@@ -194,16 +194,16 @@ func Status(ok bool, message string, data any) Response {
 		Message: message,
 	}
 	if data != nil {
-		b, e := json.Marshal(data)
-		if e != nil {
-			return Failure(e)
+		b, err := json.Marshal(data)
+		if err != nil {
+			return Failure(err)
 		}
 		r.Data = b
 	}
 	return r
 }
 func Success(message string, data any) Response { return Status(true, message, data) }
-func Failure(e error) Response                  { return Response{Version: Version, Message: e.Error()} }
+func Failure(err error) Response                { return Response{Version: Version, Message: err.Error()} }
 
 type DoctorCheck struct {
 	Name   string `json:"name"`

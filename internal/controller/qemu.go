@@ -34,19 +34,19 @@ const dumpSerial = "vmlab-dump"
 type qemuEngine struct{ c *Controller }
 
 func (h *qemuEngine) name() string { return config.QEMU }
-func (h *qemuEngine) program(v model.VM) string {
-	return h.machine(v).binary
+func (h *qemuEngine) program(vm model.VM) string {
+	return h.machine(vm).binary
 }
 
 // features: an emulated VM has no 9P share, passthrough or TPM, to keep what
 // a guest can reach small where emulation is the only barrier, and QEMU
 // reports statistics only for KVM.
-func (h *qemuEngine) features(v model.VM) features {
+func (h *qemuEngine) features(vm model.VM) features {
 	return features{
-		share9P:     !v.Emulated,
-		passthrough: !v.Emulated,
-		tpm:         !v.Emulated,
-		stats:       !v.Emulated,
+		share9P:     !vm.Emulated,
+		passthrough: !vm.Emulated,
+		tpm:         !vm.Emulated,
+		stats:       !vm.Emulated,
 	}
 }
 
@@ -62,29 +62,29 @@ var emulatedMachines = map[string][]string{
 	model.ARM64: {"-machine", "virt,gic-version=3", "-accel", "tcg,thread=multi", "-cpu", "cortex-a72"},
 }
 
-func (h *qemuEngine) machine(v model.VM) machine {
+func (h *qemuEngine) machine(vm model.VM) machine {
 	c := h.c.Config
-	if v.Emulated {
-		return machine{c.ARM64QEMUBinary, c.ARM64Firmware, c.ARM64FirmwareVars, emulatedMachines[v.Arch()]}
+	if vm.Emulated {
+		return machine{c.ARM64QEMUBinary, c.ARM64Firmware, c.ARM64FirmwareVars, emulatedMachines[vm.Arch()]}
 	}
 	return machine{c.QEMUBinary, c.Firmware, c.FirmwareVars, []string{"-machine", "q35,accel=kvm", "-cpu", "host"}}
 }
 
 // private is the root-only runtime directory for QEMU's sockets.
-func (h *qemuEngine) private(v model.VM) string {
-	return filepath.Join(h.c.runtime(v.Name), model.QEMUPrivateDir)
+func (h *qemuEngine) private(vm model.VM) string {
+	return filepath.Join(h.c.runtime(vm.Name), model.QEMUPrivateDir)
 }
-func (h *qemuEngine) qmpSocket(v model.VM) string { return filepath.Join(h.private(v), "qmp.sock") }
-func (h *qemuEngine) eventSocket(v model.VM) string {
-	return filepath.Join(h.private(v), "qmp-events.sock")
+func (h *qemuEngine) qmpSocket(vm model.VM) string { return filepath.Join(h.private(vm), "qmp.sock") }
+func (h *qemuEngine) eventSocket(vm model.VM) string {
+	return filepath.Join(h.private(vm), "qmp-events.sock")
 }
-func (h *qemuEngine) serialSocket(v model.VM) string {
-	return filepath.Join(h.private(v), model.SerialSocket)
+func (h *qemuEngine) serialSocket(vm model.VM) string {
+	return filepath.Join(h.private(vm), model.SerialSocket)
 }
 
 // vars is the VM's persistent UEFI variable store.
-func (h *qemuEngine) vars(v model.VM) string {
-	return filepath.Join(h.c.Config.StateRoot, "nvram", v.Name+".fd")
+func (h *qemuEngine) vars(vm model.VM) string {
+	return filepath.Join(h.c.Config.StateRoot, "nvram", vm.Name+".fd")
 }
 
 func (h *qemuEngine) doctor() []protocol.DoctorCheck {
@@ -107,17 +107,17 @@ func (h *qemuEngine) doctor() []protocol.DoctorCheck {
 }
 
 func (h *qemuEngine) versionCheck(name, program string) protocol.DoctorCheck {
-	out, e := h.c.run(program, "-version")
+	out, err := h.c.run(program, "-version")
 	version, ok := qemuVersion(out)
 	detail := version
-	if e != nil {
-		detail = e.Error()
+	if err != nil {
+		detail = err.Error()
 	} else if !ok {
 		detail = fmt.Sprintf("%s; require %d.%d or later", version, minQEMU[0], minQEMU[1])
 	}
 	return protocol.DoctorCheck{
 		Name:   name,
-		OK:     e == nil && ok,
+		OK:     err == nil && ok,
 		Detail: detail,
 	}
 }
@@ -164,65 +164,65 @@ func (h *qemuEngine) capabilities() protocol.Capabilities {
 // qemuValue escapes a QEMU option value: a comma is written as two commas.
 func qemuValue(s string) string { return strings.ReplaceAll(s, ",", ",,") }
 
-func (h *qemuEngine) args(v model.VM) ([]string, error) {
+func (h *qemuEngine) args(vm model.VM) ([]string, error) {
 	c := h.c
-	q := qemuValue
+	quote := qemuValue
 	// Reboots end QEMU, as they end bhyve, so a panic that reboots is
 	// observed; panics pause so the crashed guest can be dumped or debugged.
 	// The supervisor starts QEMU again only for a marked provisioning reboot.
 	action := "reboot=shutdown,shutdown=poweroff"
-	if v.DumpMethodName() == model.DumpGuestMemory {
+	if vm.DumpMethodName() == model.DumpGuestMemory {
 		action += ",panic=pause"
 	}
-	m := h.machine(v)
-	if len(m.args) == 0 {
-		return nil, fmt.Errorf("no QEMU machine for %s", v.Arch())
+	board := h.machine(vm)
+	if len(board.args) == 0 {
+		return nil, fmt.Errorf("no QEMU machine for %s", vm.Arch())
 	}
-	args := append([]string{"-name", "guest=" + q(v.Name) + ",debug-threads=on"}, m.args...)
+	args := append([]string{"-name", "guest=" + quote(vm.Name) + ",debug-threads=on"}, board.args...)
 	args = append(args,
-		"-smp", fmt.Sprint(v.CPUs),
-		"-m", v.Memory,
+		"-smp", fmt.Sprint(vm.CPUs),
+		"-m", vm.Memory,
 		"-nodefaults", "-no-user-config", "-display", "none")
 	if c.platform.seccomp() {
 		args = append(args, "-sandbox", "on,obsolete=deny,elevateprivileges=deny,spawn=deny,resourcecontrol=deny")
 	}
 	args = append(args,
-		"-qmp", "unix:"+q(h.qmpSocket(v))+",server=on,wait=off",
-		"-qmp", "unix:"+q(h.eventSocket(v))+",server=on,wait=off",
+		"-qmp", "unix:"+quote(h.qmpSocket(vm))+",server=on,wait=off",
+		"-qmp", "unix:"+quote(h.eventSocket(vm))+",server=on,wait=off",
 		// The console broker listens before QEMU starts, so no output is lost.
-		"-chardev", "socket,id=serial0,path="+q(h.serialSocket(v))+",server=off",
+		"-chardev", "socket,id=serial0,path="+quote(h.serialSocket(vm))+",server=off",
 		"-serial", "chardev:serial0",
 		"-action", action,
-		"-drive", "if=pflash,format=raw,unit=0,readonly=on,file="+q(m.firmware),
-		"-drive", "if=pflash,format=raw,unit=1,file="+q(h.vars(v)),
-		"-drive", "if=none,id=disk0,format=raw,file="+q(v.Disk),
+		"-drive", "if=pflash,format=raw,unit=0,readonly=on,file="+quote(board.firmware),
+		"-drive", "if=pflash,format=raw,unit=1,file="+quote(h.vars(vm)),
+		"-drive", "if=none,id=disk0,format=raw,file="+quote(vm.Disk),
 		"-device", "virtio-blk-pci,drive=disk0,bus=pcie.0,addr=0x3,bootindex=1",
-		"-drive", "if=none,id=dump0,format=raw,file="+q(v.DumpDevice),
+		"-drive", "if=none,id=dump0,format=raw,file="+quote(vm.DumpDevice),
 		"-device", "virtio-blk-pci,drive=dump0,bus=pcie.0,addr=0x4,serial="+dumpSerial)
-	if v.Seed != "" {
-		args = append(args, "-drive", "if=none,id=seed0,format=raw,readonly=on,file="+q(v.Seed), "-device", "virtio-blk-pci,drive=seed0,bus=pcie.0,addr=0x5,serial=vmlab-seed")
+	if vm.Seed != "" {
+		args = append(args, "-drive", "if=none,id=seed0,format=raw,readonly=on,file="+quote(vm.Seed), "-device", "virtio-blk-pci,drive=seed0,bus=pcie.0,addr=0x5,serial=vmlab-seed")
 	}
-	if v.Payload != "" {
-		args = append(args, "-drive", "if=none,id=payload0,format=raw,readonly=on,file="+q(v.Payload), "-device", "virtio-blk-pci,drive=payload0,bus=pcie.0,addr=0x6,serial=vmlab-payload")
+	if vm.Payload != "" {
+		args = append(args, "-drive", "if=none,id=payload0,format=raw,readonly=on,file="+quote(vm.Payload), "-device", "virtio-blk-pci,drive=payload0,bus=pcie.0,addr=0x6,serial=vmlab-payload")
 	}
-	for i, path := range c.dataDiskPaths(v) {
+	for i, path := range c.dataDiskPaths(vm) {
 		id := dataDiskName(i)
-		args = append(args, "-drive", "if=none,id="+id+",format=raw,file="+q(path), "-device", fmt.Sprintf("virtio-blk-pci,drive=%s,bus=pcie.0,addr=0x%x,serial=%s", id, 0x10+i, dataDiskSerial(i)))
+		args = append(args, "-drive", "if=none,id="+id+",format=raw,file="+quote(path), "-device", fmt.Sprintf("virtio-blk-pci,drive=%s,bus=pcie.0,addr=0x%x,serial=%s", id, 0x10+i, dataDiskSerial(i)))
 	}
-	nic := "virtio-net-pci,netdev=net0,bus=pcie.0,addr=0x7,mac=" + v.MAC
-	if v.Emulated {
+	nic := "virtio-net-pci,netdev=net0,bus=pcie.0,addr=0x7,mac=" + vm.MAC
+	if vm.Emulated {
 		// The card's option ROM is x86 code, which other firmware rejects.
 		nic += ",romfile="
 	}
 	args = append(args,
-		"-netdev", "tap,id=net0,ifname="+v.Tap+",script=no,downscript=no",
+		"-netdev", "tap,id=net0,ifname="+vm.Tap+",script=no,downscript=no",
 		"-device", nic)
-	if v.DumpMethodName() == model.DumpGuestMemory {
+	if vm.DumpMethodName() == model.DumpGuestMemory {
 		args = append(args, "-device", "pvpanic")
 	}
-	boot, e := c.linuxBoot(v)
-	if e != nil {
-		return nil, e
+	boot, err := c.linuxBoot(vm)
+	if err != nil {
+		return nil, err
 	}
 	if boot.kernel != "" {
 		args = append(args, "-kernel", boot.kernel, "-append", boot.cmdline)
@@ -230,118 +230,118 @@ func (h *qemuEngine) args(v model.VM) ([]string, error) {
 			args = append(args, "-initrd", boot.initrd)
 		}
 	}
-	if v.Share9P {
-		args = append(args, "-fsdev", "local,id=labshare,path="+q(c.share(v.Name))+",security_model=mapped-xattr", "-device", "virtio-9p-pci,fsdev=labshare,mount_tag=labshare,bus=pcie.0,addr=0x8")
+	if vm.Share9P {
+		args = append(args, "-fsdev", "local,id=labshare,path="+quote(c.share(vm.Name))+",security_model=mapped-xattr", "-device", "virtio-9p-pci,fsdev=labshare,mount_tag=labshare,bus=pcie.0,addr=0x8")
 	}
-	for _, p := range v.Passthrough {
+	for _, p := range vm.Passthrough {
 		args = append(args, "-device", "vfio-pci,host="+p)
 	}
-	if v.GDBPort != nil {
-		args = append(args, "-gdb", fmt.Sprintf("tcp:127.0.0.1:%d", *v.GDBPort))
+	if vm.GDBPort != nil {
+		args = append(args, "-gdb", fmt.Sprintf("tcp:127.0.0.1:%d", *vm.GDBPort))
 	}
-	if v.TPM != "" {
+	if vm.TPM != "" {
 		// QEMU initialises the swtpm the supervisor starts first through its
 		// control channel.
-		args = append(args, "-chardev", "socket,id=chrtpm,path="+q(c.tpmSocket(v.Name)), "-tpmdev", "emulator,id=tpm0,chardev=chrtpm", "-device", "tpm-crb,tpmdev=tpm0")
+		args = append(args, "-chardev", "socket,id=chrtpm,path="+quote(c.tpmSocket(vm.Name)), "-tpmdev", "emulator,id=tpm0,chardev=chrtpm", "-device", "tpm-crb,tpmdev=tpm0")
 	}
 	return args, nil
 }
 
-func (h *qemuEngine) supervisorFlags(v model.VM) []string {
-	return append([]string{"--qmp-events", h.eventSocket(v)}, rebootFlags(h.c, v)...)
+func (h *qemuEngine) supervisorFlags(vm model.VM) []string {
+	return append([]string{"--qmp-events", h.eventSocket(vm)}, rebootFlags(h.c, vm)...)
 }
-func (h *qemuEngine) consoleFlags(v model.VM) []string {
-	return []string{"--serial-socket", h.serialSocket(v)}
+func (h *qemuEngine) consoleFlags(vm model.VM) []string {
+	return []string{"--serial-socket", h.serialSocket(vm)}
 }
 
 // beforeStart creates the private socket directory and the VM's UEFI
 // variable store. QEMU binds its QMP sockets with umask permissions, so they
 // must never be in the group-traversable runtime directory itself.
-func (h *qemuEngine) beforeStart(v model.VM) error {
-	dir := h.private(v)
-	if e := os.MkdirAll(dir, 0700); e != nil {
-		return e
+func (h *qemuEngine) beforeStart(vm model.VM) error {
+	dir := h.private(vm)
+	if err := os.MkdirAll(dir, 0700); err != nil {
+		return err
 	}
-	info, e := os.Lstat(dir)
-	if e != nil {
-		return e
+	info, err := os.Lstat(dir)
+	if err != nil {
+		return err
 	}
 	if !info.IsDir() {
 		return fmt.Errorf("%s is not a directory", dir)
 	}
-	if e = os.Chmod(dir, 0700); e != nil {
-		return e
+	if err = os.Chmod(dir, 0700); err != nil {
+		return err
 	}
-	if exists(h.vars(v)) {
+	if exists(h.vars(vm)) {
 		return nil
 	}
-	if e = os.MkdirAll(filepath.Dir(h.vars(v)), 0700); e != nil {
-		return e
+	if err = os.MkdirAll(filepath.Dir(h.vars(vm)), 0700); err != nil {
+		return err
 	}
-	in, e := os.Open(h.machine(v).vars)
-	if e != nil {
+	in, err := os.Open(h.machine(vm).vars)
+	if err != nil {
 		if h.c.Config.DryRun {
 			return nil
 		}
-		return e
+		return err
 	}
 	defer func() { _ = in.Close() }()
-	_, _, e = copyFrom(in, h.vars(v))
-	return e
+	_, _, err = copyFrom(in, h.vars(vm))
+	return err
 }
 
 // qmp runs fn on a fresh connection to the VM's control socket.
-func (h *qemuEngine) qmp(v model.VM, timeout time.Duration, fn func(context.Context, *qmp.Client) error) error {
+func (h *qemuEngine) qmp(vm model.VM, timeout time.Duration, fn func(context.Context, *qmp.Client) error) error {
 	if h.c.Config.DryRun {
 		return nil
 	}
 	ctx, cancel := context.WithTimeout(h.c.ctx, timeout)
 	defer cancel()
-	client, e := qmp.Dial(ctx, h.qmpSocket(v))
-	if e != nil {
-		return e
+	client, err := qmp.Dial(ctx, h.qmpSocket(vm))
+	if err != nil {
+		return err
 	}
 	defer func() { _ = client.Close() }()
 	return fn(ctx, client)
 }
 
-func (h *qemuEngine) command(v model.VM, name string, args any) error {
-	return h.qmp(v, 10*time.Second, func(ctx context.Context, c *qmp.Client) error {
-		_, e := c.Execute(ctx, name, args)
-		return e
+func (h *qemuEngine) command(vm model.VM, name string, args any) error {
+	return h.qmp(vm, 10*time.Second, func(ctx context.Context, c *qmp.Client) error {
+		_, err := c.Execute(ctx, name, args)
+		return err
 	})
 }
 
-func (h *qemuEngine) reset(v model.VM) error       { return h.command(v, "system_reset", nil) }
-func (h *qemuEngine) powerOff(v model.VM) error    { return h.command(v, "quit", nil) }
-func (h *qemuEngine) requestStop(v model.VM) error { return h.command(v, "system_powerdown", nil) }
-func (h *qemuEngine) release(model.VM) error       { return nil }
+func (h *qemuEngine) reset(vm model.VM) error       { return h.command(vm, "system_reset", nil) }
+func (h *qemuEngine) powerOff(vm model.VM) error    { return h.command(vm, "quit", nil) }
+func (h *qemuEngine) requestStop(vm model.VM) error { return h.command(vm, "system_powerdown", nil) }
+func (h *qemuEngine) release(model.VM) error        { return nil }
 
-func (h *qemuEngine) guestState(v model.VM) string {
+func (h *qemuEngine) guestState(vm model.VM) string {
 	state := ""
-	_ = h.qmp(v, 3*time.Second, func(ctx context.Context, c *qmp.Client) error {
-		s, e := c.QueryStatus(ctx)
+	_ = h.qmp(vm, 3*time.Second, func(ctx context.Context, c *qmp.Client) error {
+		s, err := c.QueryStatus(ctx)
 		state = s.Status
-		return e
+		return err
 	})
 	return state
 }
 
-func (h *qemuEngine) stats(v model.VM) (stats.VMStats, error) {
-	out := stats.VMStats{Name: v.Name, VCPUs: []stats.VCPUStats{}}
+func (h *qemuEngine) stats(vm model.VM) (stats.VMStats, error) {
+	out := stats.VMStats{Name: vm.Name, VCPUs: []stats.VCPUStats{}}
 	if h.c.Config.DryRun {
 		return out, nil
 	}
 	var raw json.RawMessage
-	e := h.qmp(v, 5*time.Second, func(ctx context.Context, c *qmp.Client) error {
-		var e error
-		raw, e = c.Execute(ctx, "query-stats", map[string]any{"target": "vcpu"})
-		return e
+	err := h.qmp(vm, 5*time.Second, func(ctx context.Context, c *qmp.Client) error {
+		var err error
+		raw, err = c.Execute(ctx, "query-stats", map[string]any{"target": "vcpu"})
+		return err
 	})
-	if e != nil {
-		return out, e
+	if err != nil {
+		return out, err
 	}
-	return qemuStats(v.Name, raw, h.c.Clock.Now())
+	return qemuStats(vm.Name, raw, h.c.Clock.Now())
 }
 
 // qemuStats converts query-stats results to the controller's statistics
@@ -356,56 +356,56 @@ func qemuStats(name string, raw json.RawMessage, now time.Time) (stats.VMStats, 
 		} `json:"stats"`
 	}
 	out := stats.VMStats{Name: name, VCPUs: []stats.VCPUStats{}}
-	if e := json.Unmarshal(raw, &result); e != nil {
-		return out, e
+	if err := json.Unmarshal(raw, &result); err != nil {
+		return out, err
 	}
 	sample := stats.SampleTime{Seconds: now.Unix(), Microseconds: int64(now.Nanosecond() / 1000)}
-	for i, r := range result {
-		v := stats.VCPUStats{
+	for i, provider := range result {
+		vcpu := stats.VCPUStats{
 			ID:        uint16(i),
 			SampledAt: sample,
 			Counters:  []stats.Counter{},
 		}
-		for j, s := range r.Stats {
+		for j, s := range provider.Stats {
 			var n uint64
 			if json.Unmarshal(s.Value, &n) == nil {
-				v.Counters = append(v.Counters, stats.Counter{
+				vcpu.Counters = append(vcpu.Counters, stats.Counter{
 					Index:       uint64(j),
-					Description: r.Provider + ":" + s.Name,
+					Description: provider.Provider + ":" + s.Name,
 					Value:       n,
 				})
 			}
 		}
-		out.VCPUs = append(out.VCPUs, v)
+		out.VCPUs = append(out.VCPUs, vcpu)
 	}
 	return out, nil
 }
 
-func (h *qemuEngine) dumpMemory(v model.VM, path string) error {
+func (h *qemuEngine) dumpMemory(vm model.VM, path string) error {
 	if h.c.Config.DryRun {
 		return os.WriteFile(path, []byte("KDUMP   dry run"), 0640)
 	}
 	// Large guests take minutes to dump; QEMU replies when it is complete.
 	// QEMU 8.2 and later write a seekable kdump that crash reads directly;
 	// older releases write makedumpfile's flattened format, reassembled here.
-	return h.qmp(v, 30*time.Minute, func(ctx context.Context, c *qmp.Client) error {
+	return h.qmp(vm, 30*time.Minute, func(ctx context.Context, c *qmp.Client) error {
 		dump := func(format, file string) error {
-			_, e := c.Execute(ctx, "dump-guest-memory", map[string]any{"paging": false, "protocol": "file:" + file, "format": format})
-			return e
+			_, err := c.Execute(ctx, "dump-guest-memory", map[string]any{"paging": false, "protocol": "file:" + file, "format": format})
+			return err
 		}
-		e := dump("kdump-raw-zlib", path)
+		err := dump("kdump-raw-zlib", path)
 		var qe *qmp.Error
-		if !errors.As(e, &qe) || qe.Class != "GenericError" || !strings.Contains(qe.Desc, "kdump-raw-zlib") {
-			return e
+		if !errors.As(err, &qe) || qe.Class != "GenericError" || !strings.Contains(qe.Desc, "kdump-raw-zlib") {
+			return err
 		}
 		flat := path + ".flat"
-		if e = dump("kdump-zlib", flat); e != nil {
-			return e
+		if err = dump("kdump-zlib", flat); err != nil {
+			return err
 		}
 		defer func() { _ = os.Remove(flat) }()
-		limit, e := dumpLimit(v)
-		if e != nil {
-			return e
+		limit, err := dumpLimit(vm)
+		if err != nil {
+			return err
 		}
 		return flatdump.Reassemble(flat, path, limit)
 	})

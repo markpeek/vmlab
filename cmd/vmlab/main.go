@@ -13,12 +13,12 @@ import (
 func main() {
 	ctx, cancel := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM, syscall.SIGHUP)
 	defer cancel()
-	if e := client.Command().ExecuteContext(ctx); e != nil {
+	if err := client.Command().ExecuteContext(ctx); err != nil {
 		var exit *client.ExitError
-		if errors.As(e, &exit) {
+		if errors.As(err, &exit) {
 			os.Exit(exit.Code)
 		}
-		_, _ = fmt.Fprintln(os.Stderr, "vmlab:", e)
+		_, _ = fmt.Fprintln(os.Stderr, "vmlab:", err)
 		os.Exit(1)
 	}
 }

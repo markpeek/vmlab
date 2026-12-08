@@ -85,26 +85,26 @@ func Parity(b []byte) uint32 {
 }
 
 // Parse decodes one 512-byte header without judging whether it is valid.
-func Parse(b []byte) (Header, error) {
-	if len(b) != HeaderSize {
+func Parse(data []byte) (Header, error) {
+	if len(data) != HeaderSize {
 		return Header{}, fmt.Errorf("kernel dump header must be %d bytes", HeaderSize)
 	}
 	be := binary.BigEndian
 	return Header{
-		Magic:         cstring(b[:magicLength]),
-		Architecture:  cstring(b[offArch:offVersion]),
-		Version:       be.Uint32(b[offVersion:]),
-		ArchVersion:   be.Uint32(b[offArchVer:]),
-		DumpLength:    be.Uint64(b[offLength:]),
-		DumpExtent:    be.Uint64(b[offExtent:]),
-		DumpTime:      be.Uint64(b[offTime:]),
-		KeySize:       be.Uint32(b[offKeySize:]),
-		BlockSize:     be.Uint32(b[offBlockSize:]),
-		Compression:   b[offCompress],
-		Hostname:      cstring(b[offHostname:offVersionStr]),
-		VersionString: cstring(b[offVersionStr:offPanic]),
-		PanicString:   cstring(b[offPanic:offCompress]),
-		Parity:        be.Uint32(b[offParity:]),
+		Magic:         cstring(data[:magicLength]),
+		Architecture:  cstring(data[offArch:offVersion]),
+		Version:       be.Uint32(data[offVersion:]),
+		ArchVersion:   be.Uint32(data[offArchVer:]),
+		DumpLength:    be.Uint64(data[offLength:]),
+		DumpExtent:    be.Uint64(data[offExtent:]),
+		DumpTime:      be.Uint64(data[offTime:]),
+		KeySize:       be.Uint32(data[offKeySize:]),
+		BlockSize:     be.Uint32(data[offBlockSize:]),
+		Compression:   data[offCompress],
+		Hostname:      cstring(data[offHostname:offVersionStr]),
+		VersionString: cstring(data[offVersionStr:offPanic]),
+		PanicString:   cstring(data[offPanic:offCompress]),
+		Parity:        be.Uint32(data[offParity:]),
 	}, nil
 }
 
@@ -142,37 +142,37 @@ func Locate(r io.ReaderAt, size int64) (Dump, error) {
 
 func locateSector(r io.ReaderAt, size, sector int64) (Dump, error) {
 	trailer := size - sector
-	b := make([]byte, HeaderSize)
-	if _, err := r.ReadAt(b, trailer); err != nil {
+	raw := make([]byte, HeaderSize)
+	if _, err := r.ReadAt(raw, trailer); err != nil {
 		return Dump{}, err
 	}
-	h, err := Parse(b)
+	parsed, err := Parse(raw)
 	if err != nil {
 		return Dump{}, err
 	}
-	if h.Magic != MagicDump && h.Magic != MagicText {
+	if parsed.Magic != MagicDump && parsed.Magic != MagicText {
 		return Dump{}, ErrNoDump
 	}
-	if Parity(b) != 0 {
+	if Parity(raw) != 0 {
 		return Dump{}, fmt.Errorf("kernel dump trailer parity mismatch")
 	}
-	if h.Version != Version {
-		return Dump{}, fmt.Errorf("unsupported kernel dump version %d", h.Version)
+	if parsed.Version != Version {
+		return Dump{}, fmt.Errorf("unsupported kernel dump version %d", parsed.Version)
 	}
-	if int64(h.BlockSize) != sector || h.BlockSize&(h.BlockSize-1) != 0 || h.BlockSize > maxBlockSize {
-		return Dump{}, fmt.Errorf("kernel dump block size %d does not match sector %d", h.BlockSize, sector)
+	if int64(parsed.BlockSize) != sector || parsed.BlockSize&(parsed.BlockSize-1) != 0 || parsed.BlockSize > maxBlockSize {
+		return Dump{}, fmt.Errorf("kernel dump block size %d does not match sector %d", parsed.BlockSize, sector)
 	}
-	if h.KeySize != 0 {
+	if parsed.KeySize != 0 {
 		return Dump{}, fmt.Errorf("encrypted kernel dumps are not supported")
 	}
-	extent := h.DumpExtent
+	extent := parsed.DumpExtent
 	if extent == 0 {
-		extent = h.DumpLength
+		extent = parsed.DumpLength
 	}
 	if extent == 0 || extent > uint64(size) {
 		return Dump{}, fmt.Errorf("kernel dump extent %d exceeds device", extent)
 	}
-	leader := trailer - int64(extent) - int64(h.KeySize) - sector
+	leader := trailer - int64(extent) - int64(parsed.KeySize) - sector
 	if leader < 0 {
 		return Dump{}, fmt.Errorf("kernel dump extends before device start")
 	}
@@ -180,13 +180,13 @@ func locateSector(r io.ReaderAt, size, sector int64) (Dump, error) {
 	if _, err = r.ReadAt(lb, leader); err != nil {
 		return Dump{}, err
 	}
-	if !bytes.Equal(lb, b) {
+	if !bytes.Equal(lb, raw) {
 		return Dump{}, fmt.Errorf("kernel dump leading and trailing headers differ")
 	}
 	return Dump{
-		Header:  h,
+		Header:  parsed,
 		Trailer: trailer,
-		Data:    leader + sector + int64(h.KeySize),
+		Data:    leader + sector + int64(parsed.KeySize),
 		Extent:  int64(extent),
 	}, nil
 }
@@ -237,13 +237,13 @@ func Extract(device, dir string) (core, info string, err error) {
 	if err != nil {
 		return "", "", err
 	}
-	n, err := nextIndex(dir)
+	index, err := nextIndex(dir)
 	if err != nil {
 		return "", "", err
 	}
-	name := fmt.Sprintf("vmcore.%d", n)
+	name := fmt.Sprintf("vmcore.%d", index)
 	if d.Header.Magic == MagicText {
-		name = fmt.Sprintf("textdump.tar.%d", n)
+		name = fmt.Sprintf("textdump.tar.%d", index)
 	}
 	switch d.Header.Compression {
 	case compressGzip:
@@ -255,7 +255,7 @@ func Extract(device, dir string) (core, info string, err error) {
 		return "", "", fmt.Errorf("unknown kernel dump compression %d", d.Header.Compression)
 	}
 	core = filepath.Join(dir, name)
-	info = filepath.Join(dir, fmt.Sprintf("info.%d", n))
+	info = filepath.Join(dir, fmt.Sprintf("info.%d", index))
 	out, err := os.OpenFile(core, os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0640)
 	if err != nil {
 		return "", "", err

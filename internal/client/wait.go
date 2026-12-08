@@ -46,10 +46,10 @@ func (w waiter) wait(ctx context.Context, ssh bool, timeout time.Duration) (prot
 	var want string
 	known := false
 	for {
-		vm, response, e := w.status(ctx)
+		vm, response, err := w.status(ctx)
 		switch {
-		case e != nil:
-			return response, e
+		case err != nil:
+			return response, err
 		case vm.Phase == model.Stopped || vm.Phase == model.Collected:
 			reason := ""
 			if vm.ExitReason != "" {
@@ -64,22 +64,22 @@ func (w waiter) wait(ctx context.Context, ssh bool, timeout time.Duration) (prot
 			return response, nil
 		default:
 			if !known {
-				if want, e = w.release(ctx, vm); e != nil {
-					return response, e
+				if want, err = w.release(ctx, vm); err != nil {
+					return response, err
 				}
 				known = true
 			}
-			got, text, e := w.ssh(ctx, vm)
+			got, text, err := w.ssh(ctx, vm)
 			switch {
-			case e == nil && (want == "" || got == want):
+			case err == nil && (want == "" || got == want):
 				return response, nil
-			case e == nil:
+			case err == nil:
 				last = fmt.Errorf("guest runs kernel %s, not %s", got, want)
 				deniedSince = time.Time{}
 			default:
-				last = e
+				last = err
 				if text != "" {
-					last = fmt.Errorf("%s (%w)", text, e)
+					last = fmt.Errorf("%s (%w)", text, err)
 				}
 				if !strings.Contains(text, "Permission denied") && (deniedSince.IsZero() || !penaltyDrop(text)) {
 					deniedSince = time.Time{}
@@ -111,8 +111,8 @@ func (w waiter) hookHint(ctx context.Context, vm model.VM, ssh bool) string {
 	if !ssh || w.serial == nil || vm.GuestOS() != model.FreeBSD || vm.Provisioning() != model.ProvisionSeed {
 		return ""
 	}
-	lines, e := w.serial(ctx)
-	if e != nil {
+	lines, err := w.serial(ctx)
+	if err != nil {
 		return ""
 	}
 	for _, line := range lines {
@@ -134,23 +134,23 @@ func penaltyDrop(text string) bool {
 // newWaiter waits for the named VM through the controller socket.
 func newWaiter(socket, name string, remote Remote) waiter {
 	call := func(ctx context.Context, operation protocol.Operation, name string, out any) (protocol.Response, error) {
-		response, e := RPC(ctx, socket, protocol.Request{
+		response, err := RPC(ctx, socket, protocol.Request{
 			Version:   protocol.Version,
 			Operation: operation,
 			Name:      name,
 		})
-		if e == nil && !response.OK {
-			e = errors.New(response.Message)
+		if err == nil && !response.OK {
+			err = errors.New(response.Message)
 		}
-		if e == nil {
-			e = json.Unmarshal(response.Data, out)
+		if err == nil {
+			err = json.Unmarshal(response.Data, out)
 		}
-		return response, e
+		return response, err
 	}
 	return waiter{
-		status: func(ctx context.Context) (vm model.VM, r protocol.Response, e error) {
-			r, e = call(ctx, protocol.VMStatus, name, &vm)
-			return vm, r, e
+		status: func(ctx context.Context) (vm model.VM, r protocol.Response, err error) {
+			r, err = call(ctx, protocol.VMStatus, name, &vm)
+			return vm, r, err
 		},
 		release: func(_ context.Context, vm model.VM) (string, error) {
 			if vm.Booted == nil {
@@ -159,33 +159,33 @@ func newWaiter(socket, name string, remote Remote) waiter {
 			return vm.Booted.Release, nil
 		},
 		ssh: func(ctx context.Context, vm model.VM) (string, string, error) {
-			program, args, e := RemoteArgs("ssh", vm, remote, []string{"uname", "-r"})
-			if e != nil {
-				return "", "", e
+			program, args, err := RemoteArgs("ssh", vm, remote, []string{"uname", "-r"})
+			if err != nil {
+				return "", "", err
 			}
 			attempt, cancel := context.WithTimeout(ctx, sshAttempt)
 			defer cancel()
 			var stdout, stderr bytes.Buffer
 			cmd := exec.CommandContext(attempt, program, args...)
 			cmd.Stdout, cmd.Stderr = &stdout, &stderr
-			e = cmd.Run()
-			return strings.TrimSpace(stdout.String()), strings.TrimSpace(stderr.String()), e
+			err = cmd.Run()
+			return strings.TrimSpace(stdout.String()), strings.TrimSpace(stderr.String()), err
 		},
 		serial: func(ctx context.Context) ([]string, error) {
-			r, e := RPC(ctx, socket, protocol.Request{
+			r, err := RPC(ctx, socket, protocol.Request{
 				Version:   protocol.Version,
 				Operation: protocol.VMLogs,
 				Name:      name,
 				Lines:     2000,
 			})
-			if e == nil && !r.OK {
-				e = errors.New(r.Message)
+			if err == nil && !r.OK {
+				err = errors.New(r.Message)
 			}
 			var logs map[string][]string
-			if e == nil {
-				e = json.Unmarshal(r.Data, &logs)
+			if err == nil {
+				err = json.Unmarshal(r.Data, &logs)
 			}
-			return logs["serial"], e
+			return logs["serial"], err
 		},
 		now: time.Now,
 		sleep: func(ctx context.Context, d time.Duration) {
@@ -199,10 +199,10 @@ func newWaiter(socket, name string, remote Remote) waiter {
 
 // runWait reports the outcome: the VM's status with --json, else one line.
 func runWait(ctx context.Context, w waiter, out io.Writer, jsonOutput bool, name string, ssh bool, timeout time.Duration) error {
-	response, e := w.wait(ctx, ssh, timeout)
+	response, err := w.wait(ctx, ssh, timeout)
 	if jsonOutput {
-		if e != nil {
-			response.OK, response.Message = false, e.Error()
+		if err != nil {
+			response.OK, response.Message = false, err.Error()
 		}
 		if response.Version == 0 {
 			response.Version = protocol.Version
@@ -210,14 +210,14 @@ func runWait(ctx context.Context, w waiter, out io.Writer, jsonOutput bool, name
 		if renderErr := render(out, true, protocol.VMStatus, response); renderErr != nil {
 			return renderErr
 		}
-		if e != nil {
-			return &ExitError{2, e}
+		if err != nil {
+			return &ExitError{2, err}
 		}
 		return nil
 	}
-	if e != nil {
-		return e
+	if err != nil {
+		return err
 	}
-	_, e = fmt.Fprintln(out, "VM", name, "is ready")
-	return e
+	_, err = fmt.Fprintln(out, "VM", name, "is ready")
+	return err
 }

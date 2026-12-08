@@ -61,9 +61,9 @@ type kernelFile struct {
 // manifestHash identifies a kernel by its files. Paths are relative, so a
 // kernel's hash doesn't depend on where its files are stored.
 func manifestHash(files []model.KernelFile) (string, error) {
-	b, e := json.Marshal(files)
-	if e != nil {
-		return "", e
+	b, err := json.Marshal(files)
+	if err != nil {
+		return "", err
 	}
 	h := sha256.Sum256(b)
 	return hex.EncodeToString(h[:]), nil
@@ -77,7 +77,10 @@ func (c *Controller) putFile(in *os.File, want string) (stored bool, err error) 
 		return false, fmt.Errorf("invalid hash")
 	}
 	dest := c.blob(want)
-	if info, e := os.Lstat(dest); e == nil && info.Mode().IsRegular() {
+	// Already stored. A failed Lstat means it isn't; the next call sets
+	// err again.
+	var info os.FileInfo
+	if info, err = os.Lstat(dest); err == nil && info.Mode().IsRegular() {
 		return false, nil
 	}
 	if err = privateDir(filepath.Dir(dest)); err != nil {
@@ -166,21 +169,21 @@ func (c *Controller) selectFiles(src kernelSource) (files []sourceFile, release 
 		}
 	}()
 	open := func(dir string) (*os.Root, string, error) {
-		root, rel, source, e := c.openImport(dir)
-		if e != nil {
-			return nil, "", e
+		root, rel, source, err := c.openImport(dir)
+		if err != nil {
+			return nil, "", err
 		}
 		roots = append(roots, root)
-		info, e := root.Stat(rel)
-		if e != nil {
-			return nil, "", e
+		info, err := root.Stat(rel)
+		if err != nil {
+			return nil, "", err
 		}
 		if !info.IsDir() {
 			return nil, "", fmt.Errorf("%s must be a directory", dir)
 		}
-		tree, e := root.OpenRoot(rel)
-		if e != nil {
-			return nil, "", e
+		tree, err := root.OpenRoot(rel)
+		if err != nil {
+			return nil, "", err
 		}
 		roots = append(roots, tree)
 		return tree, source, nil
@@ -207,9 +210,8 @@ func (c *Controller) selectFiles(src kernelSource) (files []sourceFile, release 
 		}
 		add(tree, canonical, copies, "")
 	} else {
-		candidates, e := collectKernelFiles(tree.FS())
-		if e != nil {
-			err = e
+		var candidates []string
+		if candidates, err = collectKernelFiles(tree.FS()); err != nil {
 			return
 		}
 		copies := []kernelCopy{}
@@ -231,24 +233,24 @@ func (c *Controller) selectFiles(src kernelSource) (files []sourceFile, release 
 	}
 	extras := map[string]string{}
 	for _, dir := range src.moduleDirs {
-		root, source, e := open(dir)
-		if e != nil {
-			err = e
+		var root *os.Root
+		var source string
+		if root, source, err = open(dir); err != nil {
 			return
 		}
 		mods = append(mods, source)
-		e = fs.WalkDir(root.FS(), ".", func(p string, d fs.DirEntry, e error) error {
-			if e != nil {
-				return e
+		err = fs.WalkDir(root.FS(), ".", func(file string, entry fs.DirEntry, err error) error {
+			if err != nil {
+				return err
 			}
-			name := d.Name()
+			name := entry.Name()
 			module := strings.HasSuffix(name, ".ko")
 			debug := src.guestOS == model.FreeBSD && strings.HasSuffix(name, ".ko.debug")
-			if d.IsDir() || !module && !debug {
+			if entry.IsDir() || !module && !debug {
 				return nil
 			}
-			if !d.Type().IsRegular() {
-				return fmt.Errorf("module is not a regular file: %s", p)
+			if !entry.Type().IsRegular() {
+				return fmt.Errorf("module is not a regular file: %s", file)
 			}
 			if own[name] {
 				return fmt.Errorf("module %s is also in the kernel's tree; the guest would load only one of them", name)
@@ -268,16 +270,15 @@ func (c *Controller) selectFiles(src kernelSource) (files []sourceFile, release 
 				to = "lib/modules/" + release + "/extra/" + name
 			}
 			files = append(files, sourceFile{
-				from: p,
+				from: file,
 				to:   to,
 				role: role,
-				key:  source + "/" + p,
+				key:  source + "/" + file,
 				root: root,
 			})
 			return nil
 		})
-		if e != nil {
-			err = e
+		if err != nil {
 			return
 		}
 	}
@@ -289,14 +290,14 @@ func (c *Controller) selectFiles(src kernelSource) (files []sourceFile, release 
 // stat cache, when given, skips hashing unchanged source files and is
 // updated.
 func (c *Controller) takeKernel(src kernelSource, cache statCache) (model.Kernel, error) {
-	var k model.Kernel
-	limit, e := config.SizeBytes(c.Config.BuildMaxBytes)
-	if e != nil {
-		return k, e
+	var kern model.Kernel
+	limit, err := config.SizeBytes(c.Config.BuildMaxBytes)
+	if err != nil {
+		return kern, err
 	}
-	files, release, roots, canonical, mods, e := c.selectFiles(src)
-	if e != nil {
-		return k, e
+	files, release, roots, canonical, mods, err := c.selectFiles(src)
+	if err != nil {
+		return kern, err
 	}
 	defer func() {
 		for _, r := range roots {
@@ -305,90 +306,90 @@ func (c *Controller) takeKernel(src kernelSource, cache statCache) (model.Kernel
 	}()
 	var total uint64
 	seen := map[string]bool{}
-	for _, f := range files {
-		in, e := openRegular(f.root, f.from)
-		if e != nil {
-			return k, e
+	for _, file := range files {
+		in, err := openRegular(file.root, file.from)
+		if err != nil {
+			return kern, err
 		}
-		info, e := in.Stat()
-		if e != nil {
+		info, err := in.Stat()
+		if err != nil {
 			_ = in.Close()
-			return k, e
+			return kern, err
 		}
 		if total += uint64(info.Size()); total > limit {
 			_ = in.Close()
-			return k, fmt.Errorf("the kernel's files exceed build_max_bytes (%s)", c.Config.BuildMaxBytes)
+			return kern, fmt.Errorf("the kernel's files exceed build_max_bytes (%s)", c.Config.BuildMaxBytes)
 		}
 		key, statOK := statOf(info)
 		hash := ""
-		if cached, ok := cache[f.key]; ok && statOK && cached.Stat == key {
+		if cached, ok := cache[file.key]; ok && statOK && cached.Stat == key {
 			hash = cached.Hash
 		}
 		if hash == "" || !exists(c.blob(hash)) {
-			if hash, e = hashOpen(in); e != nil {
+			if hash, err = hashOpen(in); err != nil {
 				_ = in.Close()
-				return k, e
+				return kern, err
 			}
 		}
-		stored, e := c.putFile(in, hash)
+		stored, err := c.putFile(in, hash)
 		_ = in.Close()
-		if e != nil {
-			return k, fmt.Errorf("%s: %w", f.from, e)
+		if err != nil {
+			return kern, fmt.Errorf("%s: %w", file.from, err)
 		}
 		if stored && !seen[hash] {
-			k.NewBytes += uint64(info.Size())
+			kern.NewBytes += uint64(info.Size())
 		}
 		seen[hash] = true
 		if cache != nil && statOK {
-			cache[f.key] = struct {
+			cache[file.key] = struct {
 				Stat statKey `json:"stat"`
 				Hash string  `json:"hash"`
 			}{key, hash}
 		}
-		k.Files = append(k.Files, model.KernelFile{
-			Path:   filepath.FromSlash(f.to),
+		kern.Files = append(kern.Files, model.KernelFile{
+			Path:   filepath.FromSlash(file.to),
 			SHA256: hash,
 			Bytes:  uint64(info.Size()),
-			Role:   f.role,
+			Role:   file.role,
 		})
 	}
 	arch := ""
-	for _, f := range k.Files {
-		fileArch, e := elfArch(c.blob(f.SHA256))
-		if e != nil {
-			return k, fmt.Errorf("%s: %w", f.Path, e)
+	for _, f := range kern.Files {
+		fileArch, err := elfArch(c.blob(f.SHA256))
+		if err != nil {
+			return kern, fmt.Errorf("%s: %w", f.Path, err)
 		}
 		if fileArch != "" && arch != "" && fileArch != arch {
-			return k, fmt.Errorf("%s is for %s but other files are for %s", f.Path, fileArch, arch)
+			return kern, fmt.Errorf("%s is for %s but other files are for %s", f.Path, fileArch, arch)
 		}
 		arch = cmp.Or(arch, fileArch)
 	}
-	if e = c.checkComplete(k.Files, src.guestOS, release); e != nil {
-		return k, e
+	if err = c.checkComplete(kern.Files, src.guestOS, release); err != nil {
+		return kern, err
 	}
 	if arch = cmp.Or(arch, model.AMD64); arch != model.AMD64 {
 		if src.guestOS != model.FreeBSD {
-			return k, fmt.Errorf("%s kernels must be FreeBSD", arch)
+			return kern, fmt.Errorf("%s kernels must be FreeBSD", arch)
 		}
-		k.ArchName = arch
+		kern.ArchName = arch
 	}
-	if k.ManifestSHA256, e = manifestHash(k.Files); e != nil {
-		return k, e
+	if kern.ManifestSHA256, err = manifestHash(kern.Files); err != nil {
+		return kern, err
 	}
-	k.Record, k.SourceKind, k.Source, k.ModuleDirs, k.Release, k.CreatedAt = model.NewRecord(), src.kind, canonical, mods, release, c.now()
+	kern.Record, kern.SourceKind, kern.Source, kern.ModuleDirs, kern.Release, kern.CreatedAt = model.NewRecord(), src.kind, canonical, mods, release, c.now()
 	if src.guestOS != model.FreeBSD {
-		k.GuestOSName = src.guestOS
+		kern.GuestOSName = src.guestOS
 	}
-	return k, nil
+	return kern, nil
 }
 
 func hashOpen(f *os.File) (string, error) {
-	if _, e := f.Seek(0, io.SeekStart); e != nil {
-		return "", e
+	if _, err := f.Seek(0, io.SeekStart); err != nil {
+		return "", err
 	}
 	h := sha256.New()
-	if _, e := io.Copy(h, f); e != nil {
-		return "", e
+	if _, err := io.Copy(h, f); err != nil {
+		return "", err
 	}
 	return hex.EncodeToString(h.Sum(nil)), nil
 }
@@ -401,28 +402,28 @@ func (c *Controller) checkComplete(files []model.KernelFile, guestOS, release st
 	for _, f := range files {
 		byPath[filepath.ToSlash(f.Path)] = f
 	}
-	for _, f := range files {
-		p := filepath.ToSlash(f.Path)
+	for _, file := range files {
+		rel := filepath.ToSlash(file.Path)
 		switch {
-		case guestOS == model.FreeBSD && (path.Base(p) == "kernel" || strings.HasSuffix(p, ".ko")):
-			name, crc, ok, e := debugLink(c.blob(f.SHA256))
-			if e != nil || !ok {
+		case guestOS == model.FreeBSD && (path.Base(rel) == "kernel" || strings.HasSuffix(rel, ".ko")):
+			name, crc, ok, err := debugLink(c.blob(file.SHA256))
+			if err != nil || !ok {
 				continue // not an ELF file, or stripped without a link
 			}
-			debug, found := byPath[path.Join(path.Dir(p), name)]
+			debug, found := byPath[path.Join(path.Dir(rel), name)]
 			if !found {
-				return fmt.Errorf("%s names debug file %s, which is missing; is the build complete?", p, name)
+				return fmt.Errorf("%s names debug file %s, which is missing; is the build complete?", rel, name)
 			}
-			got, e := crcFile(c.blob(debug.SHA256))
-			if e != nil {
-				return e
+			got, err := crcFile(c.blob(debug.SHA256))
+			if err != nil {
+				return err
 			}
 			if got != crc {
-				return fmt.Errorf("%s doesn't match %s; the build is in progress or failed", p, debug.Path)
+				return fmt.Errorf("%s doesn't match %s; the build is in progress or failed", rel, debug.Path)
 			}
-		case guestOS == model.Linux && p == linuxKernel && release != "":
-			version, e := bzImageVersion(c.blob(f.SHA256))
-			if e != nil || version == "" {
+		case guestOS == model.Linux && rel == linuxKernel && release != "":
+			version, err := bzImageVersion(c.blob(file.SHA256))
+			if err != nil || version == "" {
 				continue // not a bzImage with a version string
 			}
 			if v, _, _ := strings.Cut(version, " "); v != release {
@@ -435,8 +436,8 @@ func (c *Controller) checkComplete(files []model.KernelFile, guestOS, release st
 
 // debugLink reads the .gnu_debuglink section: a file name, padding to four
 // bytes, and the CRC32 of the debug file.
-func debugLink(p string) (name string, crc uint32, ok bool, err error) {
-	f, err := elf.Open(p)
+func debugLink(file string) (name string, crc uint32, ok bool, err error) {
+	f, err := elf.Open(file)
 	if err != nil {
 		return "", 0, false, err
 	}
@@ -451,36 +452,36 @@ func debugLink(p string) (name string, crc uint32, ok bool, err error) {
 	}
 	end := bytes.IndexByte(b, 0)
 	if end <= 0 {
-		return "", 0, false, fmt.Errorf("bad .gnu_debuglink in %s", p)
+		return "", 0, false, fmt.Errorf("bad .gnu_debuglink in %s", file)
 	}
 	at := (end + 4) &^ 3
 	if at+4 > len(b) || strings.ContainsAny(string(b[:end]), "/\\") {
-		return "", 0, false, fmt.Errorf("bad .gnu_debuglink in %s", p)
+		return "", 0, false, fmt.Errorf("bad .gnu_debuglink in %s", file)
 	}
 	return string(b[:end]), f.ByteOrder.Uint32(b[at:]), true, nil
 }
 
 func crcFile(p string) (uint32, error) {
-	f, e := os.Open(p)
-	if e != nil {
-		return 0, e
+	f, err := os.Open(p)
+	if err != nil {
+		return 0, err
 	}
 	defer func() { _ = f.Close() }()
 	h := crc32.NewIEEE()
-	_, e = io.Copy(h, f)
-	return h.Sum32(), e
+	_, err = io.Copy(h, f)
+	return h.Sum32(), err
 }
 
 // bzImageVersion reads the version string a Linux bzImage's setup header
 // points to, or "" when the file isn't a bzImage.
-func bzImageVersion(p string) (string, error) {
-	f, e := os.Open(p)
-	if e != nil {
-		return "", e
+func bzImageVersion(file string) (string, error) {
+	f, err := os.Open(file)
+	if err != nil {
+		return "", err
 	}
 	defer func() { _ = f.Close() }()
 	h := make([]byte, 0x210)
-	if _, e = io.ReadFull(f, h); e != nil || string(h[0x202:0x206]) != "HdrS" {
+	if _, err = io.ReadFull(f, h); err != nil || string(h[0x202:0x206]) != "HdrS" {
 		return "", nil
 	}
 	offset := int64(binary.LittleEndian.Uint16(h[0x20e:])) + 0x200
@@ -504,89 +505,89 @@ func kernelKind(kind string) (string, error) {
 }
 
 func (c *Controller) registerKernel(r protocol.Request) (model.Kernel, error) {
-	var k model.Kernel
-	kind, e := kernelKind(r.Kind)
-	if e != nil {
-		return k, e
+	var kern model.Kernel
+	kind, err := kernelKind(r.Kind)
+	if err != nil {
+		return kern, err
 	}
-	osName, e := guestOS(r.GuestOS)
-	if e != nil {
-		return k, e
+	osName, err := guestOS(r.GuestOS)
+	if err != nil {
+		return kern, err
 	}
 	if exists(c.kernelPath(r.Name)) {
-		return k, fmt.Errorf("kernel %s already exists", r.Name)
+		return kern, fmt.Errorf("kernel %s already exists", r.Name)
 	}
-	if k, e = c.takeKernel(kernelSource{
+	if kern, err = c.takeKernel(kernelSource{
 		dir:        r.Source,
 		kind:       kind,
 		guestOS:    osName,
 		moduleDirs: r.ModuleDirs,
-	}, nil); e != nil {
-		return k, e
+	}, nil); err != nil {
+		return kern, err
 	}
-	k.Name = r.Name
-	if e = store.Write(c.kernelPath(r.Name), k); e != nil {
-		return k, e
+	kern.Name = r.Name
+	if err = store.Write(c.kernelPath(r.Name), kern); err != nil {
+		return kern, err
 	}
-	return k, c.collectGarbage()
+	return kern, c.collectGarbage()
 }
 
 // namedKernel reads a named kernel.
 func (c *Controller) namedKernel(name string) (model.Kernel, error) {
-	var k model.Kernel
-	if e := config.Name(name); e != nil {
-		return k, e
+	var kern model.Kernel
+	if err := config.Name(name); err != nil {
+		return kern, err
 	}
-	if e := store.Read(c.kernelPath(name), &k); e != nil {
-		if errors.Is(e, fs.ErrNotExist) {
-			return k, fmt.Errorf("no kernel named %s", name)
+	if err := store.Read(c.kernelPath(name), &kern); err != nil {
+		if errors.Is(err, fs.ErrNotExist) {
+			return kern, fmt.Errorf("no kernel named %s", name)
 		}
-		return k, e
+		return kern, err
 	}
-	if k.Name != name {
-		return k, fmt.Errorf("kernel record %s doesn't match its name", name)
+	if kern.Name != name {
+		return kern, fmt.Errorf("kernel record %s doesn't match its name", name)
 	}
-	return k, nil
+	return kern, nil
 }
 
 // generation reads generation n of a VM.
 func (c *Controller) generation(vm string, n uint32) (model.Kernel, error) {
-	var k model.Kernel
-	if e := store.Read(c.generationPath(vm, n), &k); e != nil {
-		if errors.Is(e, fs.ErrNotExist) {
-			return k, fmt.Errorf("VM %s has no generation %d", vm, n)
+	var kern model.Kernel
+	if err := store.Read(c.generationPath(vm, n), &kern); err != nil {
+		if errors.Is(err, fs.ErrNotExist) {
+			return kern, fmt.Errorf("VM %s has no generation %d", vm, n)
 		}
-		return k, e
+		return kern, err
 	}
-	if k.VM != vm || k.Generation != n || k.Name != generationName(vm, n) {
-		return k, fmt.Errorf("generation record %d of %s doesn't match", n, vm)
+	if kern.VM != vm || kern.Generation != n || kern.Name != generationName(vm, n) {
+		return kern, fmt.Errorf("generation record %d of %s doesn't match", n, vm)
 	}
-	return k, nil
+	return kern, nil
 }
 
-// kernelFor is the kernel v boots next.
-func (c *Controller) kernelFor(v model.VM) (model.Kernel, error) {
-	if v.Build != nil {
-		return c.generation(v.Name, v.Generation)
+// kernelFor is the kernel vm boots next.
+func (c *Controller) kernelFor(vm model.VM) (model.Kernel, error) {
+	if vm.Build != nil {
+		return c.generation(vm.Name, vm.Generation)
 	}
-	return c.namedKernel(v.Kernel)
+	return c.namedKernel(vm.Kernel)
 }
 
 // verifiedKernel returns a kernel's stored files after checking each against
 // its recorded hash, so a tampered store can't reach a guest or analyzer.
-func (c *Controller) verifiedKernel(k model.Kernel) ([]kernelFile, error) {
+func (c *Controller) verifiedKernel(kern model.Kernel) ([]kernelFile, error) {
 	out := []kernelFile{}
-	for _, f := range k.Files {
+	for _, f := range kern.Files {
 		if !filepath.IsLocal(f.Path) || !hashRE.MatchString(f.SHA256) {
 			return nil, fmt.Errorf("unsafe kernel file %s", f.Path)
 		}
 		abs := c.blob(f.SHA256)
-		hash, e := hashFile(abs)
-		if e != nil {
-			return nil, fmt.Errorf("kernel %s: %s: %w", k.Name, f.Path, e)
+		hash, err := hashFile(abs)
+		if err != nil {
+			return nil, fmt.Errorf("kernel %s: %s: %w", kern.Name, f.Path, err)
 		}
 		if hash != f.SHA256 {
-			return nil, fmt.Errorf("kernel %s: checksum mismatch for %s", k.Name, f.Path)
+			return nil, fmt.Errorf("kernel %s: checksum mismatch for %s", kern.Name, f.Path)
 		}
 		out = append(out, kernelFile{filepath.ToSlash(f.Path), abs, f.Role})
 	}
@@ -605,119 +606,119 @@ func kernelChoice(r protocol.Request) (named string, build *model.Build, err err
 		}
 		return r.Kernel, nil, config.Name(r.Kernel)
 	case r.Build != "":
-		kind, e := kernelKind(r.Kind)
+		kind, err := kernelKind(r.Kind)
 		return "", &model.Build{
 			Source:     r.Build,
 			ModuleDirs: r.ModuleDirs,
 			Kind:       kind,
-		}, e
+		}, err
 	}
 	return "", nil, fmt.Errorf("a VM needs --kernel NAME or --build DIR")
 }
 
-// takeGeneration stores a new generation of v's build if the build changed,
-// and makes the newest generation v's current one. It reports whether a
+// takeGeneration stores a new generation of vm's build if the build changed,
+// and makes the newest generation vm's current one. It reports whether a
 // generation was made.
-func (c *Controller) takeGeneration(v *model.VM, guestOS string) (model.Kernel, bool, error) {
-	var k model.Kernel
-	if v.Build == nil {
-		return k, false, fmt.Errorf("VM %s boots kernel %s and has no build", v.Name, v.Kernel)
+func (c *Controller) takeGeneration(vm *model.VM, guestOS string) (model.Kernel, bool, error) {
+	var kern model.Kernel
+	if vm.Build == nil {
+		return kern, false, fmt.Errorf("VM %s boots kernel %s and has no build", vm.Name, vm.Kernel)
 	}
-	if e := privateDir(c.generationDir(v.Name)); e != nil {
-		return k, false, e
+	if err := privateDir(c.generationDir(vm.Name)); err != nil {
+		return kern, false, err
 	}
-	cachePath := filepath.Join(c.generationDir(v.Name), "cache.json")
+	cachePath := filepath.Join(c.generationDir(vm.Name), "cache.json")
 	cache := statCache{}
-	if b, e := os.ReadFile(cachePath); e == nil {
+	if b, err := os.ReadFile(cachePath); err == nil {
 		_ = json.Unmarshal(b, &cache)
 	}
-	k, e := c.takeKernel(kernelSource{
-		dir:        v.Build.Source,
-		kind:       v.Build.Kind,
+	kern, err := c.takeKernel(kernelSource{
+		dir:        vm.Build.Source,
+		kind:       vm.Build.Kind,
 		guestOS:    guestOS,
-		moduleDirs: v.Build.ModuleDirs,
+		moduleDirs: vm.Build.ModuleDirs,
 	}, cache)
-	if e != nil {
-		return k, false, e
+	if err != nil {
+		return kern, false, err
 	}
-	if b, e := json.Marshal(cache); e == nil {
+	if b, err := json.Marshal(cache); err == nil {
 		_ = os.WriteFile(cachePath, b, 0600)
 	}
-	gens, e := c.generations(v.Name)
-	if e != nil {
-		return k, false, e
+	gens, err := c.generations(vm.Name)
+	if err != nil {
+		return kern, false, err
 	}
 	if len(gens) > 0 {
 		last := gens[len(gens)-1]
-		if last.ManifestSHA256 == k.ManifestSHA256 {
-			v.Generation = last.Generation
+		if last.ManifestSHA256 == kern.ManifestSHA256 {
+			vm.Generation = last.Generation
 			return last, false, nil
 		}
 		before := map[string]string{}
 		for _, f := range last.Files {
 			before[f.Path] = f.SHA256
 		}
-		for _, f := range k.Files {
+		for _, f := range kern.Files {
 			if before[f.Path] != f.SHA256 {
-				k.Changed = append(k.Changed, f.Path)
+				kern.Changed = append(kern.Changed, f.Path)
 			}
 			delete(before, f.Path)
 		}
 		for p := range before {
-			k.Changed = append(k.Changed, p+" (removed)")
+			kern.Changed = append(kern.Changed, p+" (removed)")
 		}
-		slices.Sort(k.Changed)
-		k.Generation = last.Generation + 1
+		slices.Sort(kern.Changed)
+		kern.Generation = last.Generation + 1
 	} else {
-		k.Generation = 1
+		kern.Generation = 1
 	}
-	k.VM, k.Name = v.Name, generationName(v.Name, k.Generation)
-	if e = store.Write(c.generationPath(v.Name, k.Generation), k); e != nil {
-		return k, false, e
+	kern.VM, kern.Name = vm.Name, generationName(vm.Name, kern.Generation)
+	if err = store.Write(c.generationPath(vm.Name, kern.Generation), kern); err != nil {
+		return kern, false, err
 	}
-	v.Generation = k.Generation
-	return k, true, nil
+	vm.Generation = kern.Generation
+	return kern, true, nil
 }
 
 // generations lists a VM's generation records, oldest first.
 func (c *Controller) generations(vm string) ([]model.Kernel, error) {
-	entries, e := os.ReadDir(c.generationDir(vm))
-	if errors.Is(e, fs.ErrNotExist) {
+	entries, err := os.ReadDir(c.generationDir(vm))
+	if errors.Is(err, fs.ErrNotExist) {
 		return nil, nil
 	}
-	if e != nil {
-		return nil, e
+	if err != nil {
+		return nil, err
 	}
 	out := []model.Kernel{}
 	for _, entry := range entries {
-		n, e := strconv.ParseUint(strings.TrimSuffix(entry.Name(), ".json"), 10, 32)
-		if e != nil || !strings.HasSuffix(entry.Name(), ".json") {
+		n, err := strconv.ParseUint(strings.TrimSuffix(entry.Name(), ".json"), 10, 32)
+		if err != nil || !strings.HasSuffix(entry.Name(), ".json") {
 			continue
 		}
-		k, e := c.generation(vm, uint32(n))
-		if e != nil {
-			return nil, e
+		kern, err := c.generation(vm, uint32(n))
+		if err != nil {
+			return nil, err
 		}
-		out = append(out, k)
+		out = append(out, kern)
 	}
 	slices.SortFunc(out, func(a, b model.Kernel) int { return cmp.Compare(a.Generation, b.Generation) })
 	return out, nil
 }
 
-// pruneGenerations removes generations of v beyond generations_retain,
+// pruneGenerations removes generations of vm beyond generations_retain,
 // keeping its current and last-booted ones. Collected runs keep their own
 // copy of the kernel they used.
-func (c *Controller) pruneGenerations(v model.VM) error {
-	gens, e := c.generations(v.Name)
-	if e != nil {
-		return e
+func (c *Controller) pruneGenerations(vm model.VM) error {
+	gens, err := c.generations(vm.Name)
+	if err != nil {
+		return err
 	}
-	for i, k := range gens {
-		keep := len(gens)-i <= c.Config.GenerationsRetain || k.Generation == v.Generation ||
-			v.Booted != nil && v.Booted.Kernel == k.Name
+	for i, kern := range gens {
+		keep := len(gens)-i <= c.Config.GenerationsRetain || kern.Generation == vm.Generation ||
+			vm.Booted != nil && vm.Booted.Kernel == kern.Name
 		if !keep {
-			if e = os.Remove(c.generationPath(v.Name, k.Generation)); e != nil {
-				return e
+			if err = os.Remove(c.generationPath(vm.Name, kern.Generation)); err != nil {
+				return err
 			}
 		}
 	}
@@ -726,130 +727,130 @@ func (c *Controller) pruneGenerations(v model.VM) error {
 
 // buildVM takes a generation of a VM's build, for vm build.
 func (c *Controller) buildVM(name string) (model.Kernel, error) {
-	v, e := c.status(name)
-	if e != nil {
-		return model.Kernel{}, e
+	vm, err := c.status(name)
+	if err != nil {
+		return model.Kernel{}, err
 	}
-	k, made, e := c.takeGeneration(&v, v.GuestOS())
-	if e != nil {
-		return k, e
+	kern, made, err := c.takeGeneration(&vm, vm.GuestOS())
+	if err != nil {
+		return kern, err
 	}
 	if !made {
-		k.Changed = nil
+		kern.Changed = nil
 	}
-	if e = c.checkKernelFits(v, k); e != nil {
-		return k, e
+	if err = c.checkKernelFits(vm, kern); err != nil {
+		return kern, err
 	}
-	if e = c.save(v); e != nil {
-		return k, e
+	if err = c.save(vm); err != nil {
+		return kern, err
 	}
-	return k, errors.Join(c.pruneGenerations(v), c.collectGarbage())
+	return kern, errors.Join(c.pruneGenerations(vm), c.collectGarbage())
 }
 
 // checkKernelFits refuses a kernel for another guest OS or architecture.
-func (c *Controller) checkKernelFits(v model.VM, k model.Kernel) error {
+func (c *Controller) checkKernelFits(vm model.VM, kern model.Kernel) error {
 	switch {
-	case k.GuestOS() != v.GuestOS():
-		return fmt.Errorf("kernel %s is for %s but VM %s is a %s guest", k.Name, k.GuestOS(), v.Name, v.GuestOS())
-	case k.Arch() != v.Arch():
-		return fmt.Errorf("kernel %s is for %s but VM %s is %s", k.Name, k.Arch(), v.Name, v.Arch())
+	case kern.GuestOS() != vm.GuestOS():
+		return fmt.Errorf("kernel %s is for %s but VM %s is a %s guest", kern.Name, kern.GuestOS(), vm.Name, vm.GuestOS())
+	case kern.Arch() != vm.Arch():
+		return fmt.Errorf("kernel %s is for %s but VM %s is %s", kern.Name, kern.Arch(), vm.Name, vm.Arch())
 	}
-	return c.checkKernelMountsRoot(v, k)
+	return c.checkKernelMountsRoot(vm, kern)
 }
 
 // checkKernelMountsRoot refuses a kernel without ZFS for a VM whose
 // template has a ZFS root: the guest would install it and fail to mount
 // root. It runs for vm set-kernel and every start, which covers new
 // generations of a build.
-func (c *Controller) checkKernelMountsRoot(v model.VM, k model.Kernel) error {
-	if v.GuestOS() != model.FreeBSD || v.Provisioning() != model.ProvisionSeed {
+func (c *Controller) checkKernelMountsRoot(vm model.VM, kern model.Kernel) error {
+	if vm.GuestOS() != model.FreeBSD || vm.Provisioning() != model.ProvisionSeed {
 		return nil
 	}
-	var t model.Template
-	if e := store.Read(c.path("templates", v.Template), &t); e != nil || t.RootFS != model.RootZFS {
+	var tmpl model.Template
+	if err := store.Read(c.path("templates", vm.Template), &tmpl); err != nil || tmpl.RootFS != model.RootZFS {
 		// A template that can't be read tells nothing about the root.
 		return nil
 	}
-	ok, e := c.kernelHasZFS(k)
-	if e != nil {
-		return e
+	ok, err := c.kernelHasZFS(kern)
+	if err != nil {
+		return err
 	}
 	if !ok {
-		return fmt.Errorf("kernel %s has no ZFS (no zfs.ko and not built in), so VM %s couldn't mount its ZFS root", k.Name, v.Name)
+		return fmt.Errorf("kernel %s has no ZFS (no zfs.ko and not built in), so VM %s couldn't mount its ZFS root", kern.Name, vm.Name)
 	}
 	return nil
 }
 
 // setKernel switches a stopped VM to another named kernel or build.
 func (c *Controller) setKernel(r protocol.Request) (model.VM, error) {
-	v, e := c.status(r.Name)
-	if e != nil {
-		return v, e
+	vm, err := c.status(r.Name)
+	if err != nil {
+		return vm, err
 	}
-	if v.Phase == model.Running {
-		return v, fmt.Errorf("stop VM %s before changing its kernel", v.Name)
+	if vm.Phase == model.Running {
+		return vm, fmt.Errorf("stop VM %s before changing its kernel", vm.Name)
 	}
-	named, build, e := kernelChoice(r)
-	if e != nil {
-		return v, e
+	named, build, err := kernelChoice(r)
+	if err != nil {
+		return vm, err
 	}
-	next := v
+	next := vm
 	next.Kernel, next.Build = named, build
 	if build == nil {
 		next.Generation = 0
-		k, e := c.namedKernel(named)
-		if e != nil {
-			return v, e
+		kern, err := c.namedKernel(named)
+		if err != nil {
+			return vm, err
 		}
-		if e = c.checkKernelFits(next, k); e != nil {
-			return v, e
+		if err = c.checkKernelFits(next, kern); err != nil {
+			return vm, err
 		}
 	} else {
-		k, _, e := c.takeGeneration(&next, v.GuestOS())
-		if e != nil {
-			return v, e
+		kern, _, err := c.takeGeneration(&next, vm.GuestOS())
+		if err != nil {
+			return vm, err
 		}
-		if e = c.checkKernelFits(next, k); e != nil {
-			return v, e
+		if err = c.checkKernelFits(next, kern); err != nil {
+			return vm, err
 		}
 	}
-	if e = c.save(next); e != nil {
-		return v, e
+	if err = c.save(next); err != nil {
+		return vm, err
 	}
 	return next, errors.Join(c.pruneGenerations(next), c.collectGarbage())
 }
 
-// selectGeneration makes generation n v's current one, for vm start.
-func (c *Controller) selectGeneration(v *model.VM, n uint32) error {
-	if v.Build == nil {
-		return fmt.Errorf("VM %s boots kernel %s, which has no generations", v.Name, v.Kernel)
+// selectGeneration makes generation n vm's current one, for vm start.
+func (c *Controller) selectGeneration(vm *model.VM, n uint32) error {
+	if vm.Build == nil {
+		return fmt.Errorf("VM %s boots kernel %s, which has no generations", vm.Name, vm.Kernel)
 	}
-	if _, e := c.generation(v.Name, n); e != nil {
-		return e
+	if _, err := c.generation(vm.Name, n); err != nil {
+		return err
 	}
-	v.Generation = n
+	vm.Generation = n
 	return nil
 }
 
 // pinGeneration makes a generation a named kernel sharing its files.
 func (c *Controller) pinGeneration(r protocol.Request) (model.Kernel, error) {
-	var k model.Kernel
+	var kern model.Kernel
 	if r.Generation == nil {
-		return k, fmt.Errorf("a generation number is required")
+		return kern, fmt.Errorf("a generation number is required")
 	}
-	if e := config.Name(r.Kernel); e != nil {
-		return k, e
+	if err := config.Name(r.Kernel); err != nil {
+		return kern, err
 	}
 	if exists(c.kernelPath(r.Kernel)) {
-		return k, fmt.Errorf("kernel %s already exists", r.Kernel)
+		return kern, fmt.Errorf("kernel %s already exists", r.Kernel)
 	}
-	k, e := c.generation(r.Name, *r.Generation)
-	if e != nil {
-		return k, e
+	kern, err := c.generation(r.Name, *r.Generation)
+	if err != nil {
+		return kern, err
 	}
-	k.Source = fmt.Sprintf("%s (%s)", k.Name, k.Source)
-	k.Name, k.VM, k.Generation, k.Changed, k.NewBytes, k.CreatedAt = r.Kernel, "", 0, nil, 0, c.now()
-	return k, store.Write(c.kernelPath(r.Kernel), k)
+	kern.Source = fmt.Sprintf("%s (%s)", kern.Name, kern.Source)
+	kern.Name, kern.VM, kern.Generation, kern.Changed, kern.NewBytes, kern.CreatedAt = r.Kernel, "", 0, nil, 0, c.now()
+	return kern, store.Write(c.kernelPath(r.Kernel), kern)
 }
 
 // KernelUse is how kernel_list and vm_generations report a kernel.
@@ -871,89 +872,89 @@ type manifests struct {
 }
 
 func (c *Controller) allManifests() (manifests, error) {
-	var m manifests
-	var e error
-	if m.named, e = store.List[model.Kernel](c.stateDir("kernels")); e != nil {
-		return m, e
+	var all manifests
+	var err error
+	if all.named, err = store.List[model.Kernel](c.stateDir("kernels")); err != nil {
+		return all, err
 	}
-	vms, e := os.ReadDir(filepath.Join(c.Config.StateRoot, "generations"))
-	if e != nil && !errors.Is(e, fs.ErrNotExist) {
-		return m, e
+	vms, err := os.ReadDir(filepath.Join(c.Config.StateRoot, "generations"))
+	if err != nil && !errors.Is(err, fs.ErrNotExist) {
+		return all, err
 	}
 	for _, d := range vms {
-		gens, e := c.generations(d.Name())
-		if e != nil {
-			return m, e
+		gens, err := c.generations(d.Name())
+		if err != nil {
+			return all, err
 		}
-		m.generations = append(m.generations, gens...)
+		all.generations = append(all.generations, gens...)
 	}
-	runs, e := os.ReadDir(c.Config.ArtifactRoot)
-	if e != nil && !errors.Is(e, fs.ErrNotExist) {
-		return m, e
+	runs, err := os.ReadDir(c.Config.ArtifactRoot)
+	if err != nil && !errors.Is(err, fs.ErrNotExist) {
+		return all, err
 	}
-	for _, d := range runs {
-		if !d.IsDir() {
+	for _, entry := range runs {
+		if !entry.IsDir() {
 			continue
 		}
-		k, e := runKernel(filepath.Join(c.Config.ArtifactRoot, d.Name()))
+		kern, err := runKernel(filepath.Join(c.Config.ArtifactRoot, entry.Name()))
 		switch {
-		case errors.Is(e, fs.ErrNotExist):
+		case errors.Is(err, fs.ErrNotExist):
 			// A collection that failed before recording its kernel refers
 			// to no stored files.
-		case e != nil:
+		case err != nil:
 			// A run that can't be read, corrupt or from a newer vmlab,
 			// might still need its files: keep everything rather than
 			// break its analysis.
-			return m, fmt.Errorf("run %s: %w", d.Name(), e)
+			return all, fmt.Errorf("run %s: %w", entry.Name(), err)
 		default:
-			m.runs = append(m.runs, k)
+			all.runs = append(all.runs, kern)
 		}
 	}
-	return m, nil
+	return all, nil
 }
 
 // runKernel reads the kernel a collected run used. Runs collected before
 // kernels replaced symbol sets have symbols.json, with the same fields.
 func runKernel(dir string) (model.Kernel, error) {
-	var k model.Kernel
-	e := store.Read(filepath.Join(dir, "kernel.json"), &k)
-	if errors.Is(e, fs.ErrNotExist) {
-		e = store.Read(filepath.Join(dir, "symbols.json"), &k)
+	var kern model.Kernel
+	err := store.Read(filepath.Join(dir, "kernel.json"), &kern)
+	if errors.Is(err, fs.ErrNotExist) {
+		err = store.Read(filepath.Join(dir, "symbols.json"), &kern)
 	}
-	return k, e
+	return kern, err
 }
 
 // collectGarbage removes stored files no kernel lists.
 func (c *Controller) collectGarbage() error {
-	m, e := c.allManifests()
-	if e != nil {
-		return e
+	all, err := c.allManifests()
+	if err != nil {
+		return err
 	}
 	live := map[string]bool{}
-	for _, list := range [][]model.Kernel{m.named, m.generations, m.runs} {
-		for _, k := range list {
-			for _, f := range k.Files {
+	for _, list := range [][]model.Kernel{all.named, all.generations, all.runs} {
+		for _, kern := range list {
+			for _, f := range kern.Files {
 				live[f.SHA256] = true
 			}
 		}
 	}
 	root := filepath.Join(c.storeDir(), "sha256")
-	dirs, e := os.ReadDir(root)
-	if errors.Is(e, fs.ErrNotExist) {
+	dirs, err := os.ReadDir(root)
+	if errors.Is(err, fs.ErrNotExist) {
 		return nil
 	}
-	if e != nil {
-		return e
+	if err != nil {
+		return err
 	}
 	for _, d := range dirs {
-		files, e := os.ReadDir(filepath.Join(root, d.Name()))
-		if e != nil {
-			return e
+		files, err := os.ReadDir(filepath.Join(root, d.Name()))
+		if err != nil {
+			return err
 		}
 		for _, f := range files {
 			if !live[f.Name()] {
-				if e = os.Remove(filepath.Join(root, d.Name(), f.Name())); e != nil {
-					return e
+				if err = os.Remove(filepath.Join(root, d.Name(), f.Name())); err != nil {
+					return err
 				}
 			}
 		}
@@ -964,33 +965,33 @@ func (c *Controller) collectGarbage() error {
 // storeBytes is the size of the content store.
 func (c *Controller) storeBytes() (uint64, error) {
 	var total uint64
-	e := filepath.WalkDir(filepath.Join(c.storeDir(), "sha256"), func(_ string, d fs.DirEntry, e error) error {
-		if e != nil {
-			if errors.Is(e, fs.ErrNotExist) {
+	err := filepath.WalkDir(filepath.Join(c.storeDir(), "sha256"), func(_ string, d fs.DirEntry, err error) error {
+		if err != nil {
+			if errors.Is(err, fs.ErrNotExist) {
 				return nil
 			}
-			return e
+			return err
 		}
 		if d.Type().IsRegular() {
-			info, e := d.Info()
-			if e != nil {
-				return e
+			info, err := d.Info()
+			if err != nil {
+				return err
 			}
 			total += uint64(info.Size())
 		}
 		return nil
 	})
-	return total, e
+	return total, err
 }
 
 // kernelStoreCheck reports the content store's size for host doctor.
 func (c *Controller) kernelStoreCheck() protocol.DoctorCheck {
-	n, e := c.storeBytes()
-	if e != nil {
+	n, err := c.storeBytes()
+	if err != nil {
 		return protocol.DoctorCheck{
 			Name:   "kernel-store",
 			OK:     false,
-			Detail: e.Error(),
+			Detail: err.Error(),
 		}
 	}
 	return protocol.DoctorCheck{
@@ -1001,12 +1002,12 @@ func (c *Controller) kernelStoreCheck() protocol.DoctorCheck {
 }
 
 // usage reports each kernel's size, the bytes only it holds, and its users.
-func (c *Controller) usage(kernels []model.Kernel, m manifests) ([]KernelUse, error) {
+func (c *Controller) usage(kernels []model.Kernel, all manifests) ([]KernelUse, error) {
 	refs := map[string]int{}
-	for _, list := range [][]model.Kernel{m.named, m.generations, m.runs} {
-		for _, k := range list {
+	for _, list := range [][]model.Kernel{all.named, all.generations, all.runs} {
+		for _, kern := range list {
 			seen := map[string]bool{}
-			for _, f := range k.Files {
+			for _, f := range kern.Files {
 				if !seen[f.SHA256] {
 					refs[f.SHA256]++
 					seen[f.SHA256] = true
@@ -1014,70 +1015,70 @@ func (c *Controller) usage(kernels []model.Kernel, m manifests) ([]KernelUse, er
 			}
 		}
 	}
-	vms, e := store.List[model.VM](c.stateDir("vms"))
-	if e != nil {
-		return nil, e
+	vms, err := store.List[model.VM](c.stateDir("vms"))
+	if err != nil {
+		return nil, err
 	}
 	out := []KernelUse{}
-	for _, k := range kernels {
-		u := KernelUse{Kernel: k, VMs: []string{}}
+	for _, kern := range kernels {
+		use := KernelUse{Kernel: kern, VMs: []string{}}
 		seen := map[string]bool{}
-		for _, f := range k.Files {
-			u.Bytes += f.Bytes
+		for _, f := range kern.Files {
+			use.Bytes += f.Bytes
 			if !seen[f.SHA256] && refs[f.SHA256] == 1 {
-				u.UniqueBytes += f.Bytes
+				use.UniqueBytes += f.Bytes
 			}
 			seen[f.SHA256] = true
 		}
-		for _, v := range vms {
-			if v.Build == nil && v.Kernel == k.Name || v.Build != nil && v.Name == k.VM && v.Generation == k.Generation {
-				u.VMs = append(u.VMs, v.Name)
+		for _, vm := range vms {
+			if vm.Build == nil && vm.Kernel == kern.Name || vm.Build != nil && vm.Name == kern.VM && vm.Generation == kern.Generation {
+				use.VMs = append(use.VMs, vm.Name)
 			}
-			if v.Name == k.VM && v.Booted != nil && v.Booted.Kernel == k.Name {
-				u.BootedNow = true
+			if vm.Name == kern.VM && vm.Booted != nil && vm.Booted.Kernel == kern.Name {
+				use.BootedNow = true
 			}
-			if v.Name == k.VM && v.Build != nil && v.Generation == k.Generation {
-				u.Current = true
-			}
-		}
-		for _, r := range m.runs {
-			if r.ManifestSHA256 == k.ManifestSHA256 {
-				u.Runs++
+			if vm.Name == kern.VM && vm.Build != nil && vm.Generation == kern.Generation {
+				use.Current = true
 			}
 		}
-		for _, n := range m.named {
-			if k.VM != "" && n.ManifestSHA256 == k.ManifestSHA256 {
-				u.PinnedAs = append(u.PinnedAs, n.Name)
+		for _, r := range all.runs {
+			if r.ManifestSHA256 == kern.ManifestSHA256 {
+				use.Runs++
 			}
 		}
-		out = append(out, u)
+		for _, n := range all.named {
+			if kern.VM != "" && n.ManifestSHA256 == kern.ManifestSHA256 {
+				use.PinnedAs = append(use.PinnedAs, n.Name)
+			}
+		}
+		out = append(out, use)
 	}
 	return out, nil
 }
 
 func (c *Controller) listKernels() ([]KernelUse, error) {
-	m, e := c.allManifests()
-	if e != nil {
-		return nil, e
+	m, err := c.allManifests()
+	if err != nil {
+		return nil, err
 	}
 	return c.usage(m.named, m)
 }
 
 func (c *Controller) listGenerations(name string) ([]KernelUse, error) {
-	v, e := c.load(name)
-	if e != nil {
-		return nil, e
+	vm, err := c.load(name)
+	if err != nil {
+		return nil, err
 	}
-	if v.Build == nil {
-		return nil, fmt.Errorf("VM %s boots kernel %s and has no generations", name, v.Kernel)
+	if vm.Build == nil {
+		return nil, fmt.Errorf("VM %s boots kernel %s and has no generations", name, vm.Kernel)
 	}
-	m, e := c.allManifests()
-	if e != nil {
-		return nil, e
+	m, err := c.allManifests()
+	if err != nil {
+		return nil, err
 	}
-	gens, e := c.generations(name)
-	if e != nil {
-		return nil, e
+	gens, err := c.generations(name)
+	if err != nil {
+		return nil, err
 	}
 	return c.usage(gens, m)
 }
@@ -1085,23 +1086,23 @@ func (c *Controller) listGenerations(name string) ([]KernelUse, error) {
 // removeKernel deletes a named kernel no VM uses. Collected runs keep their
 // own copy of the kernel they used, so their files stay.
 func (c *Controller) removeKernel(name string) error {
-	if _, e := c.namedKernel(name); e != nil {
-		return e
+	if _, err := c.namedKernel(name); err != nil {
+		return err
 	}
-	vms, e := store.List[model.VM](c.stateDir("vms"))
-	if e != nil {
-		return e
+	vms, err := store.List[model.VM](c.stateDir("vms"))
+	if err != nil {
+		return err
 	}
 	users, booted := []string{}, []string{}
-	for _, v := range vms {
+	for _, vm := range vms {
 		switch {
-		case v.Build == nil && v.Kernel == name:
-			users = append(users, v.Name)
+		case vm.Build == nil && vm.Kernel == name:
+			users = append(users, vm.Name)
 		// A VM that booted this kernel and hasn't been collected since may
 		// hold a dump that needs it: collection records the kernel with the
 		// run, which keeps its files.
-		case v.Booted != nil && v.Booted.Kernel == name && v.Phase != model.Collected:
-			booted = append(booted, v.Name)
+		case vm.Booted != nil && vm.Booted.Kernel == name && vm.Phase != model.Collected:
+			booted = append(booted, vm.Name)
 		}
 	}
 	if len(users) > 0 {
@@ -1110,8 +1111,8 @@ func (c *Controller) removeKernel(name string) error {
 	if len(booted) > 0 {
 		return fmt.Errorf("kernel %s was last booted by %s, whose crash dump would need it; run collect, start them on another kernel, or destroy them first", name, strings.Join(booted, ", "))
 	}
-	if e = os.Remove(c.kernelPath(name)); e != nil {
-		return e
+	if err = os.Remove(c.kernelPath(name)); err != nil {
+		return err
 	}
 	return c.collectGarbage()
 }
@@ -1119,20 +1120,20 @@ func (c *Controller) removeKernel(name string) error {
 // exportRun copies the files of a run's kernel into the run directory, at
 // their paths under kernel/, so it can be analyzed without this host.
 func (c *Controller) exportRun(name string) (string, error) {
-	if _, e := c.load(name); e != nil {
-		return "", e
+	if _, err := c.load(name); err != nil {
+		return "", err
 	}
-	dir, e := latestRun(c.Config.ArtifactRoot, name)
-	if e != nil {
-		return "", e
+	dir, err := latestRun(c.Config.ArtifactRoot, name)
+	if err != nil {
+		return "", err
 	}
-	k, e := runKernel(dir)
-	if e != nil {
-		return "", e
+	kern, err := runKernel(dir)
+	if err != nil {
+		return "", err
 	}
-	files, e := c.verifiedKernel(k)
-	if e != nil {
-		return "", e
+	files, err := c.verifiedKernel(kern)
+	if err != nil {
+		return "", err
 	}
 	out := filepath.Join(dir, "kernel")
 	for _, f := range files {
@@ -1140,14 +1141,14 @@ func (c *Controller) exportRun(name string) (string, error) {
 		if !withinPath(out, dest) {
 			return "", fmt.Errorf("unsafe kernel path %s", f.rel)
 		}
-		if e = os.MkdirAll(filepath.Dir(dest), 0750); e != nil {
-			return "", e
+		if err = os.MkdirAll(filepath.Dir(dest), 0750); err != nil {
+			return "", err
 		}
 		if exists(dest) {
 			continue
 		}
-		if e = copyFile(f.abs, dest); e != nil {
-			return "", e
+		if err = copyFile(f.abs, dest); err != nil {
+			return "", err
 		}
 	}
 	return out, c.chmodTree(out, "a-w,g+rX,o-rwx")
@@ -1158,15 +1159,15 @@ func (c *Controller) exportRun(name string) (string, error) {
 // repeated, so an interrupted migration finishes at the next start.
 func (c *Controller) migrateSymbolSets() error {
 	oldDir := c.stateDir("symbols")
-	sets, e := os.ReadDir(oldDir)
-	if errors.Is(e, fs.ErrNotExist) {
+	sets, err := os.ReadDir(oldDir)
+	if errors.Is(err, fs.ErrNotExist) {
 		return nil
 	}
-	if e != nil {
-		return e
+	if err != nil {
+		return err
 	}
-	if e = os.MkdirAll(c.stateDir("kernels"), 0750); e != nil {
-		return e
+	if err = os.MkdirAll(c.stateDir("kernels"), 0750); err != nil {
+		return err
 	}
 	for _, entry := range sets {
 		name, ok := strings.CutSuffix(entry.Name(), ".json")
@@ -1176,75 +1177,75 @@ func (c *Controller) migrateSymbolSets() error {
 		if exists(c.kernelPath(name)) {
 			continue
 		}
-		var k model.Kernel
-		if e = store.Read(filepath.Join(oldDir, entry.Name()), &k); e != nil {
-			return fmt.Errorf("symbol set %s: %w", name, e)
+		var kern model.Kernel
+		if err = store.Read(filepath.Join(oldDir, entry.Name()), &kern); err != nil {
+			return fmt.Errorf("symbol set %s: %w", name, err)
 		}
 		stored := filepath.Join(c.Config.StateRoot, "symbol-files", name)
-		for _, f := range k.Files {
+		for _, f := range kern.Files {
 			if !filepath.IsLocal(f.Path) {
 				return fmt.Errorf("symbol set %s: unsafe path %s", name, f.Path)
 			}
-			in, e := os.Open(filepath.Join(stored, f.Path))
-			if e != nil {
-				return fmt.Errorf("symbol set %s: %w", name, e)
+			in, err := os.Open(filepath.Join(stored, f.Path))
+			if err != nil {
+				return fmt.Errorf("symbol set %s: %w", name, err)
 			}
-			_, e = c.putFile(in, f.SHA256)
+			_, err = c.putFile(in, f.SHA256)
 			_ = in.Close()
-			if e != nil {
-				return fmt.Errorf("symbol set %s: %s: %w", name, f.Path, e)
+			if err != nil {
+				return fmt.Errorf("symbol set %s: %s: %w", name, f.Path, err)
 			}
 		}
-		if hash, e := manifestHash(k.Files); e != nil || hash != k.ManifestSHA256 {
+		if hash, err := manifestHash(kern.Files); err != nil || hash != kern.ManifestSHA256 {
 			return fmt.Errorf("symbol set %s: manifest hash doesn't match its files", name)
 		}
-		if k.SourceKind == "host-build" {
-			k.SourceKind = model.KernelKindBuild
+		if kern.SourceKind == "host-build" {
+			kern.SourceKind = model.KernelKindBuild
 		}
-		k.Name = name
-		k.UpgradeRecord()
-		if e = store.Write(c.kernelPath(name), k); e != nil {
-			return e
+		kern.Name = name
+		kern.UpgradeRecord()
+		if err = store.Write(c.kernelPath(name), kern); err != nil {
+			return err
 		}
 	}
-	vms, e := os.ReadDir(c.stateDir("vms"))
-	if e != nil {
-		return e
+	vms, err := os.ReadDir(c.stateDir("vms"))
+	if err != nil {
+		return err
 	}
 	for _, entry := range vms {
-		p := filepath.Join(c.stateDir("vms"), entry.Name())
-		if !strings.HasSuffix(p, ".json") {
+		file := filepath.Join(c.stateDir("vms"), entry.Name())
+		if !strings.HasSuffix(file, ".json") {
 			continue
 		}
-		b, e := os.ReadFile(p)
-		if e != nil {
-			return e
+		data, err := os.ReadFile(file)
+		if err != nil {
+			return err
 		}
 		raw := map[string]json.RawMessage{}
-		if e = json.Unmarshal(b, &raw); e != nil {
-			return fmt.Errorf("%s: %w", p, e)
+		if err = json.Unmarshal(data, &raw); err != nil {
+			return fmt.Errorf("%s: %w", file, err)
 		}
 		old, ok := raw["symbols"]
 		if !ok {
 			continue
 		}
 		var name string
-		if e = json.Unmarshal(old, &name); e != nil {
-			return fmt.Errorf("%s: %w", p, e)
+		if err = json.Unmarshal(old, &name); err != nil {
+			return fmt.Errorf("%s: %w", file, err)
 		}
-		var v model.VM
-		if e = store.Read(p, &v); e != nil {
-			return e
+		var vm model.VM
+		if err = store.Read(file, &vm); err != nil {
+			return err
 		}
-		v.Kernel = name
-		v.UpgradeRecord()
-		if e = store.Write(p, v); e != nil {
-			return e
+		vm.Kernel = name
+		vm.UpgradeRecord()
+		if err = store.Write(file, vm); err != nil {
+			return err
 		}
 	}
 	// Everything is in the store; the old layout can go.
-	if e = os.RemoveAll(filepath.Join(c.Config.StateRoot, "symbol-files")); e != nil {
-		return e
+	if err = os.RemoveAll(filepath.Join(c.Config.StateRoot, "symbol-files")); err != nil {
+		return err
 	}
 	return os.RemoveAll(oldDir)
 }

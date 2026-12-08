@@ -24,26 +24,26 @@ type entry struct {
 
 // The lookups Allow uses, replaced by tests.
 var (
-	lookupUser  = func(name string) (string, error) { u, e := user.Lookup(name); return uidOf(u, e) }
+	lookupUser  = func(name string) (string, error) { u, err := user.Lookup(name); return uidOf(u, err) }
 	lookupGroup = func(name string) (string, error) {
-		g, e := user.LookupGroup(name)
-		if e != nil {
-			return "", e
+		g, err := user.LookupGroup(name)
+		if err != nil {
+			return "", err
 		}
 		return g.Gid, nil
 	}
 	userGroups = func(uid string) ([]string, error) {
-		u, e := user.LookupId(uid)
-		if e != nil {
-			return nil, e
+		u, err := user.LookupId(uid)
+		if err != nil {
+			return nil, err
 		}
 		return u.GroupIds()
 	}
 )
 
-func uidOf(u *user.User, e error) (string, error) {
-	if e != nil {
-		return "", e
+func uidOf(u *user.User, err error) (string, error) {
+	if err != nil {
+		return "", err
 	}
 	return u.Uid, nil
 }
@@ -53,24 +53,24 @@ func uidOf(u *user.User, e error) (string, error) {
 // and group databases apply without a restart.
 func ParseAllow(list []string) (Allow, error) {
 	var a Allow
-	for _, s := range list {
-		if s == "*" {
+	for _, item := range list {
+		if item == "*" {
 			if len(list) != 1 {
 				return Allow{}, fmt.Errorf(`"*" must be the only entry`)
 			}
 			a.all = true
 			continue
 		}
-		kind, value, ok := strings.Cut(s, ":")
+		kind, value, ok := strings.Cut(item, ":")
 		if !ok || value == "" || strings.ContainsAny(value, ": \t\r\n\x00") {
-			return Allow{}, fmt.Errorf("invalid entry %q: want user:NAME, group:NAME, uid:N, gid:N or *", s)
+			return Allow{}, fmt.Errorf("invalid entry %q: want user:NAME, group:NAME, uid:N, gid:N or *", item)
 		}
 		ent := entry{kind: kind}
 		switch kind {
 		case "gid", "uid":
-			n, e := strconv.ParseUint(value, 10, 32)
-			if e != nil {
-				return Allow{}, fmt.Errorf("entry %q: not a number", s)
+			n, err := strconv.ParseUint(value, 10, 32)
+			if err != nil {
+				return Allow{}, fmt.Errorf("entry %q: not a number", item)
 			}
 			ent.id = uint32(n)
 		case "group", "user":
@@ -78,12 +78,12 @@ func ParseAllow(list []string) (Allow, error) {
 			if kind == "group" {
 				lookup = lookupGroup
 			}
-			if _, e := lookup(value); e != nil {
-				return Allow{}, fmt.Errorf("entry %q: %w", s, e)
+			if _, err := lookup(value); err != nil {
+				return Allow{}, fmt.Errorf("entry %q: %w", item, err)
 			}
 			ent.name = value
 		default:
-			return Allow{}, fmt.Errorf("invalid entry %q: want user:NAME, group:NAME, uid:N, gid:N or *", s)
+			return Allow{}, fmt.Errorf("invalid entry %q: want user:NAME, group:NAME, uid:N, gid:N or *", item)
 		}
 		a.entries = append(a.entries, ent)
 	}
@@ -105,7 +105,7 @@ func (a Allow) Permits(id Identity) bool {
 		groups = append(groups, strconv.FormatUint(uint64(g), 10))
 	}
 	if id.Partial {
-		if more, e := userGroups(uid); e == nil {
+		if more, err := userGroups(uid); err == nil {
 			groups = append(groups, more...)
 		}
 	}
@@ -116,7 +116,7 @@ func (a Allow) Permits(id Identity) bool {
 				return true
 			}
 		case "group":
-			if g, e := lookupGroup(ent.name); e == nil && slices.Contains(groups, g) {
+			if g, err := lookupGroup(ent.name); err == nil && slices.Contains(groups, g) {
 				return true
 			}
 		case "uid":
@@ -124,7 +124,7 @@ func (a Allow) Permits(id Identity) bool {
 				return true
 			}
 		case "user":
-			if u, e := lookupUser(ent.name); e == nil && u == uid {
+			if u, err := lookupUser(ent.name); err == nil && u == uid {
 				return true
 			}
 		}

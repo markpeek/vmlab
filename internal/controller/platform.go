@@ -29,12 +29,12 @@ type platform interface {
 
 	// hostTaps reports tap units that exist on the host.
 	hostTaps() (map[uint16]bool, error)
-	// network ensures the bridge and v's tap; it reports whether it created
+	// network ensures the bridge and vm's tap; it reports whether it created
 	// the tap.
-	network(v model.VM) (createdTap bool, err error)
+	network(vm model.VM) (createdTap bool, err error)
 	destroyTap(tap string) error
-	// releaseTap destroys v's tap at VM destruction if v owns it.
-	releaseTap(v model.VM) error
+	// releaseTap destroys vm's tap at VM destruction if vm owns it.
+	releaseTap(vm model.VM) error
 
 	// Raw image attachment for file storage.
 	attachedImages(path string) ([]string, error)
@@ -93,8 +93,8 @@ func processLive(pid uint32) bool {
 	if pid <= 1 {
 		return false
 	}
-	e := syscall.Kill(int(pid), 0)
-	return e == nil || errors.Is(e, syscall.EPERM)
+	err := syscall.Kill(int(pid), 0)
+	return err == nil || errors.Is(err, syscall.EPERM)
 }
 func signalProcess(pid uint32) error {
 	if pid <= 1 {
@@ -104,8 +104,8 @@ func signalProcess(pid uint32) error {
 }
 
 func regularFile(p string) bool {
-	info, e := os.Stat(p)
-	return e == nil && info.Mode().IsRegular()
+	info, err := os.Stat(p)
+	return err == nil && info.Mode().IsRegular()
 }
 func binaryChecks(paths ...string) []protocol.DoctorCheck {
 	checks := []protocol.DoctorCheck{}
@@ -141,8 +141,8 @@ func optionalBinary(name, p string) protocol.DoctorCheck {
 func deviceChecks(paths ...string) []protocol.DoctorCheck {
 	checks := []protocol.DoctorCheck{}
 	for _, dev := range paths {
-		info, e := os.Stat(dev)
-		ok := e == nil && info.Mode()&os.ModeCharDevice != 0
+		info, err := os.Stat(dev)
+		ok := err == nil && info.Mode()&os.ModeCharDevice != 0
 		checks = append(checks, protocol.DoctorCheck{
 			Name:   "device:" + dev,
 			OK:     ok,

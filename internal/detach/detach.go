@@ -85,17 +85,17 @@ func writePID(pidfile string, pid int) error {
 // are required.
 func Split(args []string) (rest []string, detach bool, pidfile, output string, err error) {
 	for i := 0; i < len(args); i++ {
-		a := args[i]
-		if a == "--" {
+		arg := args[i]
+		if arg == "--" {
 			rest = append(rest, args[i:]...)
 			break
 		}
-		switch a {
+		switch arg {
 		case "--output", "--pidfile":
 			if i+1 >= len(args) {
-				return nil, false, "", "", fmt.Errorf("%s requires a value", a)
+				return nil, false, "", "", fmt.Errorf("%s requires a value", arg)
 			}
-			if a == "--pidfile" {
+			if arg == "--pidfile" {
 				pidfile = args[i+1]
 			} else {
 				output = args[i+1]
@@ -106,7 +106,7 @@ func Split(args []string) (rest []string, detach bool, pidfile, output string, e
 			detach = true
 			continue
 		}
-		rest = append(rest, a)
+		rest = append(rest, arg)
 	}
 	if detach && (pidfile == "" || output == "") {
 		return nil, false, "", "", errors.New("--detach requires --pidfile and --output")

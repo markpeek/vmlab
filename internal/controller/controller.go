@@ -69,22 +69,22 @@ type Controller struct {
 	ctx        context.Context
 }
 
-func New(cfg config.Config, r runner.Runner) (*Controller, error) {
+func New(cfg config.Config, cmdRunner runner.Runner) (*Controller, error) {
 	cfg.Normalize()
-	if e := cfg.Validate(); e != nil {
-		return nil, e
+	if err := cfg.Validate(); err != nil {
+		return nil, err
 	}
-	if e := cfg.ResolveStorageRoots(); e != nil {
-		return nil, e
+	if err := cfg.ResolveStorageRoots(); err != nil {
+		return nil, err
 	}
 	for _, dir := range []string{cfg.ArtifactRoot, filepath.Join(cfg.RuntimeRoot(), "vms"), filepath.Join(cfg.StateRoot, "templates"), filepath.Join(cfg.StateRoot, "kernels"), filepath.Join(cfg.StateRoot, "vms")} {
-		if e := os.MkdirAll(dir, 0750); e != nil {
-			return nil, e
+		if err := os.MkdirAll(dir, 0750); err != nil {
+			return nil, err
 		}
 	}
 	c := &Controller{
 		Config:     cfg,
-		Runner:     r,
+		Runner:     cmdRunner,
 		Statistics: nativeStats{},
 		Clock:      realClock{},
 		ProxyProbe: probeProxy,
@@ -93,12 +93,12 @@ func New(cfg config.Config, r runner.Runner) (*Controller, error) {
 	}
 	hostOS, hostArch := hostSystem(cfg)
 	c.hostArch, c.platform = hostArch, newPlatform(c, hostOS)
-	c.Processes = c.platform.processes(r)
-	if real, ok := r.(*runner.Real); ok && real.Limits == nil {
+	c.Processes = c.platform.processes(cmdRunner)
+	if real, ok := cmdRunner.(*runner.Real); ok && real.Limits == nil {
 		real.Limits = c.commandLimits
 	}
-	if e := c.migrateSymbolSets(); e != nil {
-		return nil, fmt.Errorf("moving symbol sets into the kernel store: %w", e)
+	if err := c.migrateSymbolSets(); err != nil {
+		return nil, fmt.Errorf("moving symbol sets into the kernel store: %w", err)
 	}
 	return c, nil
 }
@@ -127,17 +127,17 @@ func (c *Controller) Handle(ctx context.Context, r protocol.Request) protocol.Re
 	c.ctx = context.WithoutCancel(ctx)
 	// Clear it on return, so nothing after this request sees its caller.
 	defer func() { c.ctx = context.Background() }()
-	if e := r.Validate(); e != nil {
-		return protocol.Failure(e)
+	if err := r.Validate(); err != nil {
+		return protocol.Failure(err)
 	}
 	if !slices.Contains(unnamedOperations, r.Operation) {
-		if e := config.Name(r.Name); e != nil {
-			return protocol.Failure(e)
+		if err := config.Name(r.Name); err != nil {
+			return protocol.Failure(err)
 		}
 	}
-	data, msg, e := c.dispatch(r)
-	if e != nil {
-		return protocol.Failure(e)
+	data, msg, err := c.dispatch(r)
+	if err != nil {
+		return protocol.Failure(err)
 	}
 	if r.Operation == protocol.HostDoctor {
 		ok := true
@@ -166,25 +166,25 @@ func (c *Controller) dispatch(r protocol.Request) (any, string, error) {
 	case protocol.HostInit:
 		return nil, "configured storage root is ready", c.initHost(r.Confirm)
 	case protocol.KernelList:
-		v, e := c.listKernels()
-		return v, "kernels", e
+		v, err := c.listKernels()
+		return v, "kernels", err
 	case protocol.KernelRegister:
-		v, e := c.registerKernel(r)
-		return v, "kernel registered", e
+		v, err := c.registerKernel(r)
+		return v, "kernel registered", err
 	case protocol.KernelRemove:
 		return nil, "kernel removed", c.removeKernel(r.Name)
 	case protocol.RunAnalyze:
-		v, e := c.analyze(r.Name, r.Modules)
-		return v, "run analyzed", e
+		v, err := c.analyze(r.Name, r.Modules)
+		return v, "run analyzed", err
 	case protocol.RunClean, protocol.VMDestroy:
-		e := c.destroy(r.Name, r.Confirm && r.Operation == protocol.VMDestroy)
-		return nil, "VM destroyed", e
+		err := c.destroy(r.Name, r.Confirm && r.Operation == protocol.VMDestroy)
+		return nil, "VM destroyed", err
 	case protocol.RunCollect:
-		v, e := c.collect(r.Name)
-		return v, "run collected", e
+		v, err := c.collect(r.Name)
+		return v, "run collected", err
 	case protocol.RunExport:
-		v, e := c.exportRun(r.Name)
-		return v, "run exported", e
+		v, err := c.exportRun(r.Name)
+		return v, "run exported", err
 	case protocol.RunStart:
 		r = protocol.Request{
 			Name:         r.Name,
@@ -205,108 +205,108 @@ func (c *Controller) dispatch(r protocol.Request) (any, string, error) {
 			PublicKey:    r.PublicKey,
 			NoSSHKey:     r.NoSSHKey,
 		}
-		if _, e := c.create(r); e != nil {
-			return nil, "", e
+		if _, err := c.create(r); err != nil {
+			return nil, "", err
 		}
-		v, e := c.start(r.Name)
-		return v, "run started", e
+		vm, err := c.start(r.Name)
+		return vm, "run started", err
 	case protocol.RunStatus, protocol.VMStatus:
-		v, e := c.status(r.Name)
-		return v, "VM status", e
+		vm, err := c.status(r.Name)
+		return vm, "VM status", err
 	case protocol.TemplateImport:
-		v, e := c.importTemplate(r)
-		return v, "template imported", e
+		v, err := c.importTemplate(r)
+		return v, "template imported", err
 	case protocol.TemplateList:
-		v, e := store.List[model.Template](c.stateDir("templates"))
-		return v, "templates", e
+		v, err := store.List[model.Template](c.stateDir("templates"))
+		return v, "templates", err
 	case protocol.TemplateRemove:
-		e := c.removeTemplate(r)
-		return nil, "template removed", e
+		err := c.removeTemplate(r)
+		return nil, "template removed", err
 	case protocol.VMBuild:
-		v, e := c.buildVM(r.Name)
+		v, err := c.buildVM(r.Name)
 		message := "new generation " + v.Name
-		if e == nil && len(v.Changed) == 0 {
+		if err == nil && len(v.Changed) == 0 {
 			message = "build unchanged; VM boots " + v.Name
 		}
-		return v, message, e
+		return v, message, err
 	case protocol.VMConsole:
-		v, e := c.status(r.Name)
-		if e == nil && v.Phase != model.Running {
-			e = fmt.Errorf("VM is not running")
+		vm, err := c.status(r.Name)
+		if err == nil && vm.Phase != model.Running {
+			err = fmt.Errorf("VM is not running")
 		}
-		return filepath.Join(c.runtime(r.Name), "console.sock"), "console broker ready", e
+		return filepath.Join(c.runtime(r.Name), "console.sock"), "console broker ready", err
 	case protocol.VMCreate:
-		v, e := c.create(r)
-		return v, "VM created", e
+		vm, err := c.create(r)
+		return vm, "VM created", err
 	case protocol.VMGenerationPin:
-		v, e := c.pinGeneration(r)
-		return v, "generation pinned as " + r.Kernel, e
+		v, err := c.pinGeneration(r)
+		return v, "generation pinned as " + r.Kernel, err
 	case protocol.VMGenerations:
-		v, e := c.listGenerations(r.Name)
-		return v, "generations", e
+		v, err := c.listGenerations(r.Name)
+		return v, "generations", err
 	case protocol.VMList:
-		v, e := c.list()
-		return v, "VMs", e
+		v, err := c.list()
+		return v, "VMs", err
 	case protocol.VMLogs:
-		v, e := c.logs(r.Name, r.Lines)
-		return v, "VM logs", e
+		v, err := c.logs(r.Name, r.Lines)
+		return v, "VM logs", err
 	case protocol.VMReset:
-		v, e := c.status(r.Name)
-		if e == nil && v.Phase != model.Running {
-			e = fmt.Errorf("VM is not running")
+		vm, err := c.status(r.Name)
+		if err == nil && vm.Phase != model.Running {
+			err = fmt.Errorf("VM is not running")
 		}
-		if e == nil {
-			e = c.engineFor(v).reset(v)
+		if err == nil {
+			err = c.engineFor(vm).reset(vm)
 		}
-		return v, "VM reset", e
+		return vm, "VM reset", err
 	case protocol.VMSet:
-		v, e := c.setResources(r)
-		return v, "VM settings changed", e
+		vm, err := c.setResources(r)
+		return vm, "VM settings changed", err
 	case protocol.VMSetKernel:
-		v, e := c.setKernel(r)
-		return v, "VM kernel changed", e
+		vm, err := c.setKernel(r)
+		return vm, "VM kernel changed", err
 	case protocol.VMStart:
 		// Starting a running VM succeeds, as stopping a stopped one does,
 		// unless the request asks for something only a start can do.
 		if r.Generation == nil && !r.Repair {
-			v, e := c.status(r.Name)
-			if e != nil || v.Phase == model.Running {
-				return v, "VM was already running", e
+			vm, err := c.status(r.Name)
+			if err != nil || vm.Phase == model.Running {
+				return vm, "VM was already running", err
 			}
 		}
-		v, e := c.startWith(r.Name, r.Repair, r.Generation)
-		return v, "VM started", e
+		vm, err := c.startWith(r.Name, r.Repair, r.Generation)
+		return vm, "VM started", err
 	case protocol.VMStats:
-		v, e := c.status(r.Name)
-		if e != nil {
-			return nil, "", e
+		vm, err := c.status(r.Name)
+		if err != nil {
+			return nil, "", err
 		}
-		if v.Phase != model.Running {
+		if vm.Phase != model.Running {
 			return nil, "", fmt.Errorf("VM is not running")
 		}
-		if !c.engineFor(v).features(v).stats {
+		if !c.engineFor(vm).features(vm).stats {
 			return nil, "", fmt.Errorf("statistics are not available for emulated VMs")
 		}
-		s, e := c.engineFor(v).stats(v)
-		return s, "VM stats", e
+		s, err := c.engineFor(vm).stats(vm)
+		return s, "VM stats", err
 	case protocol.VMStop:
-		v, e := c.status(r.Name)
-		if e != nil || v.Phase != model.Running {
+		vm, err := c.status(r.Name)
+		if err != nil || vm.Phase != model.Running {
 			// Stopping a VM that isn't running succeeds, so stopping
 			// several VMs doesn't fail on one already down.
-			return v, "VM was not running", e
+			return vm, "VM was not running", err
 		}
-		v, e = c.stop(r.Name, r.Force)
-		return v, "VM stopped", e
+		vm, err = c.stop(r.Name, r.Force)
+		return vm, "VM stopped", err
 	case protocol.VMTPMReset:
-		v, e := c.resetTPM(r.Name, r.Confirm)
-		return v, "TPM reset to its manufactured state", e
+		vm, err := c.resetTPM(r.Name, r.Confirm)
+		return vm, "TPM reset to its manufactured state", err
 	}
 	return nil, "", fmt.Errorf("unknown operation")
 }
 func (c *Controller) run(p string, args ...string) (string, error) {
-	o, e := c.Runner.Run(c.ctx, p, args, nil)
-	return string(o.Stdout), e
+	o, err := c.Runner.Run(c.ctx, p, args, nil)
+	return string(o.Stdout), err
 }
 func (c *Controller) now() uint64                 { return uint64(max(0, c.Clock.Now().Unix())) }
 func (c *Controller) stateDir(kind string) string { return filepath.Join(c.Config.StateRoot, kind) }
@@ -336,69 +336,69 @@ func (c *Controller) share(name string) string {
 	return filepath.Join(c.Config.StateRoot, "shares", name)
 }
 
-// save stores v. The reported TPM device is derived state and is not stored.
-func (c *Controller) save(v model.VM) error {
-	v.TPMDevice, v.Problem = nil, ""
-	return store.Write(c.path("vms", v.Name), v)
+// save stores vm. The reported TPM device is derived state and is not stored.
+func (c *Controller) save(vm model.VM) error {
+	vm.TPMDevice, vm.Problem = nil, ""
+	return store.Write(c.path("vms", vm.Name), vm)
 }
 func (c *Controller) load(name string) (model.VM, error) {
-	var v model.VM
-	if e := config.Name(name); e != nil {
-		return v, e
+	var vm model.VM
+	if err := config.Name(name); err != nil {
+		return vm, err
 	}
-	if e := store.Read(c.path("vms", name), &v); e != nil {
-		if errors.Is(e, fs.ErrNotExist) {
-			return v, fmt.Errorf("no VM named %s", name)
+	if err := store.Read(c.path("vms", name), &vm); err != nil {
+		if errors.Is(err, fs.ErrNotExist) {
+			return vm, fmt.Errorf("no VM named %s", name)
 		}
-		return v, e
+		return vm, err
 	}
-	if v.Name != name {
-		return v, fmt.Errorf("VM state does not match owned resources")
+	if vm.Name != name {
+		return vm, fmt.Errorf("VM state does not match owned resources")
 	}
-	if e := c.validateVMStorage(v); e != nil {
-		return v, e
+	if err := c.validateVMStorage(vm); err != nil {
+		return vm, err
 	}
 	switch {
-	case v.Build == nil && v.Generation != 0, v.Build != nil && (v.Kernel != "" || v.Generation == 0):
-		return v, fmt.Errorf("VM %s has an inconsistent kernel record", name)
-	case v.Build == nil:
-		if e := config.Name(v.Kernel); e != nil {
-			return v, fmt.Errorf("VM %s: kernel: %w", name, e)
+	case vm.Build == nil && vm.Generation != 0, vm.Build != nil && (vm.Kernel != "" || vm.Generation == 0):
+		return vm, fmt.Errorf("VM %s has an inconsistent kernel record", name)
+	case vm.Build == nil:
+		if err := config.Name(vm.Kernel); err != nil {
+			return vm, fmt.Errorf("VM %s: kernel: %w", name, err)
 		}
 	default:
-		if _, e := kernelKind(v.Build.Kind); e != nil {
-			return v, e
+		if _, err := kernelKind(vm.Build.Kind); err != nil {
+			return vm, err
 		}
 	}
-	if e := config.Size(v.Memory); e != nil {
-		return v, e
+	if err := config.Size(vm.Memory); err != nil {
+		return vm, err
 	}
-	if v.CPUs == 0 {
-		return v, fmt.Errorf("invalid CPU count")
+	if vm.CPUs == 0 {
+		return vm, fmt.Errorf("invalid CPU count")
 	}
-	if e := config.Interface(v.Tap); e != nil {
-		return v, e
+	if err := config.Interface(vm.Tap); err != nil {
+		return vm, err
 	}
 	// State files are not trusted to carry policy decisions made at creation.
-	if e := c.validateDevices(v.Passthrough, v.Share9P, v.GDBPort); e != nil {
-		return v, e
+	if err := c.validateDevices(vm.Passthrough, vm.Share9P, vm.GDBPort); err != nil {
+		return vm, err
 	}
-	if e := validateGuest(v); e != nil {
-		return v, e
+	if err := validateGuest(vm); err != nil {
+		return vm, err
 	}
-	if v.TPM != "" && v.TPM != model.TPMSwtpm {
-		return v, fmt.Errorf("unknown TPM type %q", v.TPM)
+	if vm.TPM != "" && vm.TPM != model.TPMSwtpm {
+		return vm, fmt.Errorf("unknown TPM type %q", vm.TPM)
 	}
-	if e := c.checkFeatures(v); e != nil {
-		return v, e
+	if err := c.checkFeatures(vm); err != nil {
+		return vm, err
 	}
-	v.TPMDevice = nil
-	return v, nil
+	vm.TPMDevice = nil
+	return vm, nil
 }
 func (c *Controller) validateDevices(passthrough []string, share9P bool, gdbPort *uint16) error {
 	for i, p := range passthrough {
-		if e := config.PassthroughSelector(c.Config.Hypervisor, p); e != nil {
-			return e
+		if err := config.PassthroughSelector(c.Config.Hypervisor, p); err != nil {
+			return err
 		}
 		if slices.Contains(passthrough[:i], p) {
 			return fmt.Errorf("PCI device %s is listed twice", p)
@@ -420,8 +420,8 @@ func (c *Controller) validateDevices(passthrough []string, share9P bool, gdbPort
 	return nil
 }
 func (c *Controller) datasetChild(s string) error {
-	if e := config.Dataset(s); e != nil {
-		return e
+	if err := config.Dataset(s); err != nil {
+		return err
 	}
 	if !withinDataset(c.Config.ZFSRoot, s) {
 		return fmt.Errorf("dataset %s is outside %s", s, c.Config.ZFSRoot)
@@ -435,7 +435,7 @@ func (c *Controller) capabilities() protocol.Capabilities {
 	out := c.native().capabilities()
 	out.Architectures = map[string]string{}
 	for _, arch := range model.Arches {
-		if _, emulated, e := c.selectEngine(arch); e == nil {
+		if _, emulated, err := c.selectEngine(arch); err == nil {
 			out.Architectures[arch] = map[bool]string{false: "hardware", true: "emulated"}[emulated]
 		}
 	}
@@ -461,10 +461,10 @@ func (c *Controller) doctor() []protocol.DoctorCheck {
 	checks = append(checks, binaryChecks(c.helper(supervisorProgram), c.helper(consoleProgram))...)
 	checks = append(checks, optionalBinary("analyzer:kgdb", c.Config.KGDB), optionalBinary("analyzer:crash", c.Config.Crash))
 	if c.Config.Firmware != "" {
-		s, e := os.Stat(c.Config.Firmware)
+		s, err := os.Stat(c.Config.Firmware)
 		checks = append(checks, protocol.DoctorCheck{
 			Name:   "firmware",
-			OK:     e == nil && s.Mode().IsRegular(),
+			OK:     err == nil && s.Mode().IsRegular(),
 			Detail: c.Config.Firmware,
 		})
 	}
@@ -477,49 +477,49 @@ func (c *Controller) doctor() []protocol.DoctorCheck {
 		checks = append(checks, c.proxyCheck())
 	}
 	if c.Config.StorageBackend == config.StorageFile {
-		e := c.checkFileStorage()
+		err := c.checkFileStorage()
 		detail := c.Config.StorageRoot
-		if e != nil {
-			detail = e.Error()
+		if err != nil {
+			detail = err.Error()
 		}
 		return append(checks, protocol.DoctorCheck{
 			Name:   "file-storage",
-			OK:     e == nil,
+			OK:     err == nil,
 			Detail: detail,
 		})
 	}
-	_, e := c.run(zfs, "list", "-H", "-o", "name", c.Config.ZFSRoot)
+	_, err := c.run(zfs, "list", "-H", "-o", "name", c.Config.ZFSRoot)
 	return append(checks, protocol.DoctorCheck{
 		Name:   "zfs-root",
-		OK:     e == nil,
+		OK:     err == nil,
 		Detail: c.Config.ZFSRoot,
 	})
 }
-func (c *Controller) create(r protocol.Request) (v model.VM, err error) {
+func (c *Controller) create(r protocol.Request) (vm model.VM, err error) {
 	for _, s := range []string{r.Name, r.Template} {
-		if e := config.Name(s); e != nil {
-			return v, e
+		if err = config.Name(s); err != nil {
+			return vm, err
 		}
 	}
-	named, build, e := kernelChoice(r)
-	if e != nil {
-		return v, e
+	named, build, err := kernelChoice(r)
+	if err != nil {
+		return vm, err
 	}
 	if exists(c.path("vms", r.Name)) {
-		return v, fmt.Errorf("VM already exists")
+		return vm, fmt.Errorf("VM already exists")
 	}
-	if e := c.checkSocketPaths(r.Name); e != nil {
-		return v, e
+	if err = c.checkSocketPaths(r.Name); err != nil {
+		return vm, err
 	}
-	var t model.Template
-	if e := store.Read(c.path("templates", r.Template), &t); e != nil {
-		if errors.Is(e, fs.ErrNotExist) {
-			return v, fmt.Errorf("no template named %s", r.Template)
+	var tmpl model.Template
+	if err = store.Read(c.path("templates", r.Template), &tmpl); err != nil {
+		if errors.Is(err, fs.ErrNotExist) {
+			return vm, fmt.Errorf("no template named %s", r.Template)
 		}
-		return v, e
+		return vm, err
 	}
-	if e := c.validateTemplate(t, r.Template); e != nil {
-		return v, e
+	if err = c.validateTemplate(tmpl, r.Template); err != nil {
+		return vm, err
 	}
 	// A build's first generation is taken now, so a problem with the tree
 	// shows at creation.
@@ -531,7 +531,7 @@ func (c *Controller) create(r protocol.Request) (v model.VM, err error) {
 	var kern model.Kernel
 	if build != nil {
 		if exists(c.generationDir(r.Name)) {
-			return v, fmt.Errorf("generations of an earlier VM %s remain in %s", r.Name, c.generationDir(r.Name))
+			return vm, fmt.Errorf("generations of an earlier VM %s remain in %s", r.Name, c.generationDir(r.Name))
 		}
 		defer func() {
 			if err != nil {
@@ -539,27 +539,27 @@ func (c *Controller) create(r protocol.Request) (v model.VM, err error) {
 				_ = c.collectGarbage()
 			}
 		}()
-		if kern, _, e = c.takeGeneration(&pending, t.GuestOS()); e != nil {
-			return v, e
+		if kern, _, err = c.takeGeneration(&pending, tmpl.GuestOS()); err != nil {
+			return vm, err
 		}
-	} else if kern, e = c.namedKernel(named); e != nil {
-		return v, e
+	} else if kern, err = c.namedKernel(named); err != nil {
+		return vm, err
 	}
-	if t.GuestOS() != kern.GuestOS() {
-		return v, fmt.Errorf("template %s is a %s guest but kernel %s is for %s", t.Name, t.GuestOS(), kern.Name, kern.GuestOS())
+	if tmpl.GuestOS() != kern.GuestOS() {
+		return vm, fmt.Errorf("template %s is a %s guest but kernel %s is for %s", tmpl.Name, tmpl.GuestOS(), kern.Name, kern.GuestOS())
 	}
-	if t.Arch() != kern.Arch() {
-		return v, fmt.Errorf("template %s is for %s but kernel %s is for %s", t.Name, t.Arch(), kern.Name, kern.Arch())
+	if tmpl.Arch() != kern.Arch() {
+		return vm, fmt.Errorf("template %s is for %s but kernel %s is for %s", tmpl.Name, tmpl.Arch(), kern.Name, kern.Arch())
 	}
-	guest, e := c.guestSettings(r, t, kern)
-	if e != nil {
-		return v, e
+	guest, err := c.guestSettings(r, tmpl, kern)
+	if err != nil {
+		return vm, err
 	}
-	tpm, e := tpmType(r.TPM, t.TPM)
-	if e != nil {
-		return v, e
+	tpm, err := tpmType(r.TPM, tmpl.TPM)
+	if err != nil {
+		return vm, err
 	}
-	if e := c.checkFeatures(model.VM{
+	if err = c.checkFeatures(model.VM{
 		HypervisorName: guest.hypervisor,
 		ArchName:       guest.arch,
 		Emulated:       guest.emulated,
@@ -567,102 +567,101 @@ func (c *Controller) create(r protocol.Request) (v model.VM, err error) {
 		Share9P:        r.Share9P,
 		GDBPort:        r.GDBPort,
 		TPM:            tpm,
-	}); e != nil {
-		return v, e
+	}); err != nil {
+		return vm, err
 	}
-	if e := c.validateDevices(r.Passthrough, r.Share9P, r.GDBPort); e != nil {
-		return v, e
+	if err = c.validateDevices(r.Passthrough, r.Share9P, r.GDBPort); err != nil {
+		return vm, err
 	}
-	publicKey, e := c.checkSSHKeys(r)
-	if e != nil {
-		return v, e
+	publicKey, err := c.checkSSHKeys(r)
+	if err != nil {
+		return vm, err
 	}
 	mem := c.Config.DefaultMemory
 	if r.Memory != nil {
 		mem = *r.Memory
 	}
-	if _, e := config.MemoryBytes(mem); e != nil {
-		return v, e
+	if _, err = config.MemoryBytes(mem); err != nil {
+		return vm, err
 	}
 	cpus := c.Config.DefaultCPUs
 	if r.CPUs != nil {
 		cpus = *r.CPUs
 	}
 	if cpus == 0 {
-		return v, fmt.Errorf("cpus must be positive")
+		return vm, fmt.Errorf("cpus must be positive")
 	}
-	if e := c.checkLimits(model.VM{
+	if err = c.checkLimits(model.VM{
 		Name:           r.Name,
 		HypervisorName: guest.hypervisor,
 		Emulated:       guest.emulated,
 		CPUs:           cpus,
 		Memory:         mem,
-	}, ""); e != nil {
-		return v, e
+	}, ""); err != nil {
+		return vm, err
 	}
-	used, e := store.List[model.VM](c.stateDir("vms"))
-	if e != nil {
-		return v, e
+	used, err := store.List[model.VM](c.stateDir("vms"))
+	if err != nil {
+		return vm, err
 	}
-	data, e := c.checkDataDisks(r.DataDisks, used)
-	if e != nil {
-		return v, e
+	data, err := c.checkDataDisks(r.DataDisks, used)
+	if err != nil {
+		return vm, err
 	}
 	units, taps := map[uint16]bool{}, map[uint16]bool{}
-	for _, vm := range used {
+	for _, other := range used {
 		// A device or port held by another VM would only fail later, in the
 		// hypervisor.
 		for _, p := range r.Passthrough {
-			if slices.Contains(vm.Passthrough, p) {
-				return v, fmt.Errorf("PCI device %s is assigned to VM %s", p, vm.Name)
+			if slices.Contains(other.Passthrough, p) {
+				return vm, fmt.Errorf("PCI device %s is assigned to VM %s", p, other.Name)
 			}
 		}
-		if r.GDBPort != nil && vm.GDBPort != nil && *r.GDBPort == *vm.GDBPort {
-			return v, fmt.Errorf("GDB port %d is assigned to VM %s", *r.GDBPort, vm.Name)
+		if r.GDBPort != nil && other.GDBPort != nil && *r.GDBPort == *other.GDBPort {
+			return vm, fmt.Errorf("GDB port %d is assigned to VM %s", *r.GDBPort, other.Name)
 		}
-		units[vm.ConsoleUnit] = true
-		var n uint16
-		if _, e = fmt.Sscanf(vm.Tap, "tap%d", &n); e == nil {
+		units[other.ConsoleUnit] = true
+		if n, ok := tapUnit(other.Tap); ok {
 			taps[n] = true
 		}
 	}
 	// Skip taps that exist on the host but are not in lab state, so the lab
 	// never adopts, and later destroys, another tool's interface.
 	if !c.Config.DryRun {
-		host, e := c.platform.hostTaps()
-		if e != nil {
-			return v, e
+		var host map[uint16]bool
+		if host, err = c.platform.hostTaps(); err != nil {
+			return vm, err
 		}
 		for n := range host {
 			taps[n] = true
 		}
 	}
-	unit, e := firstFree(units)
-	if e != nil {
-		return v, e
+	unit, err := firstFree(units)
+	if err != nil {
+		return vm, err
 	}
-	tap, e := firstFree(taps)
-	if e != nil {
-		return v, e
+	tap, err := firstFree(taps)
+	if err != nil {
+		return vm, err
 	}
-	address, e := addressFor(c.Config.LabCIDR, 10+tap)
-	if e != nil {
-		return v, e
+	address, err := addressFor(c.Config.LabCIDR, 10+tap)
+	if err != nil {
+		return vm, err
 	}
 	hidden := guest.os == model.FreeBSD && guest.provisioning == model.ProvisionSeed
-	v, e = c.createDisks(r.Name, t, data, hidden)
-	if e != nil {
-		return v, e
+	vm, err = c.createDisks(r.Name, tmpl, data, hidden)
+	if err != nil {
+		return vm, err
 	}
 	defer func() {
 		if err != nil {
-			_ = c.removeDisks(v)
+			_ = c.removeDisks(vm)
 			if r.Share9P {
 				_ = os.RemoveAll(c.share(r.Name))
 			}
 		}
 	}()
-	v = model.VM{
+	vm = model.VM{
 		Record:         model.NewRecord(),
 		Name:           r.Name,
 		Owner:          c.caller(),
@@ -677,17 +676,17 @@ func (c *Controller) create(r protocol.Request) (v model.VM, err error) {
 		Build:          pending.Build,
 		Generation:     pending.Generation,
 		KernelArgs:     r.KernelArgs,
-		RootDevice:     t.RootDevice,
+		RootDevice:     tmpl.RootDevice,
 		GuestDebug:     r.GuestDebug,
 		CPUs:           cpus,
 		Memory:         mem,
-		StorageBackend: v.StorageBackend,
-		Dataset:        v.Dataset,
-		Disk:           v.Disk,
-		DumpDataset:    v.DumpDataset,
-		DumpDevice:     v.DumpDevice,
+		StorageBackend: vm.StorageBackend,
+		Dataset:        vm.Dataset,
+		Disk:           vm.Disk,
+		DumpDataset:    vm.DumpDataset,
+		DumpDevice:     vm.DumpDevice,
 		DumpMethod:     guest.dumpMethod,
-		DataDisks:      v.DataDisks,
+		DataDisks:      vm.DataDisks,
 		Tap:            fmt.Sprintf("tap%d", tap),
 		MAC:            macFor(tap),
 		Address:        address,
@@ -701,17 +700,17 @@ func (c *Controller) create(r protocol.Request) (v model.VM, err error) {
 		Phase:          model.Created,
 	}
 	if guest.arch != model.AMD64 {
-		v.ArchName = guest.arch
+		vm.ArchName = guest.arch
 	}
 	if r.Share9P {
-		if e = os.MkdirAll(c.share(r.Name), 0700); e != nil {
-			return v, e
+		if err = os.MkdirAll(c.share(r.Name), 0700); err != nil {
+			return vm, err
 		}
-		if e = os.Chmod(c.share(r.Name), 0700); e != nil {
-			return v, e
+		if err = os.Chmod(c.share(r.Name), 0700); err != nil {
+			return vm, err
 		}
 	}
-	return v, c.save(v)
+	return vm, c.save(vm)
 }
 
 // caller is the user who sent the current request, or nil when its context
@@ -722,7 +721,7 @@ func (c *Controller) caller() *model.Owner {
 		return nil
 	}
 	o := &model.Owner{UID: id.UID}
-	if u, e := user.LookupId(strconv.FormatUint(uint64(id.UID), 10)); e == nil {
+	if u, err := user.LookupId(strconv.FormatUint(uint64(id.UID), 10)); err == nil {
 		o.User = u.Username
 	}
 	return o
@@ -734,15 +733,15 @@ func (c *Controller) caller() *model.Owner {
 func (c *Controller) checkSSHKeys(r protocol.Request) (string, error) {
 	line := ""
 	if r.PublicKey != "" {
-		k, e := sshkey.Parse(r.PublicKey)
-		if e != nil {
-			return "", e
+		k, err := sshkey.Parse(r.PublicKey)
+		if err != nil {
+			return "", err
 		}
 		line = k.String()
 	}
-	keys, e := c.authorizedKeys(model.VM{Name: r.Name, PublicKey: line})
-	if e != nil {
-		return "", e
+	keys, err := c.authorizedKeys(model.VM{Name: r.Name, PublicKey: line})
+	if err != nil {
+		return "", err
 	}
 	if len(keys) == 0 && !r.NoSSHKey {
 		return "", fmt.Errorf("no SSH key would reach the guest, so SSH can't log in: set identity or public_key in the client's vmlab/client.toml, or ssh_authorized_keys in vmlab.toml; --no-ssh-key creates the VM anyway")
@@ -759,10 +758,10 @@ func (c *Controller) sshKeysCheck() protocol.DoctorCheck {
 		check.Detail = "ssh_authorized_keys is unset: guests get only their creator's public key, and vm create fails without one"
 		return check
 	}
-	keys, e := c.hostKeys()
+	keys, err := c.hostKeys()
 	switch {
-	case e != nil:
-		check.OK, check.Detail = false, e.Error()
+	case err != nil:
+		check.OK, check.Detail = false, err.Error()
 	case len(keys) == 0:
 		check.Warn = true
 		check.Detail = c.Config.SSHAuthorizedKeys + " has no keys"

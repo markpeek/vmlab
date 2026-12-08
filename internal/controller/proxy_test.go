@@ -12,6 +12,7 @@ import (
 	"testing"
 
 	"vmlab/internal/config"
+	"vmlab/internal/model"
 	"vmlab/internal/protocol"
 )
 
@@ -70,13 +71,13 @@ FreeBSD-ports-kmods: { url: "https://pkg.FreeBSD.org/${ABI}/kmods_latest", mirro
 
 func TestProxySettingsForSSHSessions(t *testing.T) {
 	_, _, c := testController(t)
-	if c.proxySetEnv() != "" || c.sshdManagedSettings() != sshdSettings {
-		t.Fatal(c.sshdManagedSettings())
+	if c.proxySetEnv(model.VM{}) != "" || c.sshdManagedSettings(model.VM{}) != sshdSettings {
+		t.Fatal(c.sshdManagedSettings(model.VM{}))
 	}
 	c.Config.GuestProxy = "http://10.231.0.1:3128/"
 	want := "SetEnv http_proxy=http://10.231.0.1:3128 https_proxy=http://10.231.0.1:3128 HTTP_PROXY=http://10.231.0.1:3128 HTTPS_PROXY=http://10.231.0.1:3128 no_proxy=localhost,127.0.0.1,::1,10.231.0.0/24 NO_PROXY=localhost,127.0.0.1,::1,10.231.0.0/24"
-	if c.proxySetEnv() != want || c.sshdManagedSettings() != sshdSettings+"\n"+want {
-		t.Fatal(c.sshdManagedSettings())
+	if c.proxySetEnv(model.VM{}) != want || c.sshdManagedSettings(model.VM{}) != sshdSettings+"\n"+want {
+		t.Fatal(c.sshdManagedSettings(model.VM{}))
 	}
 }
 
@@ -140,7 +141,7 @@ func TestLinuxProxyScriptConfiguresAndRemoves(t *testing.T) {
 	run := func() {
 		t.Helper()
 		script := filepath.Join(t.TempDir(), "proxy.sh")
-		writeTest(t, script, "set -u\n"+c.linuxProxyScript(root))
+		writeTest(t, script, "set -u\n"+c.linuxProxyScript(model.VM{}, root))
 		if out, err := exec.Command("/bin/sh", script).CombinedOutput(); err != nil {
 			t.Fatal(string(out), err)
 		}
@@ -159,7 +160,7 @@ func TestLinuxProxyScriptConfiguresAndRemoves(t *testing.T) {
 	if got := read("etc/apt/apt.conf.d/90vmlab-proxy"); got != "Acquire::http::Proxy \"http://10.231.0.1:3128\";\nAcquire::https::Proxy \"http://10.231.0.1:3128\";\n" {
 		t.Fatal(got)
 	}
-	if got := read("etc/ssh/sshd_config.d/51-vmlab-proxy.conf"); got != c.proxySetEnv()+"\n" {
+	if got := read("etc/ssh/sshd_config.d/51-vmlab-proxy.conf"); got != c.proxySetEnv(model.VM{})+"\n" {
 		t.Fatal(got)
 	}
 	if got := read("etc/dnf/dnf.conf"); got != "[main]\n# BEGIN vmlab proxy\nproxy=http://10.231.0.1:3128\n# END vmlab proxy\ngpgcheck=1\n" {

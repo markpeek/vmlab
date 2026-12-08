@@ -337,6 +337,33 @@ func TestDataDiskLimits(t *testing.T) {
 	}
 }
 
+func TestOutboundSettings(t *testing.T) {
+	c := Default()
+	c.Hypervisor = Bhyve
+	c.Normalize()
+	if err := c.Validate(); err != nil || c.Outbound != OutboundNone || !c.OutboundPackageProxy {
+		t.Fatal(c.Outbound, c.OutboundPackageProxy, err)
+	}
+	c.Outbound = OutboundSlirp
+	if err := c.Validate(); err != nil {
+		t.Fatal(err)
+	}
+	for mode, want := range map[string]string{"bridge": "not supported yet", "nat": "outbound must be"} {
+		bad := c
+		bad.Outbound = mode
+		if err := bad.Validate(); err == nil || !strings.Contains(err.Error(), want) {
+			t.Errorf("%s: %v", mode, err)
+		}
+	}
+	qemu := Default()
+	qemu.Hypervisor = QEMU
+	qemu.Normalize()
+	qemu.Outbound = OutboundSlirp
+	if err := qemu.Validate(); err == nil || !strings.Contains(err.Error(), "FreeBSD host with bhyve") {
+		t.Fatal(err)
+	}
+}
+
 // VM addresses start at .10, so lab_cidr needs a /28 or shorter.
 func TestLabCIDRLeavesRoomForVMs(t *testing.T) {
 	for cidr, ok := range map[string]bool{"10.231.0.0/24": true, "10.231.0.0/28": true, "10.231.0.0/29": false, "10.231.0.0/30": false, "::1/64": false} {

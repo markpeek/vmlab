@@ -48,9 +48,11 @@ func uidOf(u *user.User, err error) (string, error) {
 	return u.Uid, nil
 }
 
-// ParseAllow validates list. Every named user and group must exist now;
-// names are looked up again at each check, so later changes to the user
-// and group databases apply without a restart.
+// ParseAllow validates list's syntax. Names are looked up at each check,
+// so later changes to the user and group databases apply without a
+// restart; a name that doesn't resolve then matches nobody, and
+// Unresolved reports it. A missing user, or a directory service that
+// isn't up yet, never stops the daemon starting.
 func ParseAllow(list []string) (Allow, error) {
 	var a Allow
 	for _, item := range list {
@@ -74,13 +76,6 @@ func ParseAllow(list []string) (Allow, error) {
 			}
 			ent.id = uint32(n)
 		case "group", "user":
-			lookup := lookupUser
-			if kind == "group" {
-				lookup = lookupGroup
-			}
-			if _, err := lookup(value); err != nil {
-				return Allow{}, fmt.Errorf("entry %q: %w", item, err)
-			}
 			ent.name = value
 		default:
 			return Allow{}, fmt.Errorf("invalid entry %q: want user:NAME, group:NAME, uid:N, gid:N or *", item)
@@ -88,6 +83,26 @@ func ParseAllow(list []string) (Allow, error) {
 		a.entries = append(a.entries, ent)
 	}
 	return a, nil
+}
+
+// Unresolved lists the user and group entries whose names don't resolve
+// now, which match nobody.
+func (a Allow) Unresolved() []string {
+	var out []string
+	for _, ent := range a.entries {
+		lookup := lookupUser
+		switch ent.kind {
+		case "group":
+			lookup = lookupGroup
+		case "user":
+		default:
+			continue
+		}
+		if _, err := lookup(ent.name); err != nil {
+			out = append(out, ent.kind+":"+ent.name)
+		}
+	}
+	return out
 }
 
 // Empty reports whether the list allows nobody but root.

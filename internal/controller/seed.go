@@ -182,24 +182,38 @@ func writeModuleArchive(dest, prefix string, files []kernelFile) (err error) {
 	return os.Rename(dest+".new", dest)
 }
 
+// networkConfig is cloud-init's network-config: the lab NIC's static
+// address, and for an outbound VM the outbound NIC on DHCP, which brings
+// the default route and resolver.
+func (c *Controller) networkConfig(vm model.VM, prefix string) string {
+	config := fmt.Sprintf("version: 2\nethernets:\n  lab:\n    match:\n      macaddress: \"%s\"\n    dhcp4: false\n    dhcp6: false\n    addresses: [\"%s/%s\"]\n", vm.MAC, vm.Address, prefix)
+	if vm.Network == model.NetworkOutbound {
+		config += fmt.Sprintf("  outbound:\n    match:\n      macaddress: \"%s\"\n    dhcp4: true\n    dhcp6: false\n", outboundMAC(vm))
+	}
+	return config
+}
+
 func (c *Controller) seedFiles(vm model.VM, kern model.Kernel, keys []string) ([]fat.File, error) {
 	_, prefix, _ := strings.Cut(c.Config.LabCIDR, "/")
 	// cloud-init applies network-config only to a new instance, so the
 	// address is part of the ID: a lab_cidr change reaches Linux guests.
 	instance := vm.Name + "-" + fmt.Sprint(vm.CreatedAt) + "-" + vm.Address
+	if vm.Network == model.NetworkOutbound {
+		instance += "-" + model.NetworkOutbound
+	}
 	if kern.ManifestSHA256 != "" {
 		instance += "-" + kern.ManifestSHA256[:12]
 	}
 	files := []fat.File{
 		{Path: "meta-data", Data: []byte(fmt.Sprintf("instance-id: %s\nlocal-hostname: %s\n", instance, vm.Name))},
-		{Path: "network-config", Data: []byte(fmt.Sprintf("version: 2\nethernets:\n  lab:\n    match:\n      macaddress: \"%s\"\n    dhcp4: false\n    dhcp6: false\n    addresses: [\"%s/%s\"]\n", vm.MAC, vm.Address, prefix))},
+		{Path: "network-config", Data: []byte(c.networkConfig(vm, prefix))},
 	}
 	if vm.GuestOS() == model.FreeBSD {
 		// Read by the vmlab rc.d hook baked into FreeBSD templates.
-		files = append(files, fat.File{Path: "vmlab/rc.conf", Data: []byte(c.freebsdRCConf(vm) + "\n")}, fat.File{Path: "vmlab/sshd_config", Data: []byte(c.sshdManagedSettings() + "\n")})
-		if c.Config.GuestProxy != "" {
+		files = append(files, fat.File{Path: "vmlab/rc.conf", Data: []byte(c.freebsdRCConf(vm) + "\n")}, fat.File{Path: "vmlab/sshd_config", Data: []byte(c.sshdManagedSettings(vm) + "\n")})
+		if proxy := c.packageProxy(vm); proxy != "" {
 			// Tells the template's vmlab rc.d hook to write the pkg override.
-			files = append(files, fat.File{Path: "vmlab/pkg-proxy", Data: []byte(c.Config.ProxyURL() + "\n")})
+			files = append(files, fat.File{Path: "vmlab/pkg-proxy", Data: []byte(proxy + "\n")})
 		}
 		// The guest installs authorized_keys whenever the seed has one, even
 		// an empty one.
@@ -208,14 +222,14 @@ func (c *Controller) seedFiles(vm model.VM, kern model.Kernel, keys []string) ([
 		}
 		return append(files, fat.File{Path: "user-data", Data: []byte("#cloud-config\n")}), nil
 	}
-	script := linuxGuestScript(vm, kern, c.linuxProxyScript(""))
+	script := linuxGuestScript(vm, kern, c.linuxProxyScript(vm, ""))
 	files = append(files, fat.File{Path: "vmlab/linux-guest.sh", Data: []byte(script)}, fat.File{Path: "vmlab/sshd_config", Data: []byte(sshdSettings + "\n")})
 	if managesKeys(vm, keys) {
 		files = append(files, fat.File{Path: "vmlab/authorized_keys", Data: authorizedKeysFile(keys)})
 	}
-	aptHTTP := c.Config.GuestProxy != "" && c.Config.GuestProxyAptHTTP
+	aptHTTP := c.aptHTTP(vm)
 	if aptHTTP {
-		files = append(files, fat.File{Path: "vmlab/apt-http.sh", Data: []byte(c.linuxAptHTTPScript(""))})
+		files = append(files, fat.File{Path: "vmlab/apt-http.sh", Data: []byte(c.linuxAptHTTPScript(vm, ""))})
 	}
 	return append(files, fat.File{Path: "user-data", Data: []byte(linuxUserData(vm, aptHTTP))}), nil
 }

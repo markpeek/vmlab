@@ -80,8 +80,11 @@ By convention:
 
 - **Protocol version** (`protocol.Version`): raise it when a request field is
   added, removed, renamed or changes meaning, or an operation is renamed or
-  removed. A new operation or response field needs no change. Update the
-  tests that hard-code the version.
+  removed. A new operation or response field needs no change. Raise it at
+  most once per push: compare with the pushed code
+  (`git show origin/main:internal/protocol/protocol.go`), and if unpushed
+  commits already raised it, add to that version's comment instead. Update
+  the tests that hard-code the version.
 - **Records** are versioned JSON (`schema_version`). New optional fields keep
   old records loading; don't bump the schema for them.
 - **The daemon trusts nothing from requests or stored records** for paths:

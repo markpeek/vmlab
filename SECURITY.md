@@ -43,7 +43,9 @@ differences are listed in section 5.
   `connect(2)`. A connection whose credentials can't be read is refused.
   `vm create` and `run start` record the caller as the VM's `owner`, shown by
   `vm status` and copied into the run's `vm.json`. VMs created before this
-  have no owner. Nothing is refused based on the owner yet. The daemon logs
+  have no owner. Only outbound network is refused based on the owner: a
+  start checks the owner against `outbound_allow`, and an ownerless VM
+  can't have outbound network. The daemon logs
   connection errors to syslog or the journal, but not requests, so there is
   still no per-request record of who did what.
 - **No shell.** Host commands run from fixed paths with argument arrays,
@@ -208,11 +210,23 @@ kernel's module tree into an ext2/3/4 root with e2fsprogs, as above.
 
 ### Network
 
-- The lab bridge is host-only. vmlab adds no NAT, DHCP or routes.
+- The lab bridge is host-only. vmlab adds no NAT, DHCP or routes on it.
+- **Outbound VMs** (`outbound = "slirp"`, user guide 12.6) get a second NIC
+  from bhyve's slirp backend, which NATs them to the internet with the
+  host's address. Only users on `outbound_allow` may ask for it (empty: root
+  only), checked against the caller's socket credentials at `vm create` and
+  `vm set`, and against the VM's owner at every start, so access ends when
+  the owner's does. It limits who may give a VM outbound access, not who
+  may use it: any lab user can open a running VM's console. A guest kernel under test then has the host's network
+  reach: anything the host can connect to, including the host's own
+  services through slirp, unless the administrator blocks the slirp helper
+  (user `nobody`) with the pf rule the guide gives; `host doctor` warns until
+  `outbound_host_blocked` says so. vmlab writes no firewall rules. Outbound
+  VMs' SSH sessions don't get the proxy variables.
 - With `guest_proxy` set, guests are told to use an HTTP proxy that the
   administrator runs on the bridge address (squid, from
-  `vmlabd --print-squid-config`). The proxy is the only way off the lab
-  network. Its source ACL and domain allowlist are the administrator's
+  `vmlabd --print-squid-config`). For VMs without outbound networking, the
+  proxy is the only way off the lab network. Its source ACL and domain allowlist are the administrator's
   policy: a guest can fetch anything from an allowed domain, so keep the list
   short. HTTPS is tunnelled, so squid sees host names but not content. The
   generated configuration uses `dstdomain -n`, so a request for a bare IP

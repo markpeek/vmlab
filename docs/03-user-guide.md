@@ -1417,6 +1417,89 @@ network tests also configure in guests. `host doctor` warns when
 4. Update any pf or nftables rules that name the lab subnet.
 5. Restart vmlabd, run `vmlab host doctor`, and start the VMs.
 
+### 12.6 Outbound network
+
+Lab guests normally reach only the host, and the proxy if it is set up.
+An **outbound** VM also gets a second NIC with internet access, for tests
+that fetch sources, use git or ssh, or need more than HTTP(S) packages.
+
+**Turning it on** (FreeBSD hosts, 15.1 or later) in `vmlab.toml`:
+
+```toml
+outbound = "slirp"
+outbound_allow = ["user:alice", "group:vmlab-net"]   # or ["*"]; empty: root only
+```
+
+`outbound_allow` takes `user:NAME`, `group:NAME`, `uid:N` and `gid:N`.
+Names are resolved on each request, so a user added to a listed group is
+allowed once they log in again. A name that doesn't resolve allows nobody;
+`host doctor` warns about it, and vmlabd still starts.
+`host doctor` reports the mode and whether you may use it
+(`capabilities.network`).
+
+**Per VM:**
+
+```text
+vmlab vm create dev --template T --kernel K --network outbound
+vmlab run start panic-1 --template T --kernel K --network outbound
+vmlab vm set dev --network lab        # a stopped VM; outbound again later
+```
+
+`network = "outbound"` in `client.toml` makes it your default; the client
+says so whenever it applies. `vm status` and `vm list` show each VM's
+network, and each collected run's `vm.json` records it.
+
+- vmlab checks you against `outbound_allow` at `vm create` and `vm set`, and
+  checks the VM's **owner** at every start: a VM whose owner lost access, or
+  started after the administrator set `outbound = "none"`, is refused with
+  the reason rather than started without its NIC. Move it to the lab
+  network with `vm set NAME --network lab`. `vm set` checks the owner too,
+  so a VM created before owners were recorded can't be given outbound
+  network; recreate it.
+- Not for emulated (arm64) guests: their slirp would run inside QEMU as
+  root, which the pf rule can't single out.
+
+**In the guest** the outbound NIC is the second one (`vtnet1`, or the NIC
+matched by its MAC `02:76:6d:01:…` on Linux) and takes DHCP from slirp,
+which brings the default route and a resolver; the lab NIC keeps its
+static address. Traffic leaves with the host's address.
+
+**The proxy.** Outbound VMs' SSH sessions never get the proxy variables,
+which would send tests' own connections through it. Their package managers
+follow `outbound_package_proxy`:
+
+| `--network` | `guest_proxy` | `outbound_package_proxy` | Guest |
+|---|---|---|---|
+| lab | set | (ignored) | sessions and package managers via the proxy |
+| outbound | set | `true` (default) | package managers via the proxy, everything else direct |
+| outbound | set | `false` | all direct |
+| either | unset | (ignored) | no proxy |
+
+Settings are applied at each start. The proxy caches apt's plain-HTTP
+fetches (`guest_proxy_apt_http`); HTTPS passes through uncached, and its
+allowlist still applies to package managers.
+
+**Host exposure.** Through slirp a guest can reach anything the host can,
+including the host's own services: sshd on loopback, the lab bridge's
+address (the proxy) and the host's LAN address. bhyve runs slirp in
+`/usr/libexec/bhyve-slirp-helper` as user `nobody`, so pf can block that
+for the helper alone. Tested on FreeBSD 15.2 with pf otherwise empty:
+
+```text
+lab_net = "10.231.0.0/24"
+dns     = "192.0.2.53"        # the host's resolver, from /etc/resolv.conf
+pass  out quick proto { tcp, udp } to $dns port 53 user nobody
+block return out quick proto { tcp, udp } to { self, 127.0.0.0/8, $lab_net } user nobody
+```
+
+The `pass` rule keeps name resolution working when the resolver is local.
+`self` is expanded when the rules load, so reload them when the host's
+addresses change, and don't use `set skip on lo0`. To also keep guests off
+other machines on your LAN or tailnet, add 10.0.0.0/8, 172.16.0.0/12,
+192.168.0.0/16, 100.64.0.0/10 and 169.254.0.0/16 to the block list. Then
+set `outbound_host_blocked = true`; `host doctor` warns until you do, and
+again if pf isn't enabled. vmlab never writes firewall rules.
+
 ## 13. JSON automation
 
 Without `--json`, commands print a summary for people: one line for a change,

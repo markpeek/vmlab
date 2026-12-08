@@ -46,6 +46,26 @@ zfs_root = "zroot/vmlab"
 bridge = "bridge99"
 lab_cidr = "10.231.0.0/24"
 
+# Outbound network (user guide 12.6): VMs created with --network outbound
+# get a second NIC with internet access, through bhyve's slirp backend
+# (FreeBSD 15.1 or later; Linux hosts will get a bridge mode). Off by
+# default. outbound_allow names who may ask for it: "user:NAME",
+# "group:NAME", "uid:N", "gid:N", or ["*"] for every lab user; empty means
+# root only.
+#
+# Through slirp a guest can also reach the host's own services (sshd, the
+# lab bridge, loopback). If that matters here, load a pf rule for the slirp
+# helper, which runs as user nobody (the guide has it), and set
+# outbound_host_blocked = true; host doctor warns until then.
+#
+# outbound_package_proxy keeps outbound VMs' package managers on
+# guest_proxy (cached); false sends them direct. Their SSH sessions never
+# get the proxy variables.
+outbound = "none"
+outbound_allow = []
+outbound_host_blocked = false
+outbound_package_proxy = true
+
 # --- VM defaults --------------------------------------------------------
 
 default_memory = "2G"

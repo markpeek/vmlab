@@ -27,6 +27,8 @@ const PublicKeyVariable = "VMLAB_PUBLIC_KEY"
 type settings struct {
 	Identity  string `toml:"identity"`
 	PublicKey string `toml:"public_key"`
+	// Network is vm create's and run start's default --network.
+	Network string `toml:"network"`
 }
 
 // settingsPath is vmlab/client.toml in the user's configuration directory,
@@ -150,4 +152,18 @@ func readSettings(path string) (settings, error) {
 		return s, fmt.Errorf("%s: %w", path, config.UnknownSettings(err))
 	}
 	return s, nil
+}
+
+// defaultNetwork is network in client.toml, vm create's and run start's
+// default --network.
+func defaultNetwork() (string, error) {
+	path := settingsPath()
+	if path == "" {
+		return "", nil
+	}
+	s, err := readSettings(path)
+	if err != nil {
+		return "", err
+	}
+	return s.Network, nil
 }

@@ -224,14 +224,14 @@ func TestVMListTable(t *testing.T) {
 	if err = render(&out, false, protocol.VMList, protocol.Success("VMs", json.RawMessage(data))); err != nil {
 		t.Fatal(err)
 	}
-	want := "NAME      PHASE                    PID  ADDRESS     GUEST    ARCH   HYPERVISOR       TEMPLATE  KERNEL\n" +
-		"alpha     running                  42   192.0.2.10  freebsd  amd64  bhyve            base      debug\n" +
-		"beta      stopped (exit 1)         -    192.0.2.11  linux    amd64  qemu             base      debug\n" +
-		"delta     stopped (poweroff)       -    192.0.2.13  freebsd  amd64  bhyve            base      debug\n" +
-		"old       stopped (reboot)         -    192.0.2.14  freebsd  amd64  bhyve            base      debug\n" +
-		"broken    stopped (error, exit 4)  -    192.0.2.15  freebsd  amd64  bhyve            base      debug\n" +
-		"panicked  collected (reboot)       -    192.0.2.16  freebsd  amd64  bhyve            base      debug\n" +
-		"gamma     created                  -    192.0.2.12  freebsd  arm64  qemu (emulated)  arm       arm-debug\n"
+	want := "NAME      PHASE                    PID  ADDRESS     NET  GUEST    ARCH   HYPERVISOR       TEMPLATE  KERNEL\n" +
+		"alpha     running                  42   192.0.2.10  lab  freebsd  amd64  bhyve            base      debug\n" +
+		"beta      stopped (exit 1)         -    192.0.2.11  lab  linux    amd64  qemu             base      debug\n" +
+		"delta     stopped (poweroff)       -    192.0.2.13  lab  freebsd  amd64  bhyve            base      debug\n" +
+		"old       stopped (reboot)         -    192.0.2.14  lab  freebsd  amd64  bhyve            base      debug\n" +
+		"broken    stopped (error, exit 4)  -    192.0.2.15  lab  freebsd  amd64  bhyve            base      debug\n" +
+		"panicked  collected (reboot)       -    192.0.2.16  lab  freebsd  amd64  bhyve            base      debug\n" +
+		"gamma     created                  -    192.0.2.12  lab  freebsd  arm64  qemu (emulated)  arm       arm-debug\n"
 	if out.String() != want {
 		t.Fatalf("got\n%s", out.String())
 	}

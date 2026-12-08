@@ -35,6 +35,13 @@ const (
 	ProvisionSeed  = "seed"
 )
 
+// VM networks. Every VM is on the lab network; an outbound VM also has a
+// second NIC with internet access.
+const (
+	NetworkLab      = "lab"
+	NetworkOutbound = "outbound"
+)
+
 // Root file systems of FreeBSD templates, from their partition types. Mount
 // provisioning needs RootUFS.
 const (
@@ -256,7 +263,9 @@ type VM struct {
 	PayloadManifest  string `json:"payload_manifest,omitempty"`
 	PayloadInstalled string `json:"payload_installed,omitempty"`
 
-	// Network and access.
+	// Network and access. Network is NetworkLab (empty in records) or
+	// NetworkOutbound, which adds a NIC with internet access.
+	Network string `json:"network,omitempty"`
 	Tap     string `json:"tap"`
 	MAC     string `json:"mac,omitempty"`
 	Address string `json:"address"`
@@ -290,6 +299,10 @@ type VM struct {
 	// TPMDevice describes the TPM's files and process. It is reported by
 	// status and never trusted from a stored record.
 	TPMDevice *TPMDevice `json:"tpm_device,omitempty"`
+	// PackageProxy is the proxy the guest's package managers use, or empty.
+	// It is reported by status, following guest_proxy and
+	// outbound_package_proxy, and never stored.
+	PackageProxy string `json:"package_proxy,omitempty"`
 	// Problem is why vm list couldn't load this VM's record; the other
 	// fields are then empty. It is reported, never stored.
 	Problem string `json:"problem,omitempty"`

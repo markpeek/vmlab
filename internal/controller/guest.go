@@ -21,7 +21,12 @@ const sshdSettings = "PermitRootLogin prohibit-password\nPubkeyAuthentication ye
 // freebsdRCConf is the managed rc.conf block for a FreeBSD guest.
 func (c *Controller) freebsdRCConf(vm model.VM) string {
 	_, prefix, _ := strings.Cut(c.Config.LabCIDR, "/")
-	return fmt.Sprintf("hostname=\"%s\"\nifconfig_vtnet0=\"inet %s/%s\"\nsshd_enable=\"YES\"\ndumpdev=\"/dev/vtbd1\"", vm.Name, vm.Address, prefix)
+	block := fmt.Sprintf("hostname=\"%s\"\nifconfig_vtnet0=\"inet %s/%s\"\nsshd_enable=\"YES\"\ndumpdev=\"/dev/vtbd1\"", vm.Name, vm.Address, prefix)
+	if vm.Network == model.NetworkOutbound {
+		// The outbound NIC's DHCP brings the default route and resolver.
+		block += "\nifconfig_vtnet1=\"SYNCDHCP\""
+	}
+	return block
 }
 
 // hostKeys reads the administrator's ssh_authorized_keys file, if one is
@@ -348,7 +353,7 @@ func (c *Controller) configureGuest(vm model.VM, kern model.Kernel, path string)
 	if err = c.installKernel(vm, kern, root); err != nil {
 		return err
 	}
-	if err = c.configurePkgProxy(root); err != nil {
+	if err = c.configurePkgProxy(vm, root); err != nil {
 		return err
 	}
 	sshdConfig, err := readOptional("etc/ssh/sshd_config")
@@ -367,7 +372,7 @@ func (c *Controller) configureGuest(vm model.VM, kern model.Kernel, path string)
 		if _, err = root.Stat("etc/ssh/sshd_config"); err != nil {
 			return fmt.Errorf("guest has no etc/ssh/sshd_config: %w", err)
 		}
-		if err = writeGuestFile(root, "etc/ssh/sshd_config", []byte(managedBlock(sshdConfig, c.sshdManagedSettings(), true)), 0644); err != nil {
+		if err = writeGuestFile(root, "etc/ssh/sshd_config", []byte(managedBlock(sshdConfig, c.sshdManagedSettings(vm), true)), 0644); err != nil {
 			return err
 		}
 	}
@@ -390,9 +395,9 @@ func (c *Controller) configureGuest(vm model.VM, kern model.Kernel, path string)
 
 // configurePkgProxy writes or removes the pkg repository override that lets
 // a FreeBSD guest fetch packages through guest_proxy.
-func (c *Controller) configurePkgProxy(root *os.Root) error {
+func (c *Controller) configurePkgProxy(vm model.VM, root *os.Root) error {
 	override := ""
-	if c.Config.GuestProxy != "" {
+	if c.packageProxy(vm) != "" {
 		files := []string{}
 		for _, dir := range []string{"etc/pkg", "usr/local/etc/pkg/repos"} {
 			entries, err := readGuestDir(root, dir)

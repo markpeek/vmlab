@@ -165,17 +165,18 @@ func (c *Controller) limits() protocol.Limits {
 	return limits
 }
 
-// setResources changes a stopped VM's vCPUs or memory, for its next start.
+// setResources changes a stopped VM's vCPUs, memory or network, for its
+// next start.
 func (c *Controller) setResources(r protocol.Request) (model.VM, error) {
 	vm, err := c.status(r.Name)
 	if err != nil {
 		return vm, err
 	}
-	if r.CPUs == nil && r.Memory == nil {
-		return vm, fmt.Errorf("give --cpus, --memory or both")
+	if r.CPUs == nil && r.Memory == nil && r.Network == "" {
+		return vm, fmt.Errorf("give --cpus, --memory or --network")
 	}
 	if vm.Phase == model.Running {
-		return vm, fmt.Errorf("stop VM %s before changing its vCPUs or memory", vm.Name)
+		return vm, fmt.Errorf("stop VM %s before changing its vCPUs, memory or network", vm.Name)
 	}
 	next := vm
 	if r.CPUs != nil {
@@ -183,6 +184,31 @@ func (c *Controller) setResources(r protocol.Request) (model.VM, error) {
 	}
 	if r.Memory != nil {
 		next.Memory = *r.Memory
+	}
+	if r.Network != "" {
+		outbound, err := outboundRequested(r.Network)
+		if err != nil {
+			return vm, err
+		}
+		next.Network = ""
+		if outbound {
+			id, err := c.callerIdentity()
+			if err != nil {
+				return vm, err
+			}
+			if err = c.checkOutbound(next, id); err != nil {
+				return vm, fmt.Errorf("VM %s: %w", vm.Name, err)
+			}
+			next.Network = model.NetworkOutbound
+			// Start checks the owner, not the caller: refuse now what
+			// it would refuse, such as a VM with no recorded owner.
+			if next.Owner == nil {
+				return vm, fmt.Errorf("VM %s has no recorded owner to allow outbound network for; VMs record their creator since owners were added, so recreate it", vm.Name)
+			}
+			if err = c.checkOwnerOutbound(next); err != nil {
+				return vm, err
+			}
+		}
 	}
 	if err = c.checkLimits(next, ""); err != nil {
 		return vm, fmt.Errorf("VM %s: %w", vm.Name, err)

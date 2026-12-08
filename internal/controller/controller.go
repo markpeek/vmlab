@@ -65,8 +65,10 @@ type Controller struct {
 	VMMMaxCPUs func() (uint16, bool)
 	platform   platform
 	hostArch   string
-	mu         sync.Mutex
-	ctx        context.Context
+	// outboundAllow is outbound_allow, resolved when the daemon starts.
+	outboundAllow peer.Allow
+	mu            sync.Mutex
+	ctx           context.Context
 }
 
 func New(cfg config.Config, cmdRunner runner.Runner) (*Controller, error) {
@@ -91,6 +93,11 @@ func New(cfg config.Config, cmdRunner runner.Runner) (*Controller, error) {
 		VMMMaxCPUs: vmmMaxCPUs,
 		ctx:        context.Background(),
 	}
+	allow, err := peer.ParseAllow(cfg.OutboundAllow)
+	if err != nil {
+		return nil, fmt.Errorf("outbound_allow: %w", err)
+	}
+	c.outboundAllow = allow
 	hostOS, hostArch := hostSystem(cfg)
 	c.hostArch, c.platform = hostArch, newPlatform(c, hostOS)
 	c.Processes = c.platform.processes(cmdRunner)
@@ -214,6 +221,7 @@ func (c *Controller) dispatch(r protocol.Request) (any, string, error) {
 			Memory:       r.Memory,
 			Disposable:   true,
 			DataDisks:    r.DataDisks,
+			Network:      r.Network,
 			Provisioning: r.Provisioning,
 			DumpMethod:   r.DumpMethod,
 			KernelArgs:   r.KernelArgs,
@@ -355,7 +363,7 @@ func (c *Controller) share(name string) string {
 
 // save stores vm. The reported TPM device is derived state and is not stored.
 func (c *Controller) save(vm model.VM) error {
-	vm.TPMDevice, vm.Problem = nil, ""
+	vm.TPMDevice, vm.Problem, vm.PackageProxy = nil, "", ""
 	return store.Write(c.path("vms", vm.Name), vm)
 }
 func (c *Controller) load(name string) (model.VM, error) {
@@ -468,6 +476,7 @@ func (c *Controller) capabilities() protocol.Capabilities {
 		out.TPM = append(out.TPM, model.TPMSwtpm)
 	}
 	out.Limits = c.limits()
+	out.Network = c.networkCapabilities()
 	return out
 }
 func (c *Controller) doctor() []protocol.DoctorCheck {
@@ -486,7 +495,7 @@ func (c *Controller) doctor() []protocol.DoctorCheck {
 		})
 	}
 	checks = append(checks, c.sshKeysCheck())
-	checks = append(checks, c.tpmCheck(), c.kernelStoreCheck(), c.artifactsCheck(), c.dataDisksCheck(), c.labCIDRCheck(), c.labBridgeCheck())
+	checks = append(checks, c.tpmCheck(), c.kernelStoreCheck(), c.artifactsCheck(), c.dataDisksCheck(), c.labCIDRCheck(), c.labBridgeCheck(), c.outboundCheck())
 	if c.Config.Hypervisor == config.QEMU || c.Config.AllowEmulation {
 		checks = append(checks, c.linuxModulesCheck())
 	}
@@ -575,6 +584,25 @@ func (c *Controller) create(r protocol.Request) (vm model.VM, err error) {
 	tpm, err := tpmType(r.TPM, tmpl.TPM)
 	if err != nil {
 		return vm, err
+	}
+	outbound, err := outboundRequested(r.Network)
+	if err != nil {
+		return vm, err
+	}
+	network := ""
+	if outbound {
+		var id peer.Identity
+		if id, err = c.callerIdentity(); err != nil {
+			return vm, err
+		}
+		if err = c.checkOutbound(model.VM{
+			HypervisorName: guest.hypervisor,
+			ArchName:       guest.arch,
+			Emulated:       guest.emulated,
+		}, id); err != nil {
+			return vm, err
+		}
+		network = model.NetworkOutbound
 	}
 	if err = c.checkFeatures(model.VM{
 		HypervisorName: guest.hypervisor,
@@ -704,6 +732,7 @@ func (c *Controller) create(r protocol.Request) (vm model.VM, err error) {
 		DumpDevice:     vm.DumpDevice,
 		DumpMethod:     guest.dumpMethod,
 		DataDisks:      vm.DataDisks,
+		Network:        network,
 		Tap:            fmt.Sprintf("tap%d", tap),
 		MAC:            macFor(tap),
 		Address:        address,

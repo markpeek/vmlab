@@ -11,7 +11,7 @@ import (
 
 // Version is the protocol version. Raise it when a request field is added,
 // removed, renamed or changes meaning, or an operation is renamed or removed;
-// docs/02-architecture.md has the rule. Version 4 added data disks, provisioning and run selection.
+// docs/02-architecture.md has the rule. Version 4 added data disks, provisioning, run selection and network.
 const Version = 4
 const MaxRequest = 1024 * 1024
 
@@ -43,6 +43,9 @@ type Request struct {
 	Disposable bool    `json:"disposable,omitempty"`
 	// DataDisks are the sizes of a new VM's data disks, such as "50G".
 	DataDisks []string `json:"data_disks,omitempty"`
+	// Network is a VM's network, NetworkLab or NetworkOutbound; empty keeps
+	// a VM's network (vm set) or means lab (vm create, run start).
+	Network string `json:"network,omitempty"`
 	// Provisioning chooses how a FreeBSD guest is prepared, mount or seed;
 	// empty takes the default for the template and host.
 	Provisioning string `json:"provisioning,omitempty"`
@@ -244,6 +247,24 @@ type Capabilities struct {
 	Architectures map[string]string `json:"architectures"`
 	// Limits are the vCPU and memory defaults and limits for VMs.
 	Limits Limits `json:"limits"`
+	// Network is what --network can ask for, for the caller.
+	Network Network `json:"network"`
+}
+
+// Network describes the VM networks a caller may choose: always "lab", and
+// "outbound" when the host offers it and the caller is allowed.
+type Network struct {
+	Modes    []string        `json:"modes"`
+	Outbound OutboundNetwork `json:"outbound"`
+}
+
+// OutboundNetwork is the host's outbound mode and the caller's access to it.
+type OutboundNetwork struct {
+	Mode    string `json:"mode"`
+	Allowed bool   `json:"allowed"`
+	// HostBlocked is the administrator's statement that slirp guests can't
+	// reach the host's own services.
+	HostBlocked bool `json:"host_blocked,omitempty"`
 }
 
 // Limits are the administrator's VM defaults and limits; a zero or empty

@@ -32,6 +32,9 @@ the same on every host and guest.
      `vmm_max_cpus`). Size `--cpus` and `--memory` within them. Data disk
      limits are `max_data_disks` (0: none allowed), `max_data_disk_size`
      and `max_data_disk_total`.
+   - `network`: `modes` (`lab`, plus `outbound` when the host offers it) and
+     `outbound.allowed` for you. Being allowed is not the user's consent;
+     see the outbound rules below.
 
    Plan with them; do not discover limits by trial.
 2. Inspect `template list`, `kernel list` and `vm list` (existing VMs and
@@ -127,6 +130,19 @@ reasons. When diagnosing a panic, read
   the host's pool as the guest writes. Find them in the guest by serial
   (FreeBSD: the disk whose `diskinfo -s` ident is `vmlab-dataN`; Linux:
   `/dev/disk/by-id/virtio-vmlab-dataN`).
+- Outbound network (`--network outbound`) gives a guest running an
+  untrusted kernel internet access from the host's address:
+  - Never pass it on `vm create`, `run start` or `vm set` unless the user
+    asked for outbound access for this task, or you asked and they said
+    yes. `outbound.allowed` in doctor is permission, not consent.
+  - When asking, say why the task needs it (sources, git, a test that needs
+    the internet, packages beyond the proxy) and offer the alternatives
+    first: the proxy, `vm push`, or building it into the template.
+  - Consent covers this task and these VMs only.
+  - Pass `--network lab` explicitly otherwise, so a `network = "outbound"`
+    default in the user's `client.toml` doesn't apply to VMs you make.
+  - Report `network: outbound` with the results of a run that had it.
+  - Treat a refusal as final: don't look for another way out.
 - Guests can install packages only when `host doctor` reports a passing
   `guest-proxy` check; their SSH sessions then have the proxy variables, and
   apt, dnf and pkg are already configured. Without it, tell the user packages

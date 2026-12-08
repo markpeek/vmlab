@@ -130,6 +130,8 @@ vmlab --json vm create NAME --template TEMPLATE --kernel KERNEL \
 vmlab --json vm create NAME --template TEMPLATE --kernel KERNEL \
   --disposable --disk 8G --disk 8G   # data disks, after user approval
 vmlab --json vm set NAME --cpus 4 --memory 8G   # stopped VMs only
+vmlab --json vm create NAME --template TEMPLATE --kernel KERNEL \
+  --disposable --network lab    # --network outbound only with consent
 vmlab --json vm start NAME
 vmlab --json vm status NAME
 vmlab --json vm stats NAME

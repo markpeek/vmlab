@@ -74,6 +74,9 @@ func renderVMChange(w io.Writer, operation protocol.Operation, response protocol
 		details = append(details, "address "+vm.Address, "kernel "+kernelLabel(vm))
 	case protocol.VMCreate:
 		details = append(details, guestLabel(vm), resourcesLabel(vm), "kernel "+kernelLabel(vm), "address "+vm.Address)
+		if vm.Network == model.NetworkOutbound {
+			details = append(details, "outbound network")
+		}
 		switch n := len(vm.DataDisks); n {
 		case 0:
 		case 1:
@@ -82,7 +85,7 @@ func renderVMChange(w io.Writer, operation protocol.Operation, response protocol
 			details = append(details, fmt.Sprintf("%d data disks", n))
 		}
 	case protocol.VMSet:
-		details = append(details, resourcesLabel(vm))
+		details = append(details, resourcesLabel(vm), "network "+networkName(vm))
 	case protocol.VMSetKernel:
 		details = append(details, "kernel "+kernelLabel(vm))
 	}
@@ -109,6 +112,19 @@ func resourcesLabel(vm model.VM) string {
 		unit = "vCPU"
 	}
 	return fmt.Sprintf("%d %s, %s memory", vm.CPUs, unit, vm.Memory)
+}
+
+// networkLabel names a VM's network and whether its package managers use
+// the proxy.
+func networkLabel(vm model.VM) string {
+	label := model.NetworkLab
+	if vm.Network == model.NetworkOutbound {
+		label = model.NetworkOutbound
+	}
+	if vm.PackageProxy != "" {
+		label += " (packages via proxy)"
+	}
+	return label
 }
 
 // dataDisksLabel lists vm's data disk sizes, such as "50G, 50G".
@@ -170,6 +186,7 @@ func renderStatus(w io.Writer, data json.RawMessage) error {
 	add("kernel", kernelLabel(vm))
 	add("resources", resourcesLabel(vm))
 	add("address", vm.Address)
+	add("network", networkLabel(vm))
 	add("tap", vm.Tap)
 	add("dump method", vm.DumpMethod)
 	add("data disks", dataDisksLabel(vm))
@@ -361,4 +378,12 @@ func renderStats(w io.Writer, data json.RawMessage) error {
 		return err
 	}
 	return nil
+}
+
+// networkName is a VM's network for vm list.
+func networkName(vm model.VM) string {
+	if vm.Network == model.NetworkOutbound {
+		return model.NetworkOutbound
+	}
+	return model.NetworkLab
 }

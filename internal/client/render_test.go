@@ -51,7 +51,7 @@ func TestRenderReadableOutput(t *testing.T) {
 		{"start", protocol.VMStart, protocol.Success("VM started", vm), "VM started: t1 (pid 42, address 192.0.2.13, kernel generic-15)\n"},
 		{"create", protocol.VMCreate, protocol.Success("VM created", vm), "VM created: t1 (freebsd/amd64 on bhyve, 4 vCPUs, 3G memory, kernel generic-15, address 192.0.2.13)\n"},
 		{"create with disks", protocol.VMCreate, protocol.Success("VM created", withDisks), "VM created: t1 (freebsd/amd64 on bhyve, 4 vCPUs, 3G memory, kernel generic-15, address 192.0.2.13, 2 data disks)\n"},
-		{"set", protocol.VMSet, protocol.Success("VM settings changed", vm), "VM settings changed: t1 (4 vCPUs, 3G memory)\n"},
+		{"set", protocol.VMSet, protocol.Success("VM settings changed", vm), "VM settings changed: t1 (4 vCPUs, 3G memory, network lab)\n"},
 		{"stop", protocol.VMStop, protocol.Success("VM stopped", vm), "VM stopped: t1\n"},
 		{"collect", protocol.RunCollect, protocol.Success("run collected", "/artifacts/t1-1"), "run collected: /artifacts/t1-1\n"},
 		{"status", protocol.VMStatus, protocol.Success("VM status", vm), `name:       t1
@@ -63,6 +63,7 @@ template:   freebsd-15
 kernel:     generic-15
 resources:  4 vCPUs, 3G memory
 address:    192.0.2.13
+network:    lab
 tap:        tap3
 9p share:   yes
 owner:      alice

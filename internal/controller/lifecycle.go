@@ -101,6 +101,7 @@ func (c *Controller) list() ([]model.VM, error) {
 func (c *Controller) status(name string) (model.VM, error) {
 	vm, err := c.refresh(name)
 	vm.TPMDevice = c.tpmDevice(vm)
+	vm.PackageProxy = c.packageProxy(vm)
 	return vm, err
 }
 
@@ -196,6 +197,9 @@ func (c *Controller) startWith(name string, repair bool, generation *uint32) (vm
 	}
 	if err = c.checkLimits(vm, fmt.Sprintf("; bring it within with vm set %s", vm.Name)); err != nil {
 		return vm, fmt.Errorf("VM %s: %w", vm.Name, err)
+	}
+	if err = c.checkOwnerOutbound(vm); err != nil {
+		return vm, err
 	}
 	if err = c.checkRunningMemory(vm); err != nil {
 		return vm, err

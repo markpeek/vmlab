@@ -22,6 +22,12 @@ import (
 
 const DefaultSocket = "/var/run/vmlab/control.sock"
 
+// Outbound network modes.
+const (
+	OutboundNone  = "none"
+	OutboundSlirp = "slirp"
+)
+
 // DefaultLabCIDR is outside the ranges FreeBSD's network tests configure,
 // slirp's 10.0.2.0/24, and common home, container and cloud networks.
 const DefaultLabCIDR = "10.231.0.0/24"
@@ -101,6 +107,18 @@ type Config struct {
 	// Network.
 	Bridge  string `toml:"bridge"`
 	LabCIDR string `toml:"lab_cidr"`
+	// Outbound gives VMs created with --network outbound a second NIC with
+	// internet access: OutboundNone (the default) or OutboundSlirp.
+	// OutboundAllow lists who may ask for it (user:, group:, uid:, gid:, or
+	// "*"); empty means root only. OutboundHostBlocked is the
+	// administrator's statement that a firewall keeps slirp guests from the
+	// host's own services, which silences doctor's warning.
+	// OutboundPackageProxy keeps outbound VMs' package managers on
+	// guest_proxy, so packages stay cached.
+	Outbound             string   `toml:"outbound"`
+	OutboundAllow        []string `toml:"outbound_allow"`
+	OutboundHostBlocked  bool     `toml:"outbound_host_blocked"`
+	OutboundPackageProxy bool     `toml:"outbound_package_proxy"`
 
 	// VM defaults and limits.
 	DefaultMemory string `toml:"default_memory"`
@@ -263,21 +281,24 @@ func (c Config) ProbeURL() string {
 
 func Default() Config {
 	return Config{
-		HelperRoot:         "/usr/local/libexec",
-		SocketPath:         DefaultSocket,
-		SocketGroup:        "vmlab",
-		StateRoot:          "/var/db/vmlab",
-		ZFSRoot:            "zroot/vmlab",
-		Bridge:             "bridge99",
-		LabCIDR:            DefaultLabCIDR,
-		DefaultMemory:      "2G",
-		DefaultCPUs:        defaultGuestCPUs,
-		DumpSize:           defaultDumpSize,
-		MaxDataDisks:       4,
-		MaxDataDiskSize:    "64G",
-		MaxDataDiskTotal:   "256G",
-		AllowedImportRoots: []string{"/usr/obj", "/var/tmp/vmlab-imports"},
-		AllowedPassthrough: []string{},
+		HelperRoot:           "/usr/local/libexec",
+		SocketPath:           DefaultSocket,
+		SocketGroup:          "vmlab",
+		StateRoot:            "/var/db/vmlab",
+		ZFSRoot:              "zroot/vmlab",
+		Bridge:               "bridge99",
+		LabCIDR:              DefaultLabCIDR,
+		Outbound:             OutboundNone,
+		OutboundAllow:        []string{},
+		OutboundPackageProxy: true,
+		DefaultMemory:        "2G",
+		DefaultCPUs:          defaultGuestCPUs,
+		DumpSize:             defaultDumpSize,
+		MaxDataDisks:         4,
+		MaxDataDiskSize:      "64G",
+		MaxDataDiskTotal:     "256G",
+		AllowedImportRoots:   []string{"/usr/obj", "/var/tmp/vmlab-imports"},
+		AllowedPassthrough:   []string{},
 	}
 }
 func Load(path string) (Config, error) {
@@ -335,6 +356,9 @@ func UnknownSettings(err error) error {
 func (c *Config) Normalize() {
 	if c.Hypervisor == "" {
 		c.Hypervisor = DefaultHypervisor()
+	}
+	if c.Outbound == "" {
+		c.Outbound = OutboundNone
 	}
 	if c.Firmware == "" {
 		c.Firmware = map[string]string{Bhyve: BhyveFirmware, QEMU: OVMFCode}[c.Hypervisor]
@@ -510,6 +534,9 @@ func CIDR(s string) (netip.Prefix, error) {
 	return p.Masked(), nil
 }
 func (c Config) Validate() error {
+	if err := c.validateOutbound(); err != nil {
+		return err
+	}
 	for key, p := range map[string]string{"helper_root": c.HelperRoot, "state_root": c.StateRoot, "artifact_root": c.ArtifactRoot, "socket_path": c.SocketPath, "firmware": c.Firmware, "kgdb": c.KGDB, "crash": c.Crash} {
 		if !filepath.IsAbs(p) || strings.ContainsAny(p, "\x00\r\n") {
 			return fmt.Errorf("%s must be an absolute path", key)
@@ -716,4 +743,24 @@ func CanonicalPath(path string) (string, error) {
 		missing = append(missing, filepath.Base(current))
 		current = filepath.Dir(current)
 	}
+}
+
+// validateOutbound checks the outbound network mode. Slirp needs bhyve's
+// slirp helper; QEMU's slirp runs inside QEMU as root, where no firewall
+// rule can tell it apart, so Linux hosts will get bridge mode instead.
+// outbound_allow's names are resolved by the daemon, which reads the user
+// database.
+func (c Config) validateOutbound() error {
+	switch c.Outbound {
+	case "bridge":
+		return fmt.Errorf("outbound = \"bridge\" is not supported yet; use \"slirp\" or \"none\"")
+	case OutboundNone:
+	case OutboundSlirp:
+		if c.Hypervisor != Bhyve {
+			return fmt.Errorf("outbound = \"slirp\" needs a FreeBSD host with bhyve")
+		}
+	default:
+		return fmt.Errorf("outbound must be %q or %q", OutboundNone, OutboundSlirp)
+	}
+	return nil
 }

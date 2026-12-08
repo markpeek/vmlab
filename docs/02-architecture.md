@@ -793,6 +793,24 @@ An example watcher polls durable state and bounded broker logs. It emits a
 terminal notification and debugging guidance without automatically collecting,
 rebooting, or otherwise resolving the operator's DDB/GDB-versus-dump choice.
 
+## 9a. Outbound network
+
+With `outbound = "slirp"`, a VM created or set with `--network outbound`
+records `network: outbound`. bhyve gets `-s 4:1,virtio-net,slirp,open,mac=`
+with the lab MAC's fourth octet changed to 01, so the guest enumerates it
+after the lab NIC (`vtnet1`) and passthrough keeps slots 5 and up. FreeBSD
+guests get `ifconfig_vtnet1="SYNCDHCP"` in the managed rc.conf block and
+Linux guests an `outbound` network-config entry matched by MAC with DHCP;
+the cloud-init instance ID includes the network, so a change is applied.
+
+The policy is `outbound_allow`, parsed by `peer.ParseAllow` when vmlabd
+starts. `vm create` and `vm set` check the caller's peer credentials; every
+start checks the VM's owner, whose groups come from the user database, and
+refuses rather than drop the NIC. Proxy settings are decided per VM:
+`sessionProxy` (sshd `SetEnv`) is off for outbound VMs, and `packageProxy`
+follows `outbound_package_proxy`; `vm status` reports the latter as
+`package_proxy`, derived and never stored.
+
 ## 10. Crash collection and analysis
 
 The dedicated dump disk (raw file or ZVOL) is always the guest's second
@@ -905,7 +923,9 @@ logs for offline analysis.
   changes meaning, or an operation is renamed or removed; strict decoding
   would otherwise report an unknown field or misread the request. A new
   operation or a new response field needs no change: an older daemon
-  answers "unknown operation", and older clients ignore the field.
+  answers "unknown operation", and older clients ignore the field. It goes
+  up at most once between published versions, since only released clients
+  and daemons can meet.
 - A connection carries one newline-terminated request of at most 1 MiB.
 - A VM's address is derived from its tap unit within `lab_cidr`, not
   trusted from the record: a stopped VM reports the derived address and its

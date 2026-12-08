@@ -121,6 +121,15 @@ func Command() *cobra.Command {
 				}
 				r.Generation = &generation
 			}
+			if (operation == protocol.VMCreate || operation == protocol.RunStart) && !cmd.Flags().Changed("network") {
+				network, err := defaultNetwork()
+				if err != nil {
+					return err
+				}
+				if r.Network = network; network != "" {
+					_, _ = fmt.Fprintf(cmd.ErrOrStderr(), "vmlab: network: %s (from client.toml)\n", network)
+				}
+			}
 			if (operation == protocol.VMCreate || operation == protocol.RunStart) && !r.NoSSHKey {
 				key, _, err := resolvePublicKey(publicKey)
 				if err != nil {
@@ -172,6 +181,7 @@ func Command() *cobra.Command {
 				break
 			}
 			f.StringVar(&r.KernelArgs, "kernel-args", "", "Extra Linux kernel arguments for direct kernel boot")
+			f.StringVar(&r.Network, "network", "", "lab, or outbound for a second NIC with internet access where the host allows it (default: network in vmlab/client.toml, else lab)")
 			f.StringVar(&r.Provisioning, "provisioning", "", "FreeBSD guests: mount (the host edits the root) or seed (the template's vmlab hook applies a seed disk); default: seed for ZFS-root templates and on Linux hosts, else mount")
 			f.StringVar(&r.DumpMethod, "dump-method", "", "Crash capture: dump-disk, guest-memory or kdump (default for the guest and host)")
 			f.StringVar(&r.TPM, "tpm", "", "TPM 2.0 device: swtpm (a software TPM per VM) or none (default: the template's)")
@@ -199,7 +209,8 @@ func Command() *cobra.Command {
 		case protocol.VMSet:
 			f.StringVar(&memory, "memory", "", "Guest memory, such as 4G")
 			f.Uint16Var(&cpus, "cpus", 0, "vCPU count")
-			cmd.MarkFlagsOneRequired("cpus", "memory")
+			f.StringVar(&r.Network, "network", "", "lab, or outbound for a second NIC with internet access")
+			cmd.MarkFlagsOneRequired("cpus", "memory", "network")
 		case protocol.VMStart:
 			f.Uint32Var(&generation, "generation", 0, "Boot this generation of the VM's build, which becomes current")
 			f.BoolVar(&r.Repair, "repair", false, "If the guest's root file system is damaged, repair it (fsck_ffs -y for FreeBSD guests, e2fsck -fy for Linux guests on QEMU), which can remove damaged files")
@@ -648,14 +659,14 @@ func renderVMs(w io.Writer, data json.RawMessage) error {
 		return err
 	}
 	tw := tabwriter.NewWriter(w, 0, 0, 2, ' ', 0)
-	if _, err := fmt.Fprintln(tw, "NAME\tPHASE\tPID\tADDRESS\tGUEST\tARCH\tHYPERVISOR\tTEMPLATE\tKERNEL"); err != nil {
+	if _, err := fmt.Fprintln(tw, "NAME\tPHASE\tPID\tADDRESS\tNET\tGUEST\tARCH\tHYPERVISOR\tTEMPLATE\tKERNEL"); err != nil {
 		return err
 	}
 	problems := []string{}
 	for _, vm := range vms {
 		if vm.Problem != "" {
 			problems = append(problems, vm.Name+": "+printable(vm.Problem))
-			if _, err := fmt.Fprintf(tw, "%s\tunloadable\t-\t-\t-\t-\t-\t-\t-\n", vm.Name); err != nil {
+			if _, err := fmt.Fprintf(tw, "%s\tunloadable\t-\t-\t-\t-\t-\t-\t-\t-\n", vm.Name); err != nil {
 				return err
 			}
 			continue
@@ -674,7 +685,7 @@ func renderVMs(w io.Writer, data json.RawMessage) error {
 		if vm.PID != nil {
 			pid = strconv.FormatUint(uint64(*vm.PID), 10)
 		}
-		if _, err := fmt.Fprintf(tw, "%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\n", vm.Name, phase, pid, vm.Address, vm.GuestOS(), vm.Arch(), hypervisor, vm.Template, kernelLabel(vm)); err != nil {
+		if _, err := fmt.Fprintf(tw, "%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\n", vm.Name, phase, pid, vm.Address, networkName(vm), vm.GuestOS(), vm.Arch(), hypervisor, vm.Template, kernelLabel(vm)); err != nil {
 			return err
 		}
 	}

@@ -328,13 +328,13 @@ func TestLinuxSeedAndPayload(t *testing.T) {
 	if !strings.Contains(user, "runcmd:\n") || !strings.Contains(user, "/bin/sh /run/vmlab/seed/vmlab/apt-http.sh") {
 		t.Fatal(user)
 	}
-	if readFAT(t, vm.Seed, "vmlab/apt-http.sh") != c.linuxAptHTTPScript("") {
+	if readFAT(t, vm.Seed, "vmlab/apt-http.sh") != c.linuxAptHTTPScript(vm, "") {
 		t.Fatal("apt-http.sh")
 	}
 	root := t.TempDir()
 	writeTest(t, filepath.Join(root, "etc/apt/mirrors/debian.list"), "https://deb.debian.org/debian\n")
 	apt := filepath.Join(t.TempDir(), "apt-http.sh")
-	writeTest(t, apt, c.linuxAptHTTPScript(root))
+	writeTest(t, apt, c.linuxAptHTTPScript(vm, root))
 	if out, err := exec.Command("/bin/sh", apt).CombinedOutput(); err != nil {
 		t.Fatal(string(out), err)
 	}

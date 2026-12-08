@@ -79,10 +79,10 @@ func fakeDatabase(t *testing.T, users, groups map[string]string, member map[stri
 func TestParseAllowRejectsBadEntries(t *testing.T) {
 	fakeDatabase(t, map[string]string{"alice": "1001"}, map[string]string{"vmlab-net": "2000"}, nil)
 	for _, list := range [][]string{
+		{""},
+		{" "},
 		{"alice"},
 		{"user:"},
-		{"user:bob"},
-		{"group:nope"},
 		{"uid:x"},
 		{"uid:-1"},
 		{"gid:4294967296"},
@@ -96,6 +96,13 @@ func TestParseAllowRejectsBadEntries(t *testing.T) {
 	}
 	if _, err := ParseAllow([]string{"user:alice", "group:vmlab-net", "uid:5", "gid:6"}); err != nil {
 		t.Fatal(err)
+	}
+	// Names that don't resolve are accepted, so a removed user or a
+	// directory service that isn't up yet can't stop the daemon, and
+	// reported.
+	a, err := ParseAllow([]string{"user:alice", "user:bob", "group:nope", "uid:7"})
+	if err != nil || !slices.Equal(a.Unresolved(), []string{"user:bob", "group:nope"}) || a.Permits(Identity{UID: 1002}) {
+		t.Fatal(a.Unresolved(), err)
 	}
 }
 

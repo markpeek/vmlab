@@ -27,6 +27,8 @@ separate gate; see [Verification status](#verification-status).
 | Capability | Automated coverage |
 |---|---|
 | Host doctor, capabilities and default/config validation | configuration, controller and CLI/daemon tests for both hypervisors |
+| Merging `vmlab.toml` into the release's example (`vmlabd --merge-config`) | merge tests against the shipped example: values kept as written, unset lines commented, defaults marked or, with `--comment-defaults`, left unset, prose left alone, idempotence, refusal of a merge that changes a setting; `--output` creating a new file mode 0600 |
+| Upgrade report (`vmlabd --check`: settings snapshot and drift, upgrade notes, VM checks also in doctor) | snapshot round-trip and diff tests; controller tests of changed defaults, new settings, the rc-script, guest-hook and skill notes, and VM moves and refusals; run by hand against an installed release |
 | Template import/list/removal and confirmations | controller resource and subprocess tests |
 | Kernel registration, builds and generations, the content store, retention and migration from symbol sets | controller and subprocess tests; Linux build trees and bundles |
 | `vm set-kernel`, out-of-tree modules and `run export` | controller kernel tests for FreeBSD and Linux guests |

@@ -1,16 +1,19 @@
 # vmlab daemon configuration. Restart vmlabd after changing it.
-# Settings left commented out use their default, which the comment gives.
+# A commented-out line shows a setting's default, or an example where the
+# setting is off by default. Uncomment a line only to change it: a setting
+# this file sets keeps its value when a later release changes the default.
 
 # --- Paths --------------------------------------------------------------
 
+# Where make install put vmlab's helpers; it sets this line to its prefix.
 helper_root = "/usr/local/libexec"
-socket_path = "/var/run/vmlab/control.sock"
-state_root = "/var/db/vmlab"
-artifact_root = "/var/db/vmlab/artifacts"
+# socket_path = "/var/run/vmlab/control.sock"
+# state_root = "/var/db/vmlab"
+# artifact_root = "/var/db/vmlab/artifacts"
 
 # Members of this group can use the socket, and so run test kernels and
 # destroy lab VMs. Add only trusted users.
-socket_group = "vmlab"
+# socket_group = "vmlab"
 
 # --- Hypervisor ---------------------------------------------------------
 
@@ -18,21 +21,23 @@ socket_group = "vmlab"
 # hypervisor = "bhyve"
 
 # UEFI firmware, with variables copied per VM from firmware_vars so boot
-# entries persist across starts.
+# entries persist across starts. The defaults follow the hypervisor; the
+# lines below show bhyve's.
 #   bhyve: /usr/local/share/edk2-bhyve/BHYVE_UEFI_CODE.fd and
 #          BHYVE_UEFI_VARS.fd (firmware_vars empty with a combined image
 #          such as BHYVE_UEFI.fd keeps no variables)
-#   qemu:  /usr/share/OVMF/OVMF_CODE_4M.fd and OVMF_VARS_4M.fd
-# firmware = "/usr/share/OVMF/OVMF_CODE_4M.fd"
-# firmware_vars = "/usr/share/OVMF/OVMF_VARS_4M.fd"
+#   qemu:  /usr/share/OVMF/OVMF_CODE_4M.fd and OVMF_VARS_4M.fd, run by
+#          qemu_binary
+# firmware = "/usr/local/share/edk2-bhyve/BHYVE_UEFI_CODE.fd"
+# firmware_vars = "/usr/local/share/edk2-bhyve/BHYVE_UEFI_VARS.fd"
 # qemu_binary = "/usr/bin/qemu-system-x86_64"
 
 # --- Storage ------------------------------------------------------------
 
 # "zfs" uses clones under zfs_root. "file" uses full raw-image copies under
 # storage_root, for hosts without a ZFS pool (UFS, ext4, xfs).
-storage_backend = "zfs"
-zfs_root = "zroot/vmlab"
+# storage_backend = "zfs"
+# zfs_root = "zroot/vmlab"
 # storage_root = "/var/db/vmlab/storage"
 
 # --- Network ------------------------------------------------------------
@@ -43,8 +48,8 @@ zfs_root = "zroot/vmlab"
 # 198.18.0.0/15) and slirp's 10.0.2.0/24; host doctor warns about overlaps.
 # Changing it moves every VM to its new address at its next start (user
 # guide 12.5).
-bridge = "bridge99"
-lab_cidr = "10.231.0.0/24"
+# bridge = "bridge99"
+# lab_cidr = "10.231.0.0/24"
 
 # Outbound network (user guide 12.6): VMs created with --network outbound
 # get a second NIC with internet access. Off by default ("none").
@@ -64,26 +69,26 @@ lab_cidr = "10.231.0.0/24"
 # outbound_package_proxy keeps outbound VMs' package managers on
 # guest_proxy (cached); false sends them direct. Their SSH sessions never
 # get the proxy variables.
-outbound = "none"
+# outbound = "none"
 # outbound_bridge = "bridge1"
-outbound_allow = []
-outbound_host_blocked = false
-outbound_package_proxy = true
+# outbound_allow = []
+# outbound_host_blocked = false
+# outbound_package_proxy = true
 
 # --- VM defaults --------------------------------------------------------
 
-default_memory = "2G"
-default_cpus = 2
-dump_size = "4G"
+# default_memory = "2G"
+# default_cpus = 2
+# dump_size = "4G"
 
 # Limits, all unset by default (no limit). max_cpus and max_memory cap each
 # VM; max_running_memory caps the memory of all running VMs together. vm
 # create refuses a VM over a limit, and vm start refuses one created before a
 # limit was lowered until vm set brings it within. On bhyve, vCPUs are also
 # capped by the host's hw.vmm.maxcpu. Memory sizes need a unit of M, G or T.
-#max_cpus = 8
-#max_memory = "16G"
-#max_running_memory = "48G"
+# max_cpus = 8
+# max_memory = "16G"
+# max_running_memory = "48G"
 
 # Data disks (vm create --disk SIZE): sparse disks only the guest reads.
 # max_data_disks caps each VM (at most 5; 0 disables data disks),
@@ -91,9 +96,9 @@ dump_size = "4G"
 # every VM's data disks together. They take space only as guests write, so
 # keep the total within the free space under zfs_root or storage_root; host
 # doctor warns when it isn't. These are the defaults.
-max_data_disks = 4
-max_data_disk_size = "64G"
-max_data_disk_total = "256G"
+# max_data_disks = 4
+# max_data_disk_size = "64G"
+# max_data_disk_total = "256G"
 
 # Public keys added to root's authorized_keys in every VM, one per line, as in
 # an authorized_keys file but without options. Each VM also gets the key of
@@ -104,21 +109,21 @@ max_data_disk_total = "256G"
 # --- What lab users may use ---------------------------------------------
 
 # Directories templates and kernels can be imported from.
-allowed_import_roots = ["/usr/obj", "/var/tmp/vmlab-imports"]
+# allowed_import_roots = ["/usr/obj", "/var/tmp/vmlab-imports"]
 
 # PCI devices VMs may be given: bhyve selectors (B/S/F), or vfio-pci
 # addresses (0000:03:00.0) on qemu.
-allowed_passthrough = []
+# allowed_passthrough = []
 
 # --- Kernels ------------------------------------------------------------
 
 # Old generations kept per VM, besides its current and last-booted ones.
 # A FreeBSD GENERIC generation stores about 100 MiB; a Linux one can be
 # several hundred, because vmlinux changes with every build.
-generations_retain = 5
+# generations_retain = 5
 
 # Largest kernel, with its modules and debug files, that vmlab stores.
-build_max_bytes = "4G"
+# build_max_bytes = "4G"
 
 # --- Crash analysis and devices -----------------------------------------
 
@@ -153,4 +158,4 @@ build_max_bytes = "4G"
 # --- Testing ------------------------------------------------------------
 
 # Record host commands without running them.
-dry_run = false
+# dry_run = false

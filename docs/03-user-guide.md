@@ -65,10 +65,7 @@ root. Run it with `sudo`; an unprivileged `make install` refuses, unless
 `DESTDIR` is set to stage a package.
 
 On FreeBSD, rc.d supervises vmlabd through `daemon(8)`, which restarts it
-five seconds after it exits on its own. When upgrading from a release whose
-rc script tracked vmlabd directly, stop the service before `make install`
-and start it after: the new script doesn't recognize a vmlabd the old one
-started.
+five seconds after it exits on its own. Section 3.3 covers upgrades.
 
 For each user whose AI agent operates labs, link the skill into the agent's
 skills directory, running as that user, not root:
@@ -185,15 +182,87 @@ unit stops only the daemon, so running guests and their console sockets
 survive a restart. The bridge module loads when the controller creates the
 lab bridge.
 
+### 3.3 Upgrading
+
+Install the new release over the old one and read the report before
+restarting vmlabd:
+
+```text
+git pull && make
+sudo make install
+sudo vmlabd --check --config /usr/local/etc/vmlab.toml
+sudo service vmlabd restart           # or: sudo systemctl restart vmlabd
+vmlab host doctor
+```
+
+`make install` keeps your `vmlab.toml`, refreshes `vmlab.toml.example`,
+and ends by running the check. Then:
+
+1. Fix anything the check reports. It runs the new vmlabd against the
+   running one's state, changing nothing, so this is the time to edit
+   `vmlab.toml` or follow an upgrade step.
+2. Restart vmlabd. The new vmlabd records the settings it started with.
+   The next upgrade's check compares against them.
+
+`vmlabd --check` first validates the configuration as the new release reads
+it. It names unknown settings with their lines, and gives the replacement
+for a removed one. It exits with status 1 when the configuration is
+invalid. The report that follows never changes the exit status:
+
+| Check | Reports |
+|---|---|
+| `settings` | Whether a record exists of the settings vmlabd last started with. Releases before this one keep none, so the first upgrade from one can't list changed defaults. The `vm:` rows still show their effect. On a first install, the only row, saying there is nothing to upgrade. |
+| `setting:NAME` | A setting whose value changes at the restart. For a changed default, it gives the line that keeps the old value. A setting new in this release that `vmlab.toml` already sets is named with its value. |
+| `new-settings` | Settings new in this release, left at their defaults. `vmlab.toml.example` describes them. |
+| `lab-cidr`, `data-disks` | host doctor's checks of defaults that can be wrong for this host, shown only when they warn. `lab-cidr`: `lab_cidr` overlaps a range FreeBSD's network tests or slirp use, as the `192.0.2.0/24` default of earlier releases does; an upgrade keeps that value when `vmlab.toml` sets it, so no `setting:` row names it, and section 12.5 moves it. `data-disks`: data disks, on by default, may be given more than the free space under the storage root; lower `max_data_disk_total` or set `max_data_disks = 0`. |
+| `upgrade:NAME` | An upgrade step the running release hasn't had and that settings can't show: a vmlabd started by an earlier rc script, FreeBSD templates whose guest hook may need replacing, or agents' skills copied by an earlier release's `make install-skill`, to link instead. |
+| `vm:NAME` | A VM whose next start moves it to another address, or that won't start, with the fix: anything `vm start` would refuse, such as a memory size without a unit, a limit it exceeds, outbound network with no recorded owner, a VM made for another hypervisor or for emulation, or sockets too long under `socket_path`. |
+
+`host doctor` runs the `vm:` checks too, so lab users see a VM that won't
+start without root.
+
+To bring `vmlab.toml` up to the new example, with its descriptions of
+every setting, merge them and review the difference:
+
+```sh
+vmlabd --merge-config --config /usr/local/etc/vmlab.toml --output /tmp/vmlab.toml.new
+diff -u /usr/local/etc/vmlab.toml /tmp/vmlab.toml.new
+sudo install -m 0640 /tmp/vmlab.toml.new /usr/local/etc/vmlab.toml
+```
+
+`--merge-config` prints `vmlab.toml.example` (or the file `--example`
+names) with your settings in place of its lines, keeping your lines as
+written. It comments out the example's lines for settings your file
+doesn't set, so they follow the release's defaults, and adds settings the
+example doesn't show at the end. It marks each of your lines that sets a
+default: such a line keeps its value when a later release changes the
+default, so comment it out unless you mean to pin the value.
+`--comment-defaults` comments them all out for you. It refuses to print a
+merge that would change any setting. Comments in your file are lost,
+except at the ends of setting lines. It changes nothing else.
+
+It needs only to read both files, which root and the `wheel` group (`root`
+on Linux) can read; use `sudo` if you're in neither. `--output` creates a
+new file only you can read, as `vmlab.toml` is closed to other users, and
+refuses one that exists; `--output -`, the default, prints the merge.
+
+Run the check as root: it reads `state_root`, which is closed to other
+users. An earlier release's rc script started vmlabd in a way the current
+script can't stop. `upgrade:rc-script` reports that and gives the `kill`
+command to use before `service vmlabd start`.
+
 ## 4. Configure the controller
 
 The controller reads `/usr/local/etc/vmlab.toml`. `make install` creates it
 from `config/vmlab.toml.example`, whose comments describe every setting and
-its default. Restart the service after changing it.
+its default. It sets only `helper_root`; every other line is commented out
+and shows the default. Uncomment a line to change it: a setting the file
+sets keeps its value when a later release changes the default. Restart the
+service after changing it.
 
 These are the settings you are most likely to change:
 
-| Setting | Installed value | Change it when |
+| Setting | Default | Change it when |
 |---|---|---|
 | `ssh_authorized_keys` | unset | You want keys in every guest, such as a team's or an agent's (section 4.1). |
 | `storage_backend` | `"zfs"` | The host has no ZFS pool: use `"file"` (section 4.2). |
@@ -1737,7 +1806,8 @@ journalctl -u vmlabd
 
 `vmlabd --check --config /usr/local/etc/vmlab.toml` validates the
 configuration and prints the first problem, naming any unknown setting and
-its line.
+its line. Run as root, it also reports what restarting vmlabd changes
+(section 3.3).
 
 ### A kernel module does not appear loaded
 

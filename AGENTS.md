@@ -85,6 +85,25 @@ By convention:
   (`git show origin/main:internal/protocol/protocol.go`), and if unpushed
   commits already raised it, add to that version's comment instead. Update
   the tests that hard-code the version.
+- **Upgrades** (`vmlabd --check`, user guide 3.3). A changed default or a
+  new setting needs nothing: the check finds both by comparing the
+  effective settings with the record the running vmlabd saved. But when
+  a value can be wrong for a host, like lab_cidr's old `192.0.2.0/24`,
+  which lives on in files copied from the old example, or a new data disk
+  total over the free space, add the doctor check that warns about it to
+  `UpgradeReport`. Name a
+  removed setting in config's `removedSettings` with its fix. When a
+  change makes vm start refuse a VM it used to accept, add the condition
+  to `startRefusal`, which vm start, the check and host doctor share;
+  when it moves a VM, add that to `vmProblem`. When an upgrade needs a step that settings
+  and state can't show, such as a changed rc script or systemd unit, a
+  guest hook to reinstall in images, or a manual migration, raise
+  `upgrade.Generation` and add a note in
+  `internal/controller/upgrade.go`. The note checks whether this host
+  needs the step and returns "" when it doesn't. Like the protocol
+  version, raise it at most once per push: compare with
+  `git show origin/main:internal/upgrade/upgrade.go`, and if unpushed
+  commits already raised it, add notes at that generation.
 - **Records** are versioned JSON (`schema_version`). New optional fields keep
   old records loading; don't bump the schema for them.
 - **The daemon trusts nothing from requests or stored records** for paths:
@@ -102,8 +121,9 @@ By convention:
 - **A feature isn't done until its docs are:** the user guide, the
   architecture doc, `SECURITY.md` when the trust boundary moves,
   `config/vmlab.toml.example` for settings, the skill
-  (`skills/vmlab/SKILL.md`, `references/commands.md`) and `docs/testing.md`
-  for new checks.
+  (`skills/vmlab/SKILL.md`, `references/commands.md`), `docs/testing.md`
+  for new checks, and the upgrade report's notes or VM checks when an
+  upgrade needs action (above).
 
 ## Working on a lab host
 

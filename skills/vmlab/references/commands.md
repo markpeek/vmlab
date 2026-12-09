@@ -17,7 +17,8 @@ vmlab --json vm list
 `phase` and `pid` reflect the hypervisor process.
 
 `host doctor` returns `data.checks` (name, ok, detail) and
-`data.capabilities`:
+`data.capabilities`. A `vm:NAME` check with `warn` names a VM whose next
+start moves it to another address or is refused, with the fix:
 
 ```json
 {"hypervisor": "qemu", "host_os": "linux", "storage": "file",

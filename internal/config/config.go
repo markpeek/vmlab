@@ -182,7 +182,14 @@ type Config struct {
 
 	// Testing.
 	DryRun bool `toml:"dry_run"`
+
+	// inFile holds the settings vmlab.toml sets, as opposed to defaults.
+	inFile map[string]bool
 }
+
+// InFile reports whether vmlab.toml sets key, rather than leaving it at its
+// default.
+func (c Config) InFile(key string) bool { return c.inFile[key] }
 
 // normalizeEmulation fills the emulator settings left unset.
 func (c *Config) normalizeEmulation() {
@@ -307,14 +314,27 @@ func Default() Config {
 	}
 }
 func Load(path string) (Config, error) {
-	b, err := os.ReadFile(path)
+	data, err := os.ReadFile(path)
 	if err != nil {
 		return Config{}, err
 	}
+	return Parse(data)
+}
+
+// Parse reads data, the text of a vmlab.toml, as Load reads the file.
+func Parse(data []byte) (Config, error) {
 	c := Default()
-	err = toml.NewDecoder(bytes.NewReader(b)).DisallowUnknownFields().Decode(&c)
+	err := toml.NewDecoder(bytes.NewReader(data)).DisallowUnknownFields().Decode(&c)
 	if err != nil {
-		return c, removedSettingError(b, err)
+		return c, removedSettingError(data, err)
+	}
+	var keys map[string]any
+	if err = toml.Unmarshal(data, &keys); err != nil {
+		return c, err
+	}
+	c.inFile = map[string]bool{}
+	for key := range keys {
+		c.inFile[key] = true
 	}
 	c.Normalize()
 	return c, c.Validate()

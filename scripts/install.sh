@@ -63,3 +63,12 @@ install $own -m 0640 "$stage/vmlab.toml" "$destdir$prefix/etc/vmlab.toml.example
 if [ ! -e "$destdir$prefix/etc/vmlab.toml" ]; then
 	install $own -m 0640 "$stage/vmlab.toml" "$destdir$prefix/etc/vmlab.toml"
 fi
+# Report what restarting vmlabd will change: settings, upgrade steps and VMs
+# (user guide 3.3). It reads the running vmlabd's state and changes nothing,
+# and a configuration the new vmlabd rejects is reported, not fatal: the
+# administrator fixes it before restarting.
+if [ -z "$destdir" ]; then
+	echo "Checking $prefix/etc/vmlab.toml against the installed vmlabd:"
+	"$prefix/sbin/vmlabd" --check --config "$prefix/etc/vmlab.toml" ||
+		echo "Fix the configuration before restarting vmlabd." >&2
+fi

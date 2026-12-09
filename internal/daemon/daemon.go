@@ -21,6 +21,7 @@ import (
 	"vmlab/internal/peer"
 	"vmlab/internal/protocol"
 	"vmlab/internal/runner"
+	"vmlab/internal/upgrade"
 )
 
 func PrepareSocket(path string) error {
@@ -76,6 +77,11 @@ func Run(ctx context.Context, cfg config.Config) error {
 	c, err := controller.New(cfg, &runner.Real{DryRun: cfg.DryRun})
 	if err != nil {
 		return err
+	}
+	// The next release's vmlabd --check compares its settings with these.
+	// Without them it reports less, so vmlabd starts anyway.
+	if err = upgrade.Save(cfg); err != nil {
+		_, _ = fmt.Fprintln(os.Stderr, "vmlabd: recording the settings for upgrades:", err)
 	}
 	listener, err := net.ListenUnix("unix", &net.UnixAddr{Name: cfg.SocketPath, Net: "unix"})
 	if err != nil {

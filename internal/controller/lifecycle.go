@@ -174,6 +174,28 @@ func (c *Controller) helperCommand(program, pidfile, output string, args ...stri
 
 func (c *Controller) start(name string) (model.VM, error) { return c.startWith(name, false, nil) }
 
+// startRefusal says why vm start refuses vm under the current settings,
+// from its record alone. The upgrade report and host doctor run it too, so
+// they name a VM that won't start before anyone tries; the memory other
+// running VMs hold is checked only at the start.
+func (c *Controller) startRefusal(vm model.VM) error {
+	if err := c.checkSocketPaths(vm.Name); err != nil {
+		return err
+	}
+	// A lab_cidr made smaller may have no address left for this VM's
+	// tap; status then shows the old one, which the guest can't use.
+	if _, err := c.labAddress(vm); err != nil {
+		return fmt.Errorf("VM %s has no address in lab_cidr %s (%w); widen lab_cidr or recreate the VM", vm.Name, c.Config.LabCIDR, err)
+	}
+	if err := c.runnable(vm); err != nil {
+		return err
+	}
+	if err := c.checkLimits(vm, fmt.Sprintf("; bring it within with vm set %s", vm.Name)); err != nil {
+		return fmt.Errorf("VM %s: %w", vm.Name, err)
+	}
+	return c.checkOwnerOutbound(vm)
+}
+
 // startWith starts a VM, booting an earlier generation of its build if asked,
 // and repairing a damaged root file system if asked.
 func (c *Controller) startWith(name string, repair bool, generation *uint32) (vm model.VM, err error) {
@@ -184,21 +206,7 @@ func (c *Controller) startWith(name string, repair bool, generation *uint32) (vm
 	if vm.Phase == model.Running {
 		return vm, fmt.Errorf("VM %s is already running; stop it first", name)
 	}
-	if err = c.checkSocketPaths(name); err != nil {
-		return vm, err
-	}
-	// A lab_cidr made smaller may have no address left for this VM's
-	// tap; status then shows the old one, which the guest can't use.
-	if _, err = c.labAddress(vm); err != nil {
-		return vm, fmt.Errorf("VM %s has no address in lab_cidr %s (%w); widen lab_cidr or recreate the VM", vm.Name, c.Config.LabCIDR, err)
-	}
-	if err = c.runnable(vm); err != nil {
-		return vm, err
-	}
-	if err = c.checkLimits(vm, fmt.Sprintf("; bring it within with vm set %s", vm.Name)); err != nil {
-		return vm, fmt.Errorf("VM %s: %w", vm.Name, err)
-	}
-	if err = c.checkOwnerOutbound(vm); err != nil {
+	if err = c.startRefusal(vm); err != nil {
 		return vm, err
 	}
 	if err = c.checkRunningMemory(vm); err != nil {

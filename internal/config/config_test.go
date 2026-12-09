@@ -123,6 +123,9 @@ func TestLoadDefaultsAndUnknownFields(t *testing.T) {
 	if c.ArtifactRoot != "/tmp/custom/artifacts" {
 		t.Fatal(c.ArtifactRoot)
 	}
+	if !c.InFile("state_root") || c.InFile("artifact_root") || c.InFile("lab_cidr") {
+		t.Fatal("InFile should name only the settings the file sets")
+	}
 	if err = os.WriteFile(path, []byte("bridge = \"bridge99\"\ntypo = true\n\n[extra]\nmore = 1\n"), 0600); err != nil {
 		t.Fatal(err)
 	}

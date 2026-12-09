@@ -137,6 +137,8 @@ The root daemon:
   [SECURITY.md §3](../SECURITY.md));
 - at startup, moves symbol sets from earlier releases into the kernel store
   (section 5.5);
+- at startup, records the effective settings in
+  `state_root/applied-config.json` (section 12.2);
 - binds the control socket with group read/write permission;
 - accepts one newline-terminated JSON request per connection, and reads the
   caller's user and groups from the socket's peer credentials, refusing the
@@ -441,6 +443,7 @@ Controller files use the configured roots:
 ├── seeds/VM/seed.img            CIDATA seed disk (seed provisioning)
 ├── seeds/VM/payload.img         VMLABPAYLD kernel/module payload
 ├── nvram/VM.fd                  UEFI variable store (not i386 on bhyve)
+├── applied-config.json          settings at vmlabd's last start
 ├── shares/VM/                   optional 9P share
 └── artifacts/VM-TIMESTAMP/
 
@@ -990,6 +993,25 @@ logs for offline analysis.
 ### 12.2 Configuration
 
 - Configuration is TOML. Unknown fields are rejected.
+- **Upgrades.** vmlabd records every setting's effective value at startup,
+  and whether `vmlab.toml` gave it, in `state_root/applied-config.json`,
+  with the release's upgrade generation (`upgrade.Generation`).
+  `vmlabd --check` from a newer release reads that record without changing
+  any state (`controller.Inspect`). It compares its own effective settings
+  with the record, so a changed default shows even though the file didn't
+  change. It lists the upgrade notes for generations after the recorded
+  one, each checked against the host. It adds host doctor's `lab-cidr`
+  and `data-disks` checks when they warn; its runner allows only
+  `zfs get`. And it checks each VM record against
+  the current settings, with the refusals vm start applies
+  (`startRefusal`), and for a move to another address. On a first
+  install, before `state_root` exists, it reports only that. `vmlabd --merge-config` prints the release's example with the
+  file's setting lines in place of its own, and refuses a result whose
+  effective settings, or the settings the file sets, differ from the
+  file's; `--comment-defaults` leaves lines that set defaults unset, and
+  the check allows only those to change from the file to the default. Raise the generation for an upgrade step that settings and state
+  can't show, and add a note for it in `internal/controller/upgrade.go`. A
+  changed default needs neither.
 - Default roots use `vmlab`: `/var/db/vmlab`, `/var/run/vmlab` and
   `zroot/vmlab`.
 - `helper_root` selects the installed helper directory, for staged installs.

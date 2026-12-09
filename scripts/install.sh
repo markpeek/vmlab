@@ -46,6 +46,15 @@ esac
 install $own -d "$destdir$prefix/share/vmlab/guest/freebsd" "$destdir$prefix/share/vmlab/guest/linux"
 install $own -m 0444 guest/freebsd/vmlab guest/freebsd/README.md "$destdir$prefix/share/vmlab/guest/freebsd/"
 install $own -m 0444 guest/linux/README.md "$destdir$prefix/share/vmlab/guest/linux/"
+# Agents' skill directories link to this copy (make install-skill), so each
+# upgrade updates the skill they read. Replacing the directory drops files a
+# release removed.
+skill="$destdir$prefix/share/vmlab/skills/vmlab"
+rm -rf "$skill"
+install $own -d "$skill/agents" "$skill/references"
+install $own -m 0444 skills/vmlab/SKILL.md "$skill/"
+install $own -m 0444 skills/vmlab/agents/openai.yaml "$skill/agents/"
+install $own -m 0444 skills/vmlab/references/*.md "$skill/references/"
 install $own -m 0644 config/vmlab-squid-domains.txt "$destdir$prefix/etc/vmlab-squid-domains.txt.example"
 if [ ! -e "$destdir$prefix/etc/vmlab-squid-domains.txt" ]; then
 	install $own -m 0644 config/vmlab-squid-domains.txt "$destdir$prefix/etc/vmlab-squid-domains.txt"

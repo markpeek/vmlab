@@ -60,7 +60,7 @@ separate gate; see [Verification status](#verification-status).
 | Analysis, module/debug snapshots, kgdb and crash scripts | controller hash, allowlist, ordering and conclusiveness tests |
 | Protocol framing, optional values and version rejection | protocol and socket tests, fuzz seeds |
 | Atomic durable storage, v1 reading and unknown-version rejection | concurrent replacement, upgrade and failure tests |
-| Installation, custom prefix and config preservation | repeated staged install test |
+| Installation, custom prefix and config preservation; `make install-skill` linking to the installed skill | repeated staged install test |
 
 ## Interface contracts
 

@@ -57,6 +57,7 @@ configure, and start the service.
 - `/usr/local/etc/vmlab.toml`, only if it doesn't exist yet, and always
   `/usr/local/etc/vmlab.toml.example`;
 - the guest template hooks under `/usr/local/share/vmlab/guest`;
+- the agent skill under `/usr/local/share/vmlab/skills/vmlab`;
 - the service for the host OS.
 
 Every installed file belongs to root, because vmlabd runs the helpers as
@@ -68,6 +69,16 @@ five seconds after it exits on its own. When upgrading from a release whose
 rc script tracked vmlabd directly, stop the service before `make install`
 and start it after: the new script doesn't recognize a vmlabd the old one
 started.
+
+For each user whose AI agent operates labs, link the skill into the agent's
+skills directory, running as that user, not root:
+
+```sh
+make install-skill SKILLS_DIR=$HOME/.claude/skills     # or ~/.codex/skills
+```
+
+It links `SKILLS_DIR/vmlab` to the installed skill, so each upgrade updates
+it. An agent on another machine needs its own copy of `skills/vmlab`.
 
 Group membership is fixed when the login session starts. After adding
 yourself to `vmlab`, log out completely and log in again. Another shell in

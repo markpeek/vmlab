@@ -232,11 +232,15 @@ vmlab vm console dev               # interactive console; Ctrl-] detaches
 vmlab vm stop dev && vmlab vm destroy dev
 ```
 
-**Use it from an AI agent.** Install the skill where your agent finds it:
+**Use it from an AI agent.** `make install` puts the skill under
+`/usr/local/share/vmlab/skills`. Link it where your agent finds it, as the
+user who runs the agent:
 
 ```sh
 make install-skill SKILLS_DIR=$HOME/.claude/skills     # or ~/.codex/skills
 ```
+
+The link follows upgrades, so the skill always matches the installed vmlab.
 
 The [user guide](docs/03-user-guide.md) covers everything else: templates,
 named kernels, out-of-tree modules, TPMs, arm64 and i386 guests, package access for

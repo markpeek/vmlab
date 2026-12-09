@@ -259,7 +259,7 @@ func TestStagedInstallation(t *testing.T) {
 	if runtime.GOOS == "linux" {
 		service = "lib/systemd/system/vmlabd.service"
 	}
-	for _, rel := range []string{"bin/vmlab", "sbin/vmlabd", "libexec/vmlab-console", "libexec/vmlab-supervise", service, "etc/vmlab.toml", "share/vmlab/guest/freebsd/vmlab"} {
+	for _, rel := range []string{"bin/vmlab", "sbin/vmlabd", "libexec/vmlab-console", "libexec/vmlab-supervise", service, "etc/vmlab.toml", "share/vmlab/guest/freebsd/vmlab", "share/vmlab/skills/vmlab/SKILL.md"} {
 		p := filepath.Join(dir, prefix, rel)
 		info, err := os.Stat(p)
 		if err != nil {
@@ -277,6 +277,32 @@ func TestStagedInstallation(t *testing.T) {
 	rc, err := os.ReadFile(filepath.Join(dir, prefix, service))
 	if err != nil || !bytes.Contains(rc, []byte(prefix+"/sbin/vmlabd")) {
 		t.Fatal("custom service prefix not installed", err)
+	}
+	// make install-skill replaces a copy an earlier release installed with a
+	// link to the installed skill, and refuses to replace another skill.
+	skills := t.TempDir()
+	if err = os.MkdirAll(filepath.Join(skills, "vmlab"), 0755); err != nil {
+		t.Fatal(err)
+	}
+	if err = os.WriteFile(filepath.Join(skills, "vmlab/SKILL.md"), []byte("---\nname: other\n---\n"), 0644); err != nil {
+		t.Fatal(err)
+	}
+	installSkill := func() ([]byte, error) {
+		cmd := exec.CommandContext(ctx, "make", "install-skill", "SKILLS_DIR="+skills, "PREFIX="+filepath.Join(dir, prefix))
+		cmd.Dir = ".."
+		return cmd.CombinedOutput()
+	}
+	if out, skillErr := installSkill(); skillErr == nil || !bytes.Contains(out, []byte("is not a vmlab skill")) {
+		t.Fatalf("replaced another skill: %s %v", out, skillErr)
+	}
+	if err = os.WriteFile(filepath.Join(skills, "vmlab/SKILL.md"), []byte("---\nname: vmlab\n---\n"), 0644); err != nil {
+		t.Fatal(err)
+	}
+	if out, skillErr := installSkill(); skillErr != nil {
+		t.Fatalf("install-skill: %s %v", out, skillErr)
+	}
+	if target, linkErr := os.Readlink(filepath.Join(skills, "vmlab")); linkErr != nil || target != filepath.Join(dir, prefix, "share/vmlab/skills/vmlab") {
+		t.Fatal("skill not linked", target, linkErr)
 	}
 	configPath := filepath.Join(dir, prefix, "etc/vmlab.toml")
 	if err := os.WriteFile(configPath, []byte("keep existing config\n"), 0600); err != nil {

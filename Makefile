@@ -39,12 +39,10 @@ install:
 	@for b in vmlab vmlabd vmlab-supervise vmlab-console; do [ -x bin/$$b ] || { $(MAKE) build; break; }; done
 	sh scripts/install.sh "$(PREFIX)" "$(DESTDIR)"
 
+# Links SKILLS_DIR/vmlab to the skill make install put under PREFIX/share,
+# so upgrades update it. Run it as the agent's user, not root.
 install-skill:
-	@test -n "$(SKILLS_DIR)" || { echo "set SKILLS_DIR, for example SKILLS_DIR=$$HOME/.claude/skills" >&2; exit 1; }
-	install -d $(SKILLS_DIR)/vmlab/agents $(SKILLS_DIR)/vmlab/references
-	install -m 0644 skills/vmlab/SKILL.md $(SKILLS_DIR)/vmlab/
-	install -m 0644 skills/vmlab/agents/openai.yaml $(SKILLS_DIR)/vmlab/agents/
-	install -m 0644 skills/vmlab/references/*.md $(SKILLS_DIR)/vmlab/references/
+	sh scripts/install-skill.sh "$(SKILLS_DIR)" "$(PREFIX)"
 
 clean:
 	rm -rf bin coverage

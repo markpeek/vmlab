@@ -234,6 +234,10 @@ directs the agent to read `host doctor` capabilities and use the structured
 client rather than direct bhyve, bhyvectl, QEMU, QMP, ip, ifconfig, ZFS,
 mdconfig, losetup, mount, savecore, kgdb or crash commands.
 
+`make install` puts the skill under `share/vmlab/skills/vmlab`, and
+`make install-skill` links a user's agent skills directory to it, so the
+skill an agent reads is the installed release's.
+
 ### 3.6 Engine and platform
 
 Host differences sit behind two interfaces in `internal/controller`. A

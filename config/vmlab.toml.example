@@ -145,15 +145,30 @@ helper_root = "/usr/local/libexec"
 # Switch Debian guests' package sources to http, so the proxy can cache them.
 # guest_proxy_apt_http = true
 
-# --- arm64 emulation (experimental) -------------------------------------
+# --- Emulation (experimental) -------------------------------------------
 
-# Off by default. Runs FreeBSD/arm64 guests under QEMU's software
-# emulation. QEMU doesn't treat emulation as a security boundary, and on
-# FreeBSD it runs as root without a sandbox: run only kernels you trust.
+# Off by default. Runs guests under QEMU's software emulation: FreeBSD/arm64
+# guests, and amd64 guests created with --hypervisor qemu, for example to try a
+# guest against QEMU's 9P server instead of bhyve's. QEMU doesn't treat
+# emulation as a security boundary, and on FreeBSD it runs as root without
+# a sandbox: run only kernels you trust.
 # allow_emulation = true
 # arm64_qemu_binary = "/usr/local/bin/qemu-system-aarch64"
 # arm64_firmware = "/usr/local/share/qemu/edk2-aarch64-code.fd"
 # arm64_firmware_vars = "/usr/local/share/qemu/edk2-arm-vars.fd"
+# amd64_qemu_binary = "/usr/local/bin/qemu-system-x86_64"
+# amd64_firmware = "/usr/local/share/qemu/edk2-x86_64-code.fd"
+# amd64_firmware_vars = "/usr/local/share/qemu/edk2-i386-vars.fd"
+
+# How QEMU's 9P server keeps the guest's owners and modes in an emulated
+# VM's share. "mapped-xattr" (the default) stores them in extended
+# attributes; on FreeBSD it loses group changes and stores symlinks as
+# regular files. "passthrough" applies them to the host files, as bhyve's
+# lib9p does, for comparing the two servers. On FreeBSD it needs a QEMU
+# with the fix for setting modes without /proc/self/fd; host doctor's
+# emulation:9p check fails one without it. It applies at each VM's next
+# start.
+# emulated_9p = "passthrough"
 
 # --- Testing ------------------------------------------------------------
 

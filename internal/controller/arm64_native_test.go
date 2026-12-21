@@ -90,6 +90,8 @@ func TestNativeEmulatedARM64(t *testing.T) {
 		Template:   "arm",
 		Kernel:     "arm-debug",
 		Disposable: true,
+		// The test watches the console and never logs in.
+		NoSSHKey: true,
 	})
 	if err != nil {
 		t.Fatal(err)

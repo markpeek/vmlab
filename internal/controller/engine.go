@@ -75,14 +75,23 @@ func (c *Controller) native() engine {
 // runs: an amd64 CPU runs i386 guests in protected mode.
 var nativeArches = map[string][]string{model.AMD64: {model.I386}}
 
-// selectEngine chooses how this host runs guests of an architecture: hardware
-// virtualization for its own, QEMU's emulation for others if the
-// administrator allows it.
-func (c *Controller) selectEngine(arch string) (hypervisor string, emulated bool, err error) {
+// hypervisors are the names a request may give for a VM's hypervisor.
+var hypervisors = []string{config.Bhyve, config.QEMU}
+
+// selectEngine chooses how this host runs guests of arch under hypervisor,
+// or under its default when hypervisor is empty: hardware virtualization for
+// the host's own architectures, QEMU's emulation for others. Asked for QEMU,
+// a bhyve host emulates its own architecture too. Emulation needs the
+// administrator's allow_emulation.
+func (c *Controller) selectEngine(arch, hypervisor string) (string, bool, error) {
 	if !slices.Contains(model.Arches, arch) {
 		return "", false, fmt.Errorf("unsupported architecture %q; use one of %s", arch, strings.Join(model.Arches, ", "))
 	}
-	if arch == c.hostArch || slices.Contains(nativeArches[c.hostArch], arch) {
+	if hypervisor != "" && !slices.Contains(hypervisors, hypervisor) {
+		return "", false, fmt.Errorf("unknown hypervisor %q; use one of %s", hypervisor, strings.Join(hypervisors, ", "))
+	}
+	native := arch == c.hostArch || slices.Contains(nativeArches[c.hostArch], arch)
+	if native && (hypervisor == "" || hypervisor == c.Config.Hypervisor) {
 		switch {
 		case c.hostArch != model.AMD64:
 			return "", false, fmt.Errorf("%s hosts are not supported yet", c.hostArch)
@@ -91,18 +100,53 @@ func (c *Controller) selectEngine(arch string) (hypervisor string, emulated bool
 		}
 		return c.Config.Hypervisor, false, nil
 	}
+	// Only QEMU emulates, so bhyve runs nothing more than the above.
+	if hypervisor == config.Bhyve {
+		if c.Config.Hypervisor != config.Bhyve {
+			return "", false, fmt.Errorf("bhyve isn't available on this host, which runs %s", c.Config.Hypervisor)
+		}
+		if _, ok := emulatedMachines[arch]; !ok {
+			return "", false, fmt.Errorf("%s guests can't run under bhyve or be emulated on this %s host", arch, c.hostArch)
+		}
+		return "", false, fmt.Errorf("%s guests can't run under bhyve on this %s host; use qemu", arch, c.hostArch)
+	}
 	if _, ok := emulatedMachines[arch]; !ok {
 		return "", false, fmt.Errorf("%s guests can't be emulated on this %s host", arch, c.hostArch)
 	}
 	if !c.Config.AllowEmulation {
+		if hypervisor == config.QEMU {
+			return "", false, fmt.Errorf("%s guests under qemu are emulated on this host, which needs allow_emulation; the administrator can set it", arch)
+		}
 		return "", false, fmt.Errorf("%s guests need emulation on this %s host; the administrator can set allow_emulation", arch, c.hostArch)
 	}
 	return config.QEMU, true, nil
 }
 
+// hypervisorChoices maps each architecture this host runs to the
+// hypervisors that can run it and how: "hardware" or "emulated".
+func (c *Controller) hypervisorChoices() map[string]map[string]string {
+	out := map[string]map[string]string{}
+	for _, arch := range model.Arches {
+		for _, hypervisor := range hypervisors {
+			if _, emulated, err := c.selectEngine(arch, hypervisor); err == nil {
+				if out[arch] == nil {
+					out[arch] = map[string]string{}
+				}
+				out[arch][hypervisor] = map[bool]string{false: "hardware", true: "emulated"}[emulated]
+			}
+		}
+	}
+	return out
+}
+
 // runnable reports why this host can't start vm.
 func (c *Controller) runnable(vm model.VM) error {
-	hypervisor, emulated, err := c.selectEngine(vm.Arch())
+	// A VM made for hardware virtualization needs this host's hypervisor,
+	// whatever this host may emulate.
+	if !vm.Emulated && vm.Hypervisor() != c.Config.Hypervisor {
+		return fmt.Errorf("VM %s was created for %s; this host runs %s", vm.Name, vm.Hypervisor(), c.Config.Hypervisor)
+	}
+	hypervisor, emulated, err := c.selectEngine(vm.Arch(), vm.Hypervisor())
 	switch {
 	case err != nil:
 		return fmt.Errorf("VM %s: %w", vm.Name, err)

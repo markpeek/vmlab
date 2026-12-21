@@ -166,7 +166,8 @@ The supervisor launches bhyve or QEMU and writes a durable exit record. It
 executes only `/usr/sbin/bhyve`, an allowlisted QEMU binary
 (`/usr/bin/qemu-system-x86_64`, `/usr/local/bin/qemu-system-x86_64`,
 `/usr/libexec/qemu-kvm`), or an allowlisted emulator
-(`/usr/local/bin/qemu-system-aarch64`, `/usr/bin/qemu-system-aarch64`). The
+(`/usr/local/bin/qemu-system-aarch64`, `/usr/bin/qemu-system-aarch64`, and
+the `qemu-system-x86_64` paths for emulated amd64 guests). The
 only other programs it runs are swtpm (section 3.8) and, for i386 guests,
 `/usr/sbin/bhyveload`. The controller records and
 verifies the supervisor PID rather than trusting an arbitrary PID. This lets
@@ -244,13 +245,20 @@ skill an agent reads is the installed release's.
 
 Host differences sit behind two interfaces in `internal/controller`. A
 **platform** is the host OS (FreeBSD or Linux). An **engine** is the
-hypervisor. Each VM picks its engine: the host's native one (bhyve on FreeBSD,
-QEMU on Linux), or QEMU emulation for another architecture when
-`allow_emulation` is set. An amd64 host runs i386 guests natively, but only
-under bhyve.
+hypervisor. Each VM picks its engine when it is created: the host's native
+one (bhyve on FreeBSD, QEMU on Linux), or the one the request's
+`hypervisor` names. QEMU emulates an architecture the host can't run, and on
+a bhyve host it emulates the host's own when asked for, if
+`allow_emulation` is set. Capabilities list, for each architecture, the
+hypervisors that can run it and whether they emulate. The VM records the choice (`hypervisor`,
+`emulated`), and `vm start` refuses a VM whose choice the host no longer
+allows. An amd64 host runs i386 guests natively, but only under bhyve; i386
+can't be emulated, since it boots with bhyveload.
 
-An engine's features decide what a VM may have. An emulated VM gets no 9P
-share, passthrough or TPM. An i386 VM gets no TPM or GDB stub. A dry run models the amd64 host its hypervisor is
+An engine's features decide what a VM may have. An emulated VM gets no
+passthrough or TPM; its 9P share is served by QEMU's 9P server, which is
+what makes an emulated amd64 VM useful for telling bhyve's 9P server
+(lib9p) apart from a guest's 9P client. An i386 VM gets no TPM or GDB stub. A dry run models the amd64 host its hypervisor is
 native to.
 
 | Engine concern | `bhyveEngine` | `qemuEngine` |

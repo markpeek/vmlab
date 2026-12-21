@@ -230,6 +230,7 @@ func (c *Controller) dispatch(r protocol.Request) (any, string, error) {
 			DumpMethod:   r.DumpMethod,
 			KernelArgs:   r.KernelArgs,
 			GuestDebug:   r.GuestDebug,
+			Hypervisor:   r.Hypervisor,
 			TPM:          r.TPM,
 			PublicKey:    r.PublicKey,
 			NoSSHKey:     r.NoSSHKey,
@@ -464,10 +465,11 @@ func (c *Controller) capabilities() protocol.Capabilities {
 	out := c.native().capabilities()
 	out.Architectures = map[string]string{}
 	for _, arch := range model.Arches {
-		if _, emulated, err := c.selectEngine(arch); err == nil {
+		if _, emulated, err := c.selectEngine(arch, ""); err == nil {
 			out.Architectures[arch] = map[bool]string{false: "hardware", true: "emulated"}[emulated]
 		}
 	}
+	out.Hypervisors = c.hypervisorChoices()
 	out.HostOS, out.Storage = c.platform.name(), c.Config.StorageBackend
 	out.Analyzers, out.TPM = []string{}, []string{}
 	if regularFile(c.Config.KGDB) {

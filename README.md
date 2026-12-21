@@ -22,7 +22,8 @@ host with QEMU/KVM.
 
 Also available: serial console capture, SSH into guests, GDB stubs, TPM 2.0
 (swtpm), 9P shares, PCI passthrough, FreeBSD/i386 guests on bhyve, and
-FreeBSD/arm64 guests under emulation (experimental).
+FreeBSD/arm64 guests, or amd64 guests with `--hypervisor qemu`, under emulation
+(experimental).
 
 ## Getting started on FreeBSD
 
@@ -283,6 +284,7 @@ make test-lab           # boots real guests on this host
 sudo make test-storage  # file storage on real md devices (FreeBSD)
 make test-qemu-smoke    # boots and panics a Linux kernel under KVM
 make test-arm64         # boots FreeBSD/arm64 under emulation
+make test-amd64-emulated  # boots amd64 under emulation and uses 9P
 ```
 
 ## Scope

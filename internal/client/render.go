@@ -41,7 +41,7 @@ func renderDoctor(w io.Writer, response protocol.Response) error {
 		}
 	}
 	caps := doctor.Capabilities
-	if _, err := fmt.Fprintf(w, "Hypervisor: %s on %s, storage %s\nGuests: %v\nArchitectures: %v\nDump methods: %v\nAnalyzers: %v\n", caps.Hypervisor, caps.HostOS, caps.Storage, caps.GuestOS, architectures(caps.Architectures), caps.DumpMethods, caps.Analyzers); err != nil {
+	if _, err := fmt.Fprintf(w, "Hypervisor: %s on %s, storage %s\nGuests: %v\nArchitectures: %v\nDump methods: %v\nAnalyzers: %v\n", caps.Hypervisor, caps.HostOS, caps.Storage, caps.GuestOS, architectures(caps.Architectures, caps.Hypervisors), caps.DumpMethods, caps.Analyzers); err != nil {
 		return err
 	}
 	_, err := fmt.Fprintln(w, "Result:", response.Message)

@@ -161,7 +161,7 @@ Add only trusted users to the lab group.
 |---|---|---|
 | Hypervisor runs as | root | root |
 | Sandbox | bhyve's Capsicum sandbox | `-sandbox on,obsolete=deny,elevateprivileges=deny,spawn=deny,resourcecontrol=deny` (seccomp) |
-| Binaries the supervisor may run | `/usr/sbin/bhyve`; `/usr/sbin/bhyveload` for i386 guests; allowlisted swtpm; `qemu-system-aarch64` with `allow_emulation` | allowlisted `qemu-system-x86_64` and `qemu-kvm` paths; allowlisted swtpm; `qemu-system-aarch64` with `allow_emulation` |
+| Binaries the supervisor may run | `/usr/sbin/bhyve`; `/usr/sbin/bhyveload` for i386 guests; allowlisted swtpm; `qemu-system-aarch64` and `qemu-system-x86_64` with `allow_emulation` | allowlisted `qemu-system-x86_64` and `qemu-kvm` paths; allowlisted swtpm; `qemu-system-aarch64` with `allow_emulation` |
 | Guest devices | UEFI bootrom (none for i386); virtio disks, net, 9p; LPC serial on nmdm; TPM (`-l tpm`); GDB stub; allowlisted passthru | UEFI pflash; q35, virtio disks, net, 9p, pvpanic; serial chardev; TPM (tpm-crb); GDB stub; allowlisted vfio-pci. Emulated arm64 guests use QEMU's `virt` machine |
 
 A hypervisor escape yields root on both platforms (see section 6).
@@ -274,8 +274,8 @@ administrator's allowlist and, on Linux, binding the device to vfio-pci, which
 
 ### Emulated guests
 
-With `allow_emulation`, guests of another architecture run under QEMU's
-software emulation. QEMU's documentation says not to rely on that mode for
+With `allow_emulation`, guests of another architecture, and amd64 guests
+created with `--hypervisor qemu` on a FreeBSD host, run under QEMU's software emulation. QEMU's documentation says not to rely on that mode for
 guest isolation. On a FreeBSD host QEMU also runs as root with no sandbox:
 `-sandbox` is Linux-only and QEMU doesn't use Capsicum. A guest that escapes
 the emulator is root on the host, so run only trusted kernels in emulated VMs.
@@ -283,8 +283,17 @@ the emulator is root on the host, so run only trusted kernels in emulated VMs.
 The setting is off by default, and `host doctor` warns when it is on: the
 `emulation:isolation` check shows WARN and the result reads "host is ready,
 with warnings". Emulated
-VMs can't have a 9P share, passthrough or TPM; the refusal is repeated whenever
-their state is read.
+VMs can't have passthrough or TPM; the refusal is repeated whenever their
+state is read. They can have a 9P share: QEMU's 9P server runs inside the
+emulator, which is root on the host either way, and serves only the VM's
+private directory under `state_root` with `security_model=mapped-xattr`, so
+guest ownership and modes are kept in `user.virtfs.*` extended attributes
+rather than applied to the host files. With `emulated_9p = "passthrough"`
+QEMU applies them to the host files instead, as bhyve's lib9p does, so a
+guest can leave setuid-root files in its share; the 0700 `shares/` parent
+keeps lab users from reaching them. To spot a QEMU without the FreeBSD fix,
+`host doctor` searches the emulator binary for the `/proc/self/fd/%d` string
+it uses; this reads a host binary, not guest data.
 
 ### i386 guests
 

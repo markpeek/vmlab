@@ -60,7 +60,19 @@ const (
 	panicGrace = 2 * time.Minute
 	// kdumpWait bounds waiting for a kdump guest's crash kernel.
 	kdumpWait = time.Minute
+	// emulationFactor stretches testReady and panicGrace for an emulated
+	// VM, which boots and writes its dump several times slower.
+	emulationFactor = 4
 )
+
+// patience is limit, or emulationFactor times it when QEMU emulates vm's
+// guest.
+func patience(vm model.VM, limit time.Duration) time.Duration {
+	if vm.Emulated {
+		return emulationFactor * limit
+	}
+	return limit
+}
 
 // proxyVariables are cleared for a test unless --keep-proxy: tests' own
 // connections, such as fetch in a jail, must not go through the proxy.
@@ -106,7 +118,7 @@ type testOptions struct {
 type tester struct {
 	status  func(context.Context) (model.VM, error)
 	start   func(context.Context) error
-	ready   func(context.Context) error
+	ready   func(ctx context.Context, limit time.Duration) error
 	ssh     func(ctx context.Context, vm model.VM, stdin string, command ...string) (stdout string, err error)
 	pull    func(ctx context.Context, vm model.VM, guest, local string) error
 	serial  func(context.Context) ([]string, error)
@@ -222,7 +234,7 @@ func (t tester) run(ctx context.Context, name, command string, options testOptio
 			return summary, err
 		}
 	}
-	if err = t.ready(ctx); err != nil {
+	if err = t.ready(ctx, patience(vm, testReady)); err != nil {
 		return summary, err
 	}
 	if vm, err = t.status(ctx); err != nil {
@@ -247,7 +259,7 @@ func (t tester) run(ctx context.Context, name, command string, options testOptio
 	launched = true
 	guestDir := path.Join(testRoot, summary.ID)
 	t.say("test %s started in VM %s (%s)", summary.ID, name, guestDir)
-	if err = t.watch(ctx, name, guestDir, started, options, &summary); err != nil {
+	if err = t.watch(ctx, name, guestDir, started, patience(vm, panicGrace), options, &summary); err != nil {
 		return summary, err
 	}
 	summary.Seconds = int64(t.now().Sub(started).Seconds())
@@ -256,8 +268,9 @@ func (t tester) run(ctx context.Context, name, command string, options testOptio
 }
 
 // watch polls the VM and the test's status until the test has an
-// outcome, which it records in summary.
-func (t tester) watch(ctx context.Context, name, guestDir string, started time.Time, options testOptions, summary *testSummary) error {
+// outcome, which it records in summary. grace is how long a VM whose serial
+// log shows a panic may run before it is reported hung.
+func (t tester) watch(ctx context.Context, name, guestDir string, started time.Time, grace time.Duration, options testOptions, summary *testSummary) error {
 	var unreachableSince, panicSeen time.Time
 	for {
 		if err := ctx.Err(); err != nil {
@@ -319,7 +332,7 @@ func (t tester) watch(ctx context.Context, name, guestDir string, started time.T
 		if sshErr != nil && panicSeen.IsZero() && t.serialPanic(ctx, testStartLine(summary.ID)) {
 			panicSeen = t.now()
 		}
-		if !panicSeen.IsZero() && t.now().Sub(panicSeen) >= panicGrace {
+		if !panicSeen.IsZero() && t.now().Sub(panicSeen) >= grace {
 			summary.Outcome = testPanicked
 			summary.Detail = fmt.Sprintf("VM %s's guest panicked (see serial.log) and is still running; inspect it with vm console, or run vm stop --force %s, then run collect if it wrote a dump", name, name)
 			return nil
@@ -531,8 +544,8 @@ func newTester(socket, name string, remote Remote, progress io.Writer) tester {
 			return vm, err
 		},
 		start: func(ctx context.Context) error { return call(ctx, protocol.VMStart, nil) },
-		ready: func(ctx context.Context) error {
-			_, err := waiting.wait(ctx, true, testReady)
+		ready: func(ctx context.Context, limit time.Duration) error {
+			_, err := waiting.wait(ctx, true, limit)
 			return err
 		},
 		ssh: func(ctx context.Context, vm model.VM, stdin string, command ...string) (string, error) {

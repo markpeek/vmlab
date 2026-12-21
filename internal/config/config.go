@@ -48,6 +48,15 @@ const (
 	QEMU  = "qemu"
 )
 
+// QEMU 9P security models for emulated VMs' shares (emulated_9p).
+// MappedXattr keeps the guest's owners and modes in user.virtfs.* extended
+// attributes; Passthrough applies them to the host files, as bhyve's lib9p
+// does, but needs a QEMU that sets modes without /proc/self/fd on FreeBSD.
+const (
+	MappedXattr = "mapped-xattr"
+	Passthrough = "passthrough"
+)
+
 // Default firmware for each hypervisor.
 const (
 	BhyveFirmware = "/usr/local/share/edk2-bhyve/BHYVE_UEFI_CODE.fd"
@@ -71,9 +80,27 @@ var QEMUPrograms = []string{"/usr/bin/qemu-system-x86_64", "/usr/local/bin/qemu-
 // the FreeBSD package's and the Linux distributions' locations.
 var SwtpmPrograms = []string{"/usr/local/bin/swtpm", "/usr/bin/swtpm"}
 
-// EmulatorPrograms are the only emulators the supervisor executes for guests
-// of another architecture.
-var EmulatorPrograms = []string{"/usr/local/bin/qemu-system-aarch64", "/usr/bin/qemu-system-aarch64"}
+// EmulatorPrograms are the only emulators the supervisor executes, for each
+// architecture QEMU emulates: the FreeBSD package's location, then the Linux
+// distributions'.
+var EmulatorPrograms = map[string][]string{
+	model.AMD64: {"/usr/local/bin/qemu-system-x86_64", "/usr/bin/qemu-system-x86_64"},
+	model.ARM64: {"/usr/local/bin/qemu-system-aarch64", "/usr/bin/qemu-system-aarch64"},
+}
+
+// emulatorFirmware are the default UEFI code and variable store of each
+// emulated architecture, on FreeBSD and on Linux hosts. QEMU's own firmware
+// description pairs edk2-x86_64-code.fd with edk2-i386-vars.fd.
+var emulatorFirmware = map[string][2][2]string{
+	model.AMD64: {
+		{"/usr/local/share/qemu/edk2-x86_64-code.fd", "/usr/local/share/qemu/edk2-i386-vars.fd"},
+		{OVMFCode, OVMFVars},
+	},
+	model.ARM64: {
+		{"/usr/local/share/qemu/edk2-aarch64-code.fd", "/usr/local/share/qemu/edk2-arm-vars.fd"},
+		{"/usr/share/AAVMF/AAVMF_CODE.fd", "/usr/share/AAVMF/AAVMF_VARS.fd"},
+	},
+}
 
 // DefaultHypervisor is the hypervisor native to the build platform.
 func DefaultHypervisor() string {
@@ -170,15 +197,23 @@ type Config struct {
 	// https to http so the proxy can cache them; apt still checks signatures.
 	GuestProxyAptHTTP bool `toml:"guest_proxy_apt_http"`
 
-	// arm64 emulation.
-	// AllowEmulation lets guests of another architecture run under QEMU's
-	// software emulation, which is not a security boundary.
+	// Emulation.
+	// AllowEmulation lets guests run under QEMU's software emulation, which
+	// is not a security boundary: those of another architecture, and amd64
+	// guests created with --hypervisor qemu on a bhyve host.
 	AllowEmulation bool `toml:"allow_emulation"`
 	// ARM64QEMUBinary, ARM64Firmware and ARM64FirmwareVars emulate arm64
-	// guests; their defaults depend on the host operating system.
+	// guests, and the AMD64 settings amd64 guests; their defaults depend on
+	// the host operating system.
 	ARM64QEMUBinary   string `toml:"arm64_qemu_binary,omitempty"`
 	ARM64Firmware     string `toml:"arm64_firmware,omitempty"`
 	ARM64FirmwareVars string `toml:"arm64_firmware_vars,omitempty"`
+	AMD64QEMUBinary   string `toml:"amd64_qemu_binary,omitempty"`
+	AMD64Firmware     string `toml:"amd64_firmware,omitempty"`
+	AMD64FirmwareVars string `toml:"amd64_firmware_vars,omitempty"`
+	// Emulated9P is the QEMU 9P security model of emulated VMs' shares:
+	// MappedXattr or Passthrough.
+	Emulated9P string `toml:"emulated_9p,omitempty"`
 
 	// Testing.
 	DryRun bool `toml:"dry_run"`
@@ -191,35 +226,75 @@ type Config struct {
 // default.
 func (c Config) InFile(key string) bool { return c.inFile[key] }
 
+// Emulator is how QEMU emulates one guest architecture.
+type Emulator struct {
+	Binary, Firmware, FirmwareVars string
+}
+
+// emulators are the settings of each emulated architecture: its binary,
+// firmware and variable store template.
+func (c *Config) emulators() map[string][3]*string {
+	return map[string][3]*string{
+		model.AMD64: {&c.AMD64QEMUBinary, &c.AMD64Firmware, &c.AMD64FirmwareVars},
+		model.ARM64: {&c.ARM64QEMUBinary, &c.ARM64Firmware, &c.ARM64FirmwareVars},
+	}
+}
+
+// Emulator returns how QEMU emulates arch.
+func (c Config) Emulator(arch string) Emulator {
+	s, ok := c.emulators()[arch]
+	if !ok {
+		return Emulator{}
+	}
+	return Emulator{*s[0], *s[1], *s[2]}
+}
+
 // normalizeEmulation fills the emulator settings left unset.
 func (c *Config) normalizeEmulation() {
 	if !c.AllowEmulation {
 		return
 	}
-	defaults := []string{EmulatorPrograms[0], "/usr/local/share/qemu/edk2-aarch64-code.fd", "/usr/local/share/qemu/edk2-arm-vars.fd"}
-	if runtime.GOOS == "linux" {
-		defaults = []string{EmulatorPrograms[1], "/usr/share/AAVMF/AAVMF_CODE.fd", "/usr/share/AAVMF/AAVMF_VARS.fd"}
+	if c.Emulated9P == "" {
+		c.Emulated9P = MappedXattr
 	}
-	for i, p := range []*string{&c.ARM64QEMUBinary, &c.ARM64Firmware, &c.ARM64FirmwareVars} {
-		if *p == "" {
-			*p = defaults[i]
+	host := 0
+	if runtime.GOOS == "linux" {
+		host = 1
+	}
+	for arch, s := range c.emulators() {
+		for i, value := range []string{EmulatorPrograms[arch][host], emulatorFirmware[arch][host][0], emulatorFirmware[arch][host][1]} {
+			if *s[i] == "" {
+				*s[i] = value
+			}
 		}
 	}
 }
 
 func (c Config) validateEmulation() error {
-	if !c.AllowEmulation {
-		if c.ARM64QEMUBinary != "" || c.ARM64Firmware != "" || c.ARM64FirmwareVars != "" {
-			return fmt.Errorf("arm64_qemu_binary, arm64_firmware and arm64_firmware_vars need allow_emulation = true")
+	switch {
+	case !c.AllowEmulation && c.Emulated9P != "":
+		return errors.New("emulated_9p needs allow_emulation = true")
+	case c.AllowEmulation && c.Emulated9P != MappedXattr && c.Emulated9P != Passthrough:
+		return fmt.Errorf("emulated_9p must be %s or %s", MappedXattr, Passthrough)
+	}
+	for _, arch := range model.Arches {
+		settings, ok := c.emulators()[arch]
+		if !ok {
+			continue
 		}
-		return nil
-	}
-	if !slices.Contains(EmulatorPrograms, c.ARM64QEMUBinary) {
-		return fmt.Errorf("arm64_qemu_binary must be one of %s", strings.Join(EmulatorPrograms, ", "))
-	}
-	for key, p := range map[string]string{"arm64_firmware": c.ARM64Firmware, "arm64_firmware_vars": c.ARM64FirmwareVars} {
-		if !filepath.IsAbs(p) || strings.ContainsAny(p, "\x00\r\n") {
-			return fmt.Errorf("%s must be an absolute path", key)
+		if !c.AllowEmulation {
+			if *settings[0] != "" || *settings[1] != "" || *settings[2] != "" {
+				return fmt.Errorf("%[1]s_qemu_binary, %[1]s_firmware and %[1]s_firmware_vars need allow_emulation = true", arch)
+			}
+			continue
+		}
+		if !slices.Contains(EmulatorPrograms[arch], *settings[0]) {
+			return fmt.Errorf("%s_qemu_binary must be one of %s", arch, strings.Join(EmulatorPrograms[arch], ", "))
+		}
+		for key, p := range map[string]string{arch + "_firmware": *settings[1], arch + "_firmware_vars": *settings[2]} {
+			if !filepath.IsAbs(p) || strings.ContainsAny(p, "\x00\r\n") {
+				return fmt.Errorf("%s must be an absolute path", key)
+			}
 		}
 	}
 	return nil

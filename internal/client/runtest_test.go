@@ -94,10 +94,13 @@ type fakeTest struct {
 	statuses []string
 	serial   []string
 	clock    time.Time
-	pulled   []string
-	launched string
-	starts   int
-	collects int
+	emulated bool
+	// readyLimit is how long run test waited for SSH.
+	readyLimit time.Duration
+	pulled     []string
+	launched   string
+	starts     int
+	collects   int
 }
 
 // pop takes the next of a script's values; the last one repeats.
@@ -114,6 +117,7 @@ func (f *fakeTest) tester() tester {
 		status: func(context.Context) (model.VM, error) {
 			return model.VM{
 				Name:       "t-1",
+				Emulated:   f.emulated,
 				Kernel:     "k",
 				DumpMethod: model.DumpDisk,
 				Phase:      pop(&f.phases),
@@ -125,7 +129,10 @@ func (f *fakeTest) tester() tester {
 			f.starts++
 			return nil
 		},
-		ready: func(context.Context) error { return nil },
+		ready: func(_ context.Context, limit time.Duration) error {
+			f.readyLimit = limit
+			return nil
+		},
 		ssh: func(_ context.Context, _ model.VM, stdin string, command ...string) (string, error) {
 			// Both the launch and the status poll are sh -s scripts, as
 			// root's login shell may be csh.
@@ -267,6 +274,31 @@ func TestRunTestOutcomes(t *testing.T) {
 	}
 }
 
+// An emulated VM gets longer to answer SSH and, after a panic, to write its
+// dump: at 5 minutes a hung bhyve VM is reported panicked, an emulated one
+// is still within its grace.
+func TestRunTestWaitsLongerForEmulatedVMs(t *testing.T) {
+	panicked := []string{"login: " + testStartLine("20260101-000000.000"), "panic: page fault"}
+	for _, emulated := range []bool{false, true} {
+		test := fakeTest{
+			phases:   []model.Phase{model.Running},
+			statuses: []string{"fail"},
+			serial:   panicked,
+			clock:    time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC),
+			emulated: emulated,
+		}
+		dir := filepath.Join(t.TempDir(), "out")
+		summary, err := test.tester().run(context.Background(), "t-1", "true", testOptions{timeout: 5 * time.Minute}, dir)
+		want, ready := testPanicked, testReady
+		if emulated {
+			want, ready = testTimeout, emulationFactor*testReady
+		}
+		if err != nil || summary.Outcome != want || test.readyLimit != ready {
+			t.Fatal(emulated, summary.Outcome, test.readyLimit, err)
+		}
+	}
+}
+
 func TestRunTestRefusesAnExistingOutput(t *testing.T) {
 	// A stopped VM isn't started for an output directory that can't be
 	// made.
@@ -281,7 +313,7 @@ func TestRunTestRefusesAnExistingOutput(t *testing.T) {
 func TestRunTestRemovesAnUnusedOutput(t *testing.T) {
 	test := fakeTest{phases: []model.Phase{model.Running}, statuses: []string{"0"}}
 	tester := test.tester()
-	tester.ready = func(context.Context) error { return errors.New("no SSH") }
+	tester.ready = func(context.Context, time.Duration) error { return errors.New("no SSH") }
 	dir := filepath.Join(t.TempDir(), "out")
 	if _, err := tester.run(context.Background(), "t-1", "true", testOptions{}, dir); err == nil || exists(dir) {
 		t.Fatal("kept", dir, err)

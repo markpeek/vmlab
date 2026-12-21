@@ -1,6 +1,7 @@
 package controller
 
 import (
+	"maps"
 	"os"
 	"path/filepath"
 	"slices"
@@ -30,11 +31,16 @@ func emulatedController(t *testing.T) (string, *runner.Real, *Controller) {
 	t.Helper()
 	dir, r, c := testController(t)
 	c.Config.AllowEmulation = true
-	c.Config.ARM64QEMUBinary = config.EmulatorPrograms[0]
+	c.Config.ARM64QEMUBinary = config.EmulatorPrograms[model.ARM64][0]
 	c.Config.ARM64Firmware = filepath.Join(dir, "arm64-code.fd")
 	c.Config.ARM64FirmwareVars = filepath.Join(dir, "arm64-vars.fd")
+	c.Config.AMD64QEMUBinary = config.EmulatorPrograms[model.AMD64][0]
+	c.Config.AMD64Firmware = filepath.Join(dir, "amd64-code.fd")
+	c.Config.AMD64FirmwareVars = filepath.Join(dir, "amd64-vars.fd")
 	writeTest(t, c.Config.ARM64Firmware, "arm64 code")
 	writeTest(t, c.Config.ARM64FirmwareVars, "arm64 vars")
+	writeTest(t, c.Config.AMD64Firmware, "amd64 code")
+	writeTest(t, c.Config.AMD64FirmwareVars, "amd64 vars")
 	return dir, r, c
 }
 
@@ -179,7 +185,7 @@ func TestBhyveAndEmulatedVMsShareAHost(t *testing.T) {
 		args := supervisorArgs(t, r, c)
 		programs = append(programs, args[slices.Index(args, "--")+1])
 	}
-	if !slices.Equal(programs, []string{bhyve, config.EmulatorPrograms[0]}) {
+	if !slices.Equal(programs, []string{bhyve, config.EmulatorPrograms[model.ARM64][0]}) {
 		t.Fatal(programs)
 	}
 	args := strings.Join(supervisorArgs(t, r, c), " ")
@@ -210,7 +216,6 @@ func TestEmulatedVMsRefuseFeatures(t *testing.T) {
 	seedARM64(t, c, dir)
 	c.Config.AllowedPassthrough = []string{"1/0/0"}
 	for want, r := range map[string]protocol.Request{
-		"--share-9p":    {Share9P: true},
 		"--passthrough": {Passthrough: []string{"1/0/0"}},
 		"TPM":           {TPM: model.TPMSwtpm},
 		"dump method":   {DumpMethod: model.DumpGuestMemory},
@@ -248,7 +253,6 @@ func TestEmulatedVMsRefuseFeatures(t *testing.T) {
 	}
 	// A stored record can't give itself what creation refuses.
 	for name, change := range map[string]func(*model.VM){
-		"share":    func(vm *model.VM) { vm.Share9P = true },
 		"tpm":      func(vm *model.VM) { vm.TPM = model.TPMSwtpm },
 		"bhyve":    func(vm *model.VM) { vm.HypervisorName = config.Bhyve },
 		"arch":     func(vm *model.VM) { vm.ArchName = "i386" },
@@ -262,6 +266,148 @@ func TestEmulatedVMsRefuseFeatures(t *testing.T) {
 		}
 		if _, err = c.load("arm"); err == nil {
 			t.Error("loaded a changed record:", name)
+		}
+	}
+}
+
+// An amd64 guest runs under emulation only when asked, with the x86
+// emulator and firmware, and can have a 9P share served by QEMU.
+func TestEmulatedAMD64(t *testing.T) {
+	dir, r, c := emulatedController(t)
+	seed(t, c, dir)
+	request := protocol.Request{
+		Name:       "emu",
+		Template:   "base",
+		Kernel:     "debug",
+		Disposable: true,
+		Hypervisor: config.QEMU,
+		Share9P:    true,
+	}
+	c.Config.AllowEmulation = false
+	if _, err := c.create(request); err == nil || !strings.Contains(err.Error(), "allow_emulation") {
+		t.Fatal(err)
+	}
+	if got := c.capabilities().Hypervisors[model.AMD64]; !maps.Equal(got, map[string]string{config.Bhyve: "hardware"}) {
+		t.Fatal(got)
+	}
+	c.Config.AllowEmulation = true
+	want := map[string]map[string]string{
+		model.AMD64: {config.Bhyve: "hardware", config.QEMU: "emulated"},
+		model.ARM64: {config.QEMU: "emulated"},
+		model.I386:  {config.Bhyve: "hardware"},
+	}
+	if got := c.capabilities(); !maps.EqualFunc(got.Hypervisors, want, maps.Equal) || got.Architectures[model.AMD64] != "hardware" {
+		t.Fatal(got.Hypervisors, got.Architectures)
+	}
+	// bhyve doesn't emulate, and only bhyve and qemu are known.
+	for _, tc := range []struct{ arch, hypervisor, err string }{
+		{model.ARM64, config.Bhyve, "can't run under bhyve"},
+		{model.AMD64, "xen", "unknown hypervisor"},
+	} {
+		if _, _, err := c.selectEngine(tc.arch, tc.hypervisor); err == nil || !strings.Contains(err.Error(), tc.err) {
+			t.Error(tc, err)
+		}
+	}
+	vm, err := c.create(request)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if vm.Hypervisor() != config.QEMU || !vm.Emulated || vm.Arch() != model.AMD64 || vm.DumpMethodName() != model.DumpDisk {
+		t.Fatalf("%+v", vm)
+	}
+	if _, err = c.start("emu"); err != nil {
+		t.Fatal(err)
+	}
+	args := strings.Join(supervisorArgs(t, r, c), " ")
+	for _, want := range []string{
+		"-- " + config.EmulatorPrograms[model.AMD64][0] + " ",
+		"-machine q35 -accel tcg,thread=multi -cpu max",
+		"file=" + c.Config.AMD64Firmware,
+		"security_model=mapped-xattr",
+		"virtio-9p-pci,fsdev=labshare,mount_tag=labshare",
+	} {
+		if !strings.Contains(args, want) {
+			t.Errorf("no %q in %s", want, args)
+		}
+	}
+	// The network card keeps its x86 option ROM, which x86 firmware runs.
+	if strings.Contains(args, "romfile=") || strings.Contains(args, "kvm") {
+		t.Fatal(args)
+	}
+	if b, err := os.ReadFile(filepath.Join(c.Config.StateRoot, "nvram", "emu.fd")); err != nil || string(b) != "amd64 vars" {
+		t.Fatal(string(b), err)
+	}
+	if _, err = c.stop("emu", true); err != nil {
+		t.Fatal(err)
+	}
+	// emulated_9p = passthrough applies at the next start.
+	c.Config.Emulated9P = config.Passthrough
+	if _, err = c.start("emu"); err != nil {
+		t.Fatal(err)
+	}
+	if args = strings.Join(supervisorArgs(t, r, c), " "); !strings.Contains(args, "security_model=passthrough") {
+		t.Fatal(args)
+	}
+	c.Config.Emulated9P = config.MappedXattr
+	// It stays emulated, so turning emulation off stops its next start.
+	if _, err = c.stop("emu", true); err != nil {
+		t.Fatal(err)
+	}
+	c.Config.AllowEmulation = false
+	if _, err = c.start("emu"); err == nil || !strings.Contains(err.Error(), "allow_emulation") {
+		t.Fatal(err)
+	}
+	c.Config.AllowEmulation = true
+	if err = c.destroy("emu", false); err != nil {
+		t.Fatal(err)
+	}
+	// i386 guests boot with bhyveload and can't be emulated.
+	if _, _, err = c.selectEngine(model.I386, config.QEMU); err == nil || !strings.Contains(err.Error(), "can't be emulated") {
+		t.Fatal(err)
+	}
+}
+
+// With emulated_9p = passthrough, host doctor fails a QEMU that still sets
+// 9P modes through /proc/self/fd, finding the string even across two of the
+// pieces it reads.
+func TestPassthroughCheck(t *testing.T) {
+	_, _, c := emulatedController(t)
+	h := &qemuEngine{c: c}
+	c.Config.Emulated9P = config.Passthrough
+	dir := t.TempDir()
+	fixed, stock := filepath.Join(dir, "fixed"), filepath.Join(dir, "stock")
+	// The first piece read ends 3 bytes into the string.
+	padding := make([]byte, 1<<20+len(procFDChmod)-3)
+	if err := os.WriteFile(fixed, padding, 0755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(stock, append(padding, procFDChmod...), 0755); err != nil {
+		t.Fatal(err)
+	}
+	for _, tc := range []struct {
+		binary string
+		ok     bool
+	}{
+		{fixed, true},
+		{stock, false},
+		{filepath.Join(dir, "missing"), false},
+	} {
+		c.Config.AMD64QEMUBinary, c.Config.ARM64QEMUBinary = tc.binary, fixed
+		if check := h.passthroughCheck(); check.OK != tc.ok || check.Name != "emulation:9p" {
+			t.Errorf("%s: %+v", tc.binary, check)
+		}
+	}
+	var names []string
+	for _, check := range h.emulationDoctor() {
+		names = append(names, check.Name)
+	}
+	if !slices.Contains(names, "emulation:9p") {
+		t.Fatal(names)
+	}
+	c.Config.Emulated9P = config.MappedXattr
+	for _, check := range h.emulationDoctor() {
+		if check.Name == "emulation:9p" {
+			t.Fatal("checked QEMU for mapped-xattr")
 		}
 	}
 }
@@ -299,7 +445,10 @@ func TestRunnableExplainsForeignVMs(t *testing.T) {
 		t.Fatal(err)
 	}
 	c.hostArch = model.ARM64
-	if err := c.runnable(model.VM{Name: "x"}); err == nil || !strings.Contains(err.Error(), "can't be emulated") {
+	if err := c.runnable(model.VM{Name: "x", ArchName: model.I386}); err == nil || !strings.Contains(err.Error(), "or be emulated") {
+		t.Fatal(err)
+	}
+	if err := c.runnable(model.VM{Name: "x"}); err == nil || !strings.Contains(err.Error(), "can't run under bhyve on this arm64 host; use qemu") {
 		t.Fatal(err)
 	}
 	if err := c.runnable(model.VM{Name: "x", ArchName: model.ARM64}); err == nil || !strings.Contains(err.Error(), "not supported yet") {

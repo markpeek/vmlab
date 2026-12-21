@@ -122,6 +122,8 @@ record shows `release`.
 vmlab --json vm create NAME --template TEMPLATE --kernel KERNEL --disposable
 vmlab --json vm create NAME --template TEMPLATE --kernel KERNEL \
   --disposable --share-9p
+vmlab --json vm create NAME --template TEMPLATE --kernel KERNEL \
+  --disposable --share-9p --hypervisor qemu
 vmlab --json vm create NAME --template LINUX --kernel LINUX_KERNEL \
   --disposable --kernel-args "oops=panic nokaslr" --dump-method kdump
 vmlab --json vm create NAME --template TEMPLATE --kernel KERNEL \
@@ -167,7 +169,46 @@ and exposes it to that VM as `labshare`:
   `mount -t p9fs labshare /mnt`.
 - Linux guests: `mount -t 9p -o trans=virtio,version=9p2000.L labshare /mnt`.
 
-The share and guest disk persist through stops and starts.
+The share and guest disk persist through stops and starts. On bhyve the
+share is served by bhyve's 9P server (lib9p); with `--hypervisor qemu` it is served
+by QEMU's, so the same guest and tests can be tried against both. Unless
+the administrator set `emulated_9p = "passthrough"` (shown by
+`host doctor`'s `emulation:9p` check), QEMU's server loses group changes
+and turns symlinks into regular files; don't count those as client bugs.
+
+`--hypervisor qemu` runs an amd64 guest under QEMU's software emulation on
+a host that would run it on bhyve. It needs `allow_emulation`, which
+`host doctor` shows as qemu `emulated` in `capabilities.hypervisors`; when it is missing, tell
+the user that the administrator must set it, rather than looking for another
+way to run QEMU. The VM stays emulated, is much slower, and has no
+passthrough, TPM or `vm stats`. Booting takes from 30 seconds to several
+minutes, so wait with `vm wait NAME --ssh --timeout 900`. `run test` waits
+four times as long for it to answer SSH and to write a dump after a panic;
+give the test itself a long `--timeout`, such as `6h`, since a suite that
+takes 10 minutes on bhyve can take hours.
+
+To compare a guest's 9P client against both servers, create two VMs from the
+same template and kernel, one with `--hypervisor qemu`, run the same test in each,
+and compare the reports:
+
+```sh
+vmlab --json vm create t-9p-bhyve --template TEMPLATE --kernel KERNEL \
+  --disposable --share-9p
+vmlab --json vm create t-9p-qemu --template TEMPLATE --kernel KERNEL \
+  --disposable --share-9p --hypervisor qemu
+vmlab vm start t-9p-bhyve; vmlab vm start t-9p-qemu
+vmlab vm wait t-9p-bhyve --ssh; vmlab vm wait t-9p-qemu --ssh --timeout 900
+vmlab run test t-9p-bhyve --timeout 2h --result /root/report -- 'SCRIPT'
+vmlab run test t-9p-qemu --timeout 8h --result /root/report -- 'SCRIPT'
+```
+
+The script mounts the share itself (`mount -t p9fs labshare /mnt`). A
+failure on both servers points at the client; one on lib9p only points at
+lib9p. A failure on QEMU only is usually QEMU's: its server stores owners
+and modes in extended attributes, loses group changes on a FreeBSD host and
+stores symlinks as regular files. QEMU's warning in `vm logs` (the
+hypervisor section) that the chosen msize is 8192 or less is about
+performance, not correctness.
 
 `--guest-debug` (FreeBSD only) also installs the kernel's `.debug` files
 in the guest's `/boot/kernel`. Leave it off: `run analyze` reads them on the

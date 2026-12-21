@@ -87,7 +87,7 @@ func TestI386GuestsRefuseTPMAndGDB(t *testing.T) {
 
 func TestI386GuestsNeedBhyve(t *testing.T) {
 	_, _, c2 := qemuController(t, "zfs")
-	if _, _, err := c2.selectEngine(model.I386); err == nil || !strings.Contains(err.Error(), "need bhyve") {
+	if _, _, err := c2.selectEngine(model.I386, ""); err == nil || !strings.Contains(err.Error(), "need bhyve") {
 		t.Fatal(err)
 	}
 	if got := c2.capabilities().Architectures; got[model.I386] != "" {

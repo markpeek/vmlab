@@ -2,7 +2,7 @@ GO?= go
 PREFIX?= /usr/local
 DESTDIR?=
 
-.PHONY: build fmt test ci test-lab test-storage test-qemu-smoke test-qemu-freebsd test-arm64 install install-skill clean
+.PHONY: build fmt test ci test-lab test-storage test-qemu-smoke test-qemu-freebsd test-arm64 test-amd64-emulated install install-skill clean
 
 build:
 	mkdir -p bin
@@ -29,6 +29,11 @@ test-qemu-freebsd:
 # Boots a FreeBSD/arm64 image under emulation, without root, on FreeBSD.
 test-arm64:
 	$(GO) test -tags=lab ./internal/controller -run '^TestNativeEmulatedARM64$$' -count=1 -v -timeout 20m
+
+# Boots a FreeBSD/amd64 image under emulation and uses its 9P share,
+# without root, on FreeBSD.
+test-amd64-emulated:
+	$(GO) test -tags=lab ./internal/controller -run '^TestNativeEmulatedAMD64$$' -count=1 -v -timeout 20m
 
 test-lab: build
 	sh scripts/test-lab.sh

@@ -274,7 +274,8 @@ These are the settings you are most likely to change:
 | `allowed_passthrough` | `[]` | VMs need PCI devices (see below). |
 | `generations_retain`, `build_max_bytes` | `5`, `"4G"` | Section 7.1. |
 | `guest_proxy` | unset | Guests need packages (section 12.2). |
-| `allow_emulation` | unset | You run arm64 guests (section 12.3). |
+| `allow_emulation` | unset | You run arm64 guests, or amd64 guests with `--hypervisor qemu` (section 12.3). |
+| `emulated_9p` | `"mapped-xattr"` | You compare an emulated VM's 9P share with bhyve's lib9p and have a QEMU that supports `"passthrough"` (section 12.3). |
 
 `allowed_passthrough` holds bhyve `B/S/F` selectors or, for QEMU, vfio-pci
 addresses such as `0000:03:00.0`.
@@ -1447,7 +1448,7 @@ filtered by host name but not cached. Debian cloud images fetch over
 apt still checks the archive signatures. The switch isn't undone when the
 setting is turned off. pkg fetches over HTTPS and is not cached.
 
-### 12.3 arm64 guests (experimental)
+### 12.3 Emulated guests: arm64, and amd64 with `--hypervisor qemu` (experimental)
 
 FreeBSD/arm64 guests can run on an amd64 host under QEMU's software emulation,
 beside ordinary bhyve VMs. Install QEMU (FreeBSD package `qemu-nox11`), set
@@ -1466,8 +1467,9 @@ vmlab vm create arm-1 --template arm64-15 --kernel arm64-generic --cpus 2 --disp
 - vmlab chooses how a VM runs: hardware virtualization for the host's own
   architecture, emulation for others. `vm list` shows `qemu (emulated)`, and
   `host doctor` lists `architectures`.
-- Emulated VMs have no 9P share, passthrough, TPM or `vm stats`. Crash dumps,
-  `run analyze`, the GDB stub, SSH and package access work as for amd64.
+- Emulated VMs have no passthrough, TPM or `vm stats`. A 9P share is served
+  by QEMU's 9P server rather than bhyve's. Crash dumps, `run analyze`, the
+  GDB stub, SSH and package access work as for amd64.
 - Boot takes about a minute. A guest that is still booting may not react to
   `vm stop`; check `vm status` before using `--force`. Other vmlab commands
   wait while `vm stop` does.
@@ -1483,6 +1485,49 @@ To build the arm64 image from source instead, run bricoler's recipe (section
 `--arch arm64`. Its image is `image.arm64.aarch64.img`. The arm64 loader
 uses the EFI console in place of bricoler's `console=comconsole`, and serial
 output still reaches `vm logs`.
+
+**amd64 under emulation.** `vm create --hypervisor qemu` and
+`run start --hypervisor qemu` run an amd64 guest under QEMU on a FreeBSD host, beside bhyve, from the same
+templates and kernels. The main use is comparing QEMU's devices with bhyve's:
+for example, running a guest's 9P client against QEMU's 9P server as well as
+bhyve's (lib9p) shows which side a 9P problem is on.
+
+```text
+vmlab vm create p9-bhyve --template freebsd-15 --kernel generic --share-9p --disposable
+vmlab vm create p9-qemu --template freebsd-15 --kernel generic --share-9p --hypervisor qemu --disposable
+```
+
+- With `allow_emulation` set, `host doctor` shows
+  `amd64 (bhyve hardware, qemu emulated)` and checks the emulator and
+  firmware, which come with the `qemu-nox11` package.
+- The guest gets QEMU's q35 machine, with virtio disks and network like
+  bhyve's, so the same images boot. A VM keeps its hypervisor: it can't
+  move between bhyve and QEMU later. `--hypervisor bhyve` names the
+  default explicitly; on a Linux host `--hypervisor qemu` is the native
+  KVM engine, not emulation.
+- QEMU emulates every instruction, so guests are much slower than under
+  bhyve: a stock 15.1 image took 30 to 70 seconds to reach the login prompt
+  on a 16-thread host, depending on load. Timing results don't carry over.
+- By default (`emulated_9p = "mapped-xattr"`), QEMU keeps the ownership
+  and modes of files a guest creates in the share as `user.virtfs.*`
+  extended attributes, not on the host files as bhyve's lib9p does, so
+  `state_root`, which holds the shares, must be on a file system that
+  supports them, such as ZFS. When comparing the two servers, expect two
+  differences from QEMU's side: on a FreeBSD host a group change is lost,
+  and a symlink is stored as a regular file holding its target.
+- `emulated_9p = "passthrough"` applies owners and modes to the host
+  files, as lib9p does, so the two servers can be compared without those
+  differences. Stock QEMU on FreeBSD sets a new file's mode through
+  `/proc/self/fd`, which FreeBSD lacks, so every create in the share
+  fails; it needs a QEMU built with the fix, which uses
+  `fchmodat(AT_EMPTY_PATH)`. With passthrough set, `host doctor`'s
+  `emulation:9p` check fails a QEMU without it. The setting applies at
+  each emulated VM's next start; recreate VMs whose shares already hold
+  files, since files written under one model don't read correctly under
+  the other.
+- `run test` gives an emulated VM four times as long as a bhyve one to
+  answer SSH and, after a panic, to write its dump. Set `--timeout` for the
+  test itself, which also runs slower.
 
 ### 12.4 i386 guests
 

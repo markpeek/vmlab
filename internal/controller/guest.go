@@ -95,7 +95,7 @@ func (c *Controller) guestSettings(r protocol.Request, tmpl model.Template, kern
 		provisioning: defaultProvisioning(c.platform.name(), tmpl.GuestOS()),
 	}
 	var err error
-	if settings.hypervisor, settings.emulated, err = c.selectEngine(settings.arch); err != nil {
+	if settings.hypervisor, settings.emulated, err = c.selectEngine(settings.arch, r.Hypervisor); err != nil {
 		return settings, err
 	}
 	if settings.os != model.FreeBSD && settings.arch != model.AMD64 {

@@ -94,7 +94,7 @@ func (l Loader) load(ctx context.Context, name string, signals <-chan os.Signal)
 
 // Programs are the only commands the supervisor executes.
 func Programs() []string {
-	return slices.Concat([]string{BhyveProgram}, config.QEMUPrograms, config.EmulatorPrograms)
+	return slices.Concat([]string{BhyveProgram}, config.QEMUPrograms, config.EmulatorPrograms[model.AMD64], config.EmulatorPrograms[model.ARM64])
 }
 
 // Options configure one supervised hypervisor.

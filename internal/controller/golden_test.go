@@ -111,6 +111,13 @@ func TestGoldenLifecycles(t *testing.T) {
 			Kernel:   "arm-debug",
 			GDBPort:  &port,
 		}},
+		{"emulated-zfs-amd64", emulatedController, seed, protocol.Request{
+			Template:   "base",
+			Kernel:     "debug",
+			Hypervisor: config.QEMU,
+			Share9P:    true,
+			GDBPort:    &port,
+		}},
 		{"qemu-zfs-freebsd", qemuZFS, seed, protocol.Request{Template: "base", Kernel: "debug"}},
 		{"bhyve-zfs-i386", testController, seedI386, protocol.Request{Template: "x86", Kernel: "x86-debug"}},
 	} {

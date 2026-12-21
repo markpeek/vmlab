@@ -242,7 +242,15 @@ func TestVMListTable(t *testing.T) {
 }
 
 func TestArchitecturesLine(t *testing.T) {
-	if got := architectures(map[string]string{"arm64": "emulated", "amd64": "hardware"}); got != "amd64 (hardware), arm64 (emulated)" {
+	ways := map[string]string{"arm64": "emulated", "amd64": "hardware"}
+	if got := architectures(ways, nil); got != "amd64 (hardware); arm64 (emulated)" {
+		t.Fatal(got)
+	}
+	choices := map[string]map[string]string{
+		"amd64": {"bhyve": "hardware", "qemu": "emulated"},
+		"arm64": {"qemu": "emulated"},
+	}
+	if got := architectures(ways, choices); got != "amd64 (bhyve hardware, qemu emulated); arm64 (qemu emulated)" {
 		t.Fatal(got)
 	}
 }

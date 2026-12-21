@@ -1,10 +1,12 @@
 package controller
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"os"
 	"path/filepath"
 	"regexp"
@@ -38,12 +40,13 @@ func (h *qemuEngine) program(vm model.VM) string {
 	return h.machine(vm).binary
 }
 
-// features: an emulated VM has no 9P share, passthrough or TPM, to keep what
-// a guest can reach small where emulation is the only barrier, and QEMU
-// reports statistics only for KVM.
+// features: an emulated VM has no passthrough or TPM, to keep what a guest
+// can reach small where emulation is the only barrier, and QEMU reports
+// statistics only for KVM. It can have a 9P share, served by QEMU's own 9P
+// server, so a guest's 9P client can be tried against a second server.
 func (h *qemuEngine) features(vm model.VM) features {
 	return features{
-		share9P:     !vm.Emulated,
+		share9P:     true,
 		passthrough: !vm.Emulated,
 		tpm:         !vm.Emulated,
 		stats:       !vm.Emulated,
@@ -58,14 +61,18 @@ type machine struct {
 }
 
 // emulatedMachines are the machine arguments of each emulated architecture.
+// An emulated amd64 guest gets the q35 machine KVM guests have, with every
+// CPU feature QEMU's emulation offers.
 var emulatedMachines = map[string][]string{
+	model.AMD64: {"-machine", "q35", "-accel", "tcg,thread=multi", "-cpu", "max"},
 	model.ARM64: {"-machine", "virt,gic-version=3", "-accel", "tcg,thread=multi", "-cpu", "cortex-a72"},
 }
 
 func (h *qemuEngine) machine(vm model.VM) machine {
 	c := h.c.Config
 	if vm.Emulated {
-		return machine{c.ARM64QEMUBinary, c.ARM64Firmware, c.ARM64FirmwareVars, emulatedMachines[vm.Arch()]}
+		e := c.Emulator(vm.Arch())
+		return machine{e.Binary, e.Firmware, e.FirmwareVars, emulatedMachines[vm.Arch()]}
 	}
 	return machine{c.QEMUBinary, c.Firmware, c.FirmwareVars, []string{"-machine", "q35,accel=kvm", "-cpu", "host"}}
 }
@@ -120,16 +127,27 @@ func (h *qemuEngine) versionCheck(name, program string) protocol.DoctorCheck {
 	}
 }
 
-// emulationDoctor checks what emulated guests need.
+// emulationDoctor checks what emulated guests need, for each architecture
+// QEMU emulates.
 func (h *qemuEngine) emulationDoctor() []protocol.DoctorCheck {
-	c := h.c.Config
-	checks := append(binaryChecks(c.ARM64QEMUBinary), h.versionCheck("emulation:arm64", c.ARM64QEMUBinary))
-	for name, p := range map[string]string{"emulation:arm64-firmware": c.ARM64Firmware, "emulation:arm64-firmware-vars": c.ARM64FirmwareVars} {
-		checks = append(checks, protocol.DoctorCheck{
-			Name:   name,
-			OK:     regularFile(p),
-			Detail: p,
-		})
+	checks := []protocol.DoctorCheck{}
+	for _, arch := range model.Arches {
+		if _, ok := emulatedMachines[arch]; !ok {
+			continue
+		}
+		e := h.c.Config.Emulator(arch)
+		checks = append(checks, binaryChecks(e.Binary)...)
+		checks = append(checks, h.versionCheck("emulation:"+arch, e.Binary))
+		for _, f := range []struct{ name, path string }{{"-firmware", e.Firmware}, {"-firmware-vars", e.FirmwareVars}} {
+			checks = append(checks, protocol.DoctorCheck{
+				Name:   "emulation:" + arch + f.name,
+				OK:     regularFile(f.path),
+				Detail: f.path,
+			})
+		}
+	}
+	if h.c.Config.Emulated9P == config.Passthrough && h.c.Config.Hypervisor == config.Bhyve {
+		checks = append(checks, h.passthroughCheck())
 	}
 	return append(checks, protocol.DoctorCheck{
 		Name:   "emulation:isolation",
@@ -137,6 +155,66 @@ func (h *qemuEngine) emulationDoctor() []protocol.DoctorCheck {
 		Detail: "allow_emulation is set: QEMU does not treat emulation as a security boundary; run only trusted kernels in emulated VMs",
 		Warn:   true,
 	})
+}
+
+// procFDChmod is in a QEMU that sets a 9P file's mode by chmod on
+// /proc/self/fd/N, which FreeBSD lacks.
+const procFDChmod = "/proc/self/fd/%d"
+
+// passthroughCheck reports whether each emulator QEMU can serve a
+// passthrough 9P share on this FreeBSD host: one built without the fix
+// fails every create in the share.
+func (h *qemuEngine) passthroughCheck() protocol.DoctorCheck {
+	check := protocol.DoctorCheck{
+		Name:   "emulation:9p",
+		OK:     true,
+		Detail: "passthrough",
+	}
+	seen := map[string]bool{}
+	for _, arch := range model.Arches {
+		binary := h.c.Config.Emulator(arch).Binary
+		if binary == "" || seen[binary] {
+			continue
+		}
+		seen[binary] = true
+		found, err := fileContains(binary, []byte(procFDChmod))
+		switch {
+		case err != nil:
+			check.OK, check.Detail = false, fmt.Sprintf("can't read %s: %v", binary, err)
+		case found:
+			check.OK, check.Detail = false, binary+" sets 9P modes through /proc/self/fd, which FreeBSD lacks, so emulated VMs can't create files in their shares; install a QEMU with the fix or set emulated_9p = \""+config.MappedXattr+"\""
+		}
+		if !check.OK {
+			return check
+		}
+	}
+	return check
+}
+
+// fileContains reports whether the file at path contains needle, reading
+// it in pieces, since a QEMU binary is tens of megabytes.
+func fileContains(path string, needle []byte) (bool, error) {
+	f, err := os.Open(path)
+	if err != nil {
+		return false, err
+	}
+	defer func() { _ = f.Close() }()
+	buf := make([]byte, 1<<20+len(needle))
+	kept, n := 0, 0
+	for {
+		n, err = io.ReadFull(f, buf[kept:])
+		if bytes.Contains(buf[:kept+n], needle) {
+			return true, nil
+		}
+		if err == io.EOF || err == io.ErrUnexpectedEOF {
+			return false, nil
+		}
+		if err != nil {
+			return false, err
+		}
+		// Keep the end, in case needle spans two pieces.
+		kept = copy(buf, buf[kept+n-(len(needle)-1):kept+n])
+	}
 }
 
 func qemuVersion(out string) (string, bool) {
@@ -207,9 +285,10 @@ func (h *qemuEngine) args(vm model.VM) ([]string, error) {
 		id := dataDiskName(i)
 		args = append(args, "-drive", "if=none,id="+id+",format=raw,file="+quote(path), "-device", fmt.Sprintf("virtio-blk-pci,drive=%s,bus=pcie.0,addr=0x%x,serial=%s", id, 0x10+i, dataDiskSerial(i)))
 	}
+	// The card's option ROM is x86 code, which other firmware rejects.
+	noROM := vm.Emulated && vm.Arch() != model.AMD64
 	nic := "virtio-net-pci,netdev=net0,bus=pcie.0,addr=0x7,mac=" + vm.MAC
-	if vm.Emulated {
-		// The card's option ROM is x86 code, which other firmware rejects.
+	if noROM {
 		nic += ",romfile="
 	}
 	args = append(args,
@@ -219,7 +298,7 @@ func (h *qemuEngine) args(vm model.VM) ([]string, error) {
 	// so outbound guests here have only bridge mode's tap.
 	if c.bridgedOutbound(vm) {
 		outbound := "virtio-net-pci,netdev=net1,bus=pcie.0,addr=0x9,mac=" + outboundMAC(vm)
-		if vm.Emulated {
+		if noROM {
 			outbound += ",romfile="
 		}
 		args = append(args,
@@ -240,7 +319,19 @@ func (h *qemuEngine) args(vm model.VM) ([]string, error) {
 		}
 	}
 	if vm.Share9P {
-		args = append(args, "-fsdev", "local,id=labshare,path="+quote(c.share(vm.Name))+",security_model=mapped-xattr", "-device", "virtio-9p-pci,fsdev=labshare,mount_tag=labshare,bus=pcie.0,addr=0x8")
+		// emulated_9p = passthrough lets an emulated VM's share match
+		// bhyve's lib9p, which applies the guest's owners and modes to the
+		// host files, for comparing the two servers. It isn't the default
+		// because stock QEMU on FreeBSD sets modes through /proc/self/fd,
+		// which FreeBSD lacks, so creating any file fails. mapped-xattr
+		// keeps owners and modes in user.virtfs.* attributes instead; on
+		// FreeBSD it loses group changes, and it stores a symlink as a
+		// regular file.
+		security := config.MappedXattr
+		if vm.Emulated && c.Config.Emulated9P == config.Passthrough {
+			security = config.Passthrough
+		}
+		args = append(args, "-fsdev", "local,id=labshare,path="+quote(c.share(vm.Name))+",security_model="+security, "-device", "virtio-9p-pci,fsdev=labshare,mount_tag=labshare,bus=pcie.0,addr=0x8")
 	}
 	for _, p := range vm.Passthrough {
 		args = append(args, "-device", "vfio-pci,host="+p)

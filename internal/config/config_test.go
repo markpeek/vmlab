@@ -3,8 +3,11 @@ package config
 import (
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
+
+	"vmlab/internal/model"
 )
 
 func TestNameErrorSuggestsValidName(t *testing.T) {
@@ -309,9 +312,47 @@ func TestEmulationSettings(t *testing.T) {
 	if err := on.Validate(); err == nil || !strings.Contains(err.Error(), "arm64_qemu_binary must be one of") {
 		t.Fatal(err)
 	}
-	on.ARM64QEMUBinary, on.ARM64FirmwareVars = EmulatorPrograms[0], "relative"
+	on.ARM64QEMUBinary, on.ARM64FirmwareVars = EmulatorPrograms[model.ARM64][0], "relative"
 	if err := on.Validate(); err == nil || !strings.Contains(err.Error(), "arm64_firmware_vars") {
 		t.Fatal(err)
+	}
+	// amd64 is emulated with its own emulator, which arm64 can't borrow.
+	on = base
+	on.AllowEmulation = true
+	on.Normalize()
+	if e := on.Emulator(model.AMD64); !slices.Contains(EmulatorPrograms[model.AMD64], e.Binary) || !strings.HasSuffix(e.FirmwareVars, "vars.fd") && !strings.HasSuffix(e.FirmwareVars, "VARS_4M.fd") {
+		t.Fatalf("%+v", e)
+	}
+	on.ARM64QEMUBinary = on.AMD64QEMUBinary
+	if err := on.Validate(); err == nil || !strings.Contains(err.Error(), "arm64_qemu_binary must be one of") {
+		t.Fatal(err)
+	}
+	off = base
+	off.Normalize()
+	off.AMD64QEMUBinary = EmulatorPrograms[model.AMD64][0]
+	if err := off.Validate(); err == nil || !strings.Contains(err.Error(), "amd64_qemu_binary, amd64_firmware and amd64_firmware_vars need allow_emulation") {
+		t.Fatal(err)
+	}
+	// emulated_9p defaults to mapped-xattr, takes passthrough, and needs
+	// allow_emulation.
+	on.Emulated9P = ""
+	if on.Normalize(); on.Emulated9P != MappedXattr {
+		t.Fatal(on.Emulated9P)
+	}
+	on.ARM64QEMUBinary = EmulatorPrograms[model.ARM64][0]
+	on.ARM64FirmwareVars = "/vars.fd"
+	for value, ok := range map[string]bool{Passthrough: true, MappedXattr: true, "none": false} {
+		on.Emulated9P = value
+		if err := on.Validate(); (err == nil) != ok {
+			t.Error(value, err)
+		}
+	}
+	off.AMD64QEMUBinary, off.Emulated9P = "", Passthrough
+	if err := off.Validate(); err == nil || !strings.Contains(err.Error(), "emulated_9p needs allow_emulation") {
+		t.Fatal(err)
+	}
+	if e := base.Emulator(model.I386); e != (Emulator{}) {
+		t.Fatalf("%+v", e)
 	}
 }
 

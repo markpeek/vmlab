@@ -27,6 +27,11 @@ the same on every host and guest.
    - `architectures`: guest architectures and how they run, such as
      `{"amd64": "hardware", "i386": "hardware", "arm64": "emulated"}`. A template and kernel
      must share one (`arch`, absent means `amd64`).
+   - `hypervisors`: for each architecture, the hypervisors `--hypervisor`
+     can choose and how they run it, such as
+     `{"amd64": {"bhyve": "hardware", "qemu": "emulated"}}`. Use qemu on a
+     bhyve host to compare QEMU's devices with bhyve's, for example a
+     guest's 9P client against QEMU's 9P server and bhyve's.
    - `limits`: the default vCPUs and memory and any administrator limits
      (`max_cpus`, `max_memory`, `max_running_memory`, and bhyve's
      `vmm_max_cpus`). Size `--cpus` and `--memory` within them. Data disk
@@ -96,8 +101,8 @@ the same on every host and guest.
 ## Use optional VM features
 
 Each is chosen at `vm create` and needs the host support shown; `run start`
-accepts only `--tpm` and `--guest-debug`, so create the VM explicitly for the
-others. Ask for one only when the task needs it; see
+accepts only `--tpm`, `--guest-debug` and `--hypervisor`, so create the VM
+explicitly for the others. Ask for one only when the task needs it; see
 [commands.md](references/commands.md) for details.
 
 | Feature | Option | Needs | Use for |
@@ -108,6 +113,7 @@ others. Ask for one only when the task needs it; see
 | Guest debug files | `--guest-debug` | FreeBSD guest | A debugger inside the guest; `run analyze` does not need it |
 | Package access | none (host setting) | passing `guest-proxy` check | `pkg`, `apt` or `dnf` through the administrator's proxy |
 | PCI passthrough | `--passthrough SELECTOR` | device in the administrator's allowlist | Testing a driver against real hardware |
+| QEMU emulation | `--hypervisor qemu` | `capabilities.hypervisors` lists qemu as `emulated` for the architecture | Comparing QEMU's devices with bhyve's, such as its 9P server with lib9p; much slower, and no passthrough, TPM or `vm stats` |
 
 Guest-side support is the template's job: for example, a TPM needs the
 guest's TPM driver and `tpm2-tools`. When the template lacks it, tell the
@@ -161,8 +167,8 @@ reasons. When diagnosing a panic, read
   vfio-pci binding.
 - Treat emulated VMs (`emulated: true`) as a weak boundary: use them only for
   kernels the user trusts. Results about timing, memory ordering or hardware
-  drivers there are not evidence about real hardware. They have no 9P share,
-  passthrough, TPM or `vm stats`.
+  drivers there are not evidence about real hardware. They have no
+  passthrough, TPM or `vm stats`; their 9P share is served by QEMU.
 - Keep GDB listeners on loopback. Use an SSH tunnel for remote access.
 - Do not open nmdm devices, QEMU serial sockets or QMP sockets directly. The
   console broker must remain the sole owner so interactive input cannot steal

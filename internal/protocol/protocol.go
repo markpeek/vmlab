@@ -11,8 +11,9 @@ import (
 
 // Version is the protocol version. Raise it when a request field is added,
 // removed, renamed or changes meaning, or an operation is renamed or removed;
-// docs/02-architecture.md has the rule. Version 4 added data disks, provisioning, run selection and network.
-const Version = 4
+// docs/02-architecture.md has the rule. Version 4 added data disks, provisioning, run selection and network;
+// version 5 added hypervisor.
+const Version = 5
 const MaxRequest = 1024 * 1024
 
 type Request struct {
@@ -56,6 +57,10 @@ type Request struct {
 	// GuestDebug also installs the kernel's .debug files in a FreeBSD
 	// guest's /boot/kernel, for debugging inside the guest.
 	GuestDebug bool `json:"guest_debug,omitempty"`
+	// Hypervisor runs a new VM under bhyve or qemu instead of the host's
+	// default for its architecture; qemu on a bhyve host emulates, where
+	// allow_emulation permits.
+	Hypervisor string `json:"hypervisor,omitempty"`
 	// TPM selects a VM's TPM at creation ("swtpm" or "none"; empty takes
 	// the template's) or a template's default at import.
 	TPM         string   `json:"tpm,omitempty"`
@@ -245,6 +250,9 @@ type Capabilities struct {
 	// Architectures maps each guest architecture the host runs to how:
 	// "hardware" or "emulated".
 	Architectures map[string]string `json:"architectures"`
+	// Hypervisors maps each architecture to the hypervisors that can run it
+	// and how, for choosing one with --hypervisor.
+	Hypervisors map[string]map[string]string `json:"hypervisors"`
 	// Limits are the vCPU and memory defaults and limits for VMs.
 	Limits Limits `json:"limits"`
 	// Network is what --network can ask for, for the caller.

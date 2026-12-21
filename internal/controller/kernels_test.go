@@ -426,6 +426,33 @@ func TestOutOfTreeModules(t *testing.T) {
 	if m := extras[0]; filepath.Base(m.Source) != "ebpf.ko" || filepath.Base(m.DebugSource) != "ebpf.ko.debug" || m.ModuleSHA256 == m.DebugSHA256 || readTest(t, m.Module) == readTest(t, m.Debug) {
 		t.Fatalf("the module and its debug file are mixed up: %+v", m)
 	}
+	// kgdb finds the kernel's own modules and the extras in one tree, by
+	// their debug files, and nothing else.
+	kld, linked, err := c.kldTree(vm.Name, files, extras)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for name, want := range map[string]string{"if_a.ko": "debug of if_a.ko 1", "ebpf.ko": "debug of ebpf.ko 1"} {
+		if got := readTest(t, filepath.Join(kld, name)); got != want {
+			t.Fatalf("%s links to %q", name, got)
+		}
+	}
+	if entries, err := os.ReadDir(kld); err != nil || len(entries) != 2 || linked["if_a.ko"].Source != "if_a.ko" || linked["ebpf.ko"] != extras[0] {
+		t.Fatalf("%v %+v %v", entries, linked, err)
+	}
+	// Symbols kgdb read from the host are reported; the tree's are not.
+	ownDebug, err := filepath.EvalSymlinks(filepath.Join(kld, "if_a.ko"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	report := "Reading symbols from /k/kernel.debug...\n" +
+		"Reading symbols from " + ownDebug + "...\n" +
+		"Reading symbols from /boot/kernel/dtrace.ko...\n" +
+		"Reading symbols from /usr/lib/debug//boot/kernel/dtrace.ko.debug…\n"
+	foreign, used := foreignSymbols(report, "/k/kernel.debug", linked)
+	if !slices.Equal(foreign, []string{"/boot/kernel/dtrace.ko", "/usr/lib/debug//boot/kernel/dtrace.ko.debug"}) || !used["if_a.ko"] || used["ebpf.ko"] {
+		t.Fatal(foreign, used)
+	}
 	if extras, err = c.extraModules(run, files, map[string]bool{"ebpf.ko": true}, false); err != nil || len(extras) != 0 {
 		t.Fatal("--module didn't take precedence", extras, err)
 	}

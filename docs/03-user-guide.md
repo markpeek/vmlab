@@ -1123,7 +1123,13 @@ writes `crash.txt` (`sys`, `bt`, `log`, `ps`, `bt -a`). It loads the kernel's
 `.ko.debug` is optional, because modules can carry their own debug info.
 
 `analysis.json` records the `analyzer` and whether the report is
-`conclusive`. If the analyzer is not installed on this host, `run analyze`
+`conclusive`. kgdb loads the guest's modules from the run's kernel, not
+from the host's `/boot`, and `kernel_modules` lists the ones it read. A
+module the run's kernel doesn't have, such as one the template installed,
+can be found only on the host, under the path the guest loaded it from.
+kgdb then reads the host's build, so the analysis names that file in
+`foreign_symbols` and is inconclusive; pass the guest's copy with
+`--module` instead. If the analyzer is not installed on this host, `run analyze`
 fails with a message naming the run directory, which is ready for offline
 analysis with the recorded kernel.
 

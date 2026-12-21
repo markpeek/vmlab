@@ -902,8 +902,21 @@ Analysis locates the newest matching artifact directory, the extracted core,
 and the run's kernel (`kernel.json`), and refuses an incomplete collection.
 The analyzer receives a fixed command script over standard input:
 
-- kgdb (FreeBSD guests): `add-kld` for each module, then `panicstr`, all
-  threads, and full backtraces for all threads, in `kgdb.txt`.
+- kgdb (FreeBSD guests): kgdb starts with only `kernel.debug`. The script
+  points `solib-search-path` at a directory of the run kernel's modules and
+  sets `sysroot` and `debug-file-directory` to directories that don't
+  exist. It changes kgdb's working directory to the module directory too,
+  because when the sysroot lookup fails, gdb next tries the module's path
+  relative to the working directory, and vmlabd's is `/`. Only then does it
+  open the core with `target vmcore`, and it
+  prints `info sharedlibrary`, `panicstr`, all threads, and full backtraces
+  for all threads, in `kgdb.txt`. Given the core on its command line, kgdb
+  would load each module from the path the guest loaded it from
+  (`/boot/kernel/dtrace.ko`), read on the host, and get the host's build.
+  The module directory holds the kernel's own modules, its out-of-tree
+  modules and `--module` files, linked by name in the VM's runtime
+  directory to each module's `.ko.debug` (or to the `.ko` when there is
+  none).
 - crash (Linux guests): `sys` and `bt`, then module loading, then `bt`,
   `log`, `ps` and `bt -a`, in `crash.txt`. Without explicit modules, it loads
   the kernel's `lib/modules/RELEASE` with `mod -S`. For crash, the module tree
@@ -920,7 +933,12 @@ origins and hashes.
 
 The analysis manifest records the VM, guest OS, analyzer, kernel, core,
 report, modules, timestamp, and `conclusive`: kgdb must print a nonzero
-`panicstr`, and crash a `PANIC:` line.
+`panicstr`, and crash a `PANIC:` line. For kgdb it also records
+`kernel_modules`, the kernel's own modules kgdb read, with their store
+hashes. kgdb falls back to the host's module path for a module the run's
+kernel lacks; any symbol file kgdb reads from outside the kernel and the
+module directory is listed in `foreign_symbols` and makes the analysis
+inconclusive, since frames in it would come from another build.
 
 If the configured analyzer is not installed, analysis fails with a message
 naming the run directory, which already holds the core, kernel manifest and

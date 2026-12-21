@@ -321,8 +321,11 @@ won't leave a dump. `run test` never destroys the VM.
 
 `run analyze` uses the recorded kernel manifest:
 
-- FreeBSD guests: `kgdb` with `kernel.debug`, producing `kgdb.txt`. Each
-  `--module` `.ko` needs a sibling `.ko.debug`.
+- FreeBSD guests: `kgdb` with `kernel.debug`, producing `kgdb.txt`. It
+  loads the kernel's own and out-of-tree modules from the run's kernel,
+  never the host's `/boot`. Each `--module` `.ko` needs a sibling
+  `.ko.debug`. A module kgdb could only find on the host is listed in
+  `foreign_symbols` and makes the analysis inconclusive.
 - Linux guests: `crash` with `vmlinux`, producing `crash.txt`. It loads the
   kernel's `lib/modules` unless explicit `--module` files are given; a
   sibling `.ko.debug` is optional.

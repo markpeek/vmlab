@@ -11,6 +11,7 @@ import (
 	"path"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"strconv"
 	"strings"
 	"unicode"
@@ -487,6 +488,98 @@ func (c *Controller) moduleTree(vm, release string, files []kernelFile) (string,
 	return tree, nil
 }
 
+// kldTree links the modules kgdb may load for a FreeBSD guest under their
+// real names in the runtime directory of vm, since the store names files by
+// hash: the kernel's own modules from files, then modules, which replace
+// one of the same name. A module with a debug file is linked to that, which
+// kgdb loads in its place. It returns the directory and each module by the
+// name it is linked under.
+func (c *Controller) kldTree(vm string, files []kernelFile, modules []model.AnalysisModule) (string, map[string]model.AnalysisModule, error) {
+	base := filepath.Join(c.runtime(vm), "analysis")
+	if err := os.RemoveAll(base); err != nil {
+		return "", nil, err
+	}
+	tree := filepath.Join(base, "kld")
+	if err := os.MkdirAll(tree, 0700); err != nil {
+		return "", nil, err
+	}
+	byRel := map[string]kernelFile{}
+	for _, file := range files {
+		byRel[file.rel] = file
+	}
+	linked := map[string]model.AnalysisModule{}
+	for _, file := range files {
+		name := path.Base(file.rel)
+		if file.role != "" || !strings.HasSuffix(name, ".ko") {
+			continue
+		}
+		if other, ok := linked[name]; ok {
+			return "", nil, fmt.Errorf("the run's kernel has two modules named %s, %s and %s, and kgdb can't tell which the guest loaded", name, other.Source, file.rel)
+		}
+		m := model.AnalysisModule{
+			Source:       file.rel,
+			Module:       file.abs,
+			ModuleSHA256: path.Base(file.abs),
+		}
+		if dbg, ok := byRel[file.rel+".debug"]; ok && dbg.role == "" {
+			m.DebugSource, m.Debug, m.DebugSHA256 = dbg.rel, dbg.abs, path.Base(dbg.abs)
+		}
+		linked[name] = m
+	}
+	for _, m := range modules {
+		linked[filepath.Base(m.Module)] = m
+	}
+	for name, m := range linked {
+		if !artifactName.MatchString(name) {
+			return "", nil, fmt.Errorf("unsafe module name %s", name)
+		}
+		target := m.Module
+		if m.Debug != "" {
+			target = m.Debug
+		}
+		if err := os.Symlink(target, filepath.Join(tree, name)); err != nil {
+			return "", nil, err
+		}
+	}
+	return tree, linked, nil
+}
+
+// symbolsRead matches the files gdb reports reading symbols from.
+var symbolsRead = regexp.MustCompile(`Reading symbols from (\S+?)(?:\.\.\.|…)`)
+
+// foreignSymbols returns the symbol files kgdb's output, report, shows it
+// read that are neither kernel nor a file of linked, the modules kldTree
+// offered: files found on the host, such as the host's own modules, which
+// needn't match the guest. It also returns the names in linked that kgdb
+// read.
+func foreignSymbols(report, kernel string, linked map[string]model.AnalysisModule) ([]string, map[string]bool) {
+	owner := map[string]string{}
+	add := func(p, name string) {
+		owner[p] = name
+		if real, err := filepath.EvalSymlinks(p); err == nil {
+			owner[real] = name
+		}
+	}
+	add(kernel, "")
+	for name, m := range linked {
+		add(m.Module, name)
+		if m.Debug != "" {
+			add(m.Debug, name)
+		}
+	}
+	foreign, used := []string{}, map[string]bool{}
+	for _, match := range symbolsRead.FindAllStringSubmatch(report, -1) {
+		name, ok := owner[match[1]]
+		switch {
+		case !ok && !slices.Contains(foreign, match[1]):
+			foreign = append(foreign, match[1])
+		case ok && name != "":
+			used[name] = true
+		}
+	}
+	return foreign, used
+}
+
 // bootedKernel is the kernel vm last started with, which a dump came from.
 func (c *Controller) bootedKernel(vm model.VM) (model.Kernel, error) {
 	if vm.Booted == nil {
@@ -516,15 +609,27 @@ func unsafeScriptPath(p string) bool {
 	return strings.ContainsAny(p, "\"'\\;|<>$`") || strings.IndexFunc(p, func(r rune) bool { return unicode.IsSpace(r) || unicode.IsControl(r) }) >= 0
 }
 
-func kgdbCommands(modules []model.AnalysisModule) (string, error) {
-	s := "set pagination off\n"
-	for _, m := range modules {
-		if unsafeScriptPath(m.Module) {
-			return "", fmt.Errorf("unsafe kgdb module path")
-		}
-		s += "add-kld " + m.Module + "\n"
+// kgdbCommands is the batch script for kgdb. kgdb starts with only the
+// kernel, so that the module search is set before the script opens core:
+// given core on its command line, kgdb loads each module from the path the
+// guest loaded it from, read on the host. sysroot and debug-file-directory
+// name directories under tree that don't exist, so modules are found only
+// in tree, the directory kldTree made. kgdb also works in tree: when the
+// sysroot lookup fails, gdb tries the path made relative
+// (boot/kernel/dtrace.ko) in its working directory first, which for
+// vmlabd is /.
+func kgdbCommands(tree, core string) (string, error) {
+	if unsafeScriptPath(tree) || unsafeScriptPath(core) {
+		return "", fmt.Errorf("unsafe kgdb path")
 	}
-	return s + "printf \"\\n=== panic ===\\n\"\np panicstr\ninfo threads\nthread apply all bt full\nquit\n", nil
+	return "set pagination off\n" +
+		"set sysroot " + filepath.Join(tree, "no-sysroot") + "\n" +
+		"set debug-file-directory " + filepath.Join(tree, "no-debug") + "\n" +
+		"set solib-search-path " + tree + "\n" +
+		"cd " + tree + "\n" +
+		"target vmcore " + core + "\n" +
+		"info sharedlibrary\n" +
+		"printf \"\\n=== panic ===\\n\"\np panicstr\ninfo threads\nthread apply all bt full\nquit\n", nil
 }
 
 // crashCommands is the batch script for crash(8). Modules from the kernel
@@ -622,19 +727,24 @@ func (c *Controller) analyze(name string, paths []string) (string, error) {
 	modules = append(modules, extras...)
 	var commands string
 	var args []string
+	var linked map[string]model.AnalysisModule
+	defer func() { _ = os.RemoveAll(filepath.Join(c.runtime(name), "analysis")) }()
 	if linux {
 		tree := ""
 		if kern.Release != "" && len(paths) == 0 {
 			if tree, err = c.moduleTree(name, kern.Release, files); err != nil {
 				return "", err
 			}
-			defer func() { _ = os.RemoveAll(filepath.Join(c.runtime(name), "analysis")) }()
 		}
 		commands, err = crashCommands(modules, tree)
 		args = []string{"-s", kernel, core}
 	} else {
-		commands, err = kgdbCommands(modules)
-		args = []string{"-q", kernel, core}
+		var tree string
+		if tree, linked, err = c.kldTree(name, files, modules); err != nil {
+			return "", err
+		}
+		commands, err = kgdbCommands(tree, core)
+		args = []string{"-q", kernel}
 	}
 	if err != nil {
 		return "", err
@@ -648,19 +758,39 @@ func (c *Controller) analyze(name string, paths []string) (string, error) {
 	if err = replaceFile(reportPath, text); err != nil {
 		return "", err
 	}
-	conclusive := conclusiveReport(linux, string(text))
+	// A module kgdb didn't find in the tree, it looks for on the host, under
+	// the guest's module path; its frames would be wrong.
+	foreign, kernelModules := []string{}, []model.AnalysisModule{}
+	if !linux {
+		var used map[string]bool
+		foreign, used = foreignSymbols(string(text), kernel, linked)
+		for linkName, m := range linked {
+			if used[linkName] && !slices.Contains(modules, m) {
+				kernelModules = append(kernelModules, m)
+			}
+		}
+		slices.SortFunc(kernelModules, func(a, b model.AnalysisModule) int { return strings.Compare(a.Source, b.Source) })
+	}
+	conclusive := conclusiveReport(linux, string(text)) && len(foreign) == 0
 	record := struct {
 		model.Record
-		VM         string                 `json:"vm"`
-		GuestOS    string                 `json:"guest_os"`
-		Analyzer   string                 `json:"analyzer"`
-		Kernel     string                 `json:"kernel"`
-		Core       string                 `json:"core"`
-		Report     string                 `json:"report"`
-		Conclusive bool                   `json:"conclusive"`
-		Modules    []model.AnalysisModule `json:"modules"`
-		AnalyzedAt uint64                 `json:"analyzed_at"`
-	}{model.NewRecord(), vm.Name, kern.GuestOS(), filepath.Base(analyzer), kernel, core, reportPath, conclusive, modules, c.now()}
+		VM         string `json:"vm"`
+		GuestOS    string `json:"guest_os"`
+		Analyzer   string `json:"analyzer"`
+		Kernel     string `json:"kernel"`
+		Core       string `json:"core"`
+		Report     string `json:"report"`
+		Conclusive bool   `json:"conclusive"`
+		// Modules are the out-of-tree and --module modules, copied into
+		// the run. KernelModules are the kernel's own modules kgdb read,
+		// from the store.
+		Modules       []model.AnalysisModule `json:"modules"`
+		KernelModules []model.AnalysisModule `json:"kernel_modules,omitempty"`
+		// ForeignSymbols are symbol files kgdb read from outside the run's
+		// kernel, which make the analysis inconclusive.
+		ForeignSymbols []string `json:"foreign_symbols,omitempty"`
+		AnalyzedAt     uint64   `json:"analyzed_at"`
+	}{model.NewRecord(), vm.Name, kern.GuestOS(), filepath.Base(analyzer), kernel, core, reportPath, conclusive, modules, kernelModules, foreign, c.now()}
 	if err = store.Write(filepath.Join(dir, "analysis.json"), record); err != nil {
 		return "", err
 	}

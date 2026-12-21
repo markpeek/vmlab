@@ -404,13 +404,23 @@ func TestAnalysisModulesAndKgdbOrdering(t *testing.T) {
 	if err != nil || sum != module.ModuleSHA256 {
 		t.Fatal(module, err)
 	}
-	commands, err := kgdbCommands([]model.AnalysisModule{module})
-	if err != nil || strings.Index(commands, "add-kld") > strings.Index(commands, "p panicstr") {
-		t.Fatal(commands, err)
+	// The module search is set before the core is opened, and the panic
+	// after it.
+	commands, err := kgdbCommands("/run/kld", "/run/vmcore.0")
+	if err != nil {
+		t.Fatal(err)
 	}
-	module.Module = "/tmp/a b/driver.ko"
-	if _, err = kgdbCommands([]model.AnalysisModule{module}); err == nil {
+	order := []string{"set sysroot /run/kld/no-sysroot\n", "set debug-file-directory /run/kld/no-debug\n", "set solib-search-path /run/kld\n", "cd /run/kld\n", "target vmcore /run/vmcore.0\n", "p panicstr"}
+	for i := 1; i < len(order); i++ {
+		if before, after := strings.Index(commands, order[i-1]), strings.Index(commands, order[i]); before < 0 || after < before {
+			t.Fatalf("%q must come before %q:\n%s", order[i-1], order[i], commands)
+		}
+	}
+	if _, err = kgdbCommands("/tmp/a b", "/run/vmcore.0"); err == nil {
 		t.Fatal("accepted whitespace")
+	}
+	if _, err = kgdbCommands("/run/kld", "/run/vmcore.0;shell"); err == nil {
+		t.Fatal("accepted a command separator")
 	}
 	if err = os.Remove(source + ".debug"); err != nil {
 		t.Fatal(err)
@@ -609,7 +619,7 @@ func TestCollectionFailuresPreserveEvidence(t *testing.T) {
 				for _, cmd := range r.records {
 					if cmd.Program == c.Config.KGDB {
 						found = true
-						if len(cmd.Args) != 3 || cmd.Args[0] != "-q" {
+						if len(cmd.Args) != 2 || cmd.Args[0] != "-q" {
 							t.Fatal("unsupported native kgdb arguments", cmd.Args)
 						}
 					}
